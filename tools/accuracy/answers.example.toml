@@ -1,0 +1,34 @@
+# Sinter Step 0 answer key: copy this file to data/answers.toml and fill in one [[song]] per track.
+# data/ is gitignored, so your list of songs stays local.
+#
+# Required per song: file, bpm, meter, beat1, key.
+# Everything else is optional; leave it out if you don't know it.
+#
+# Times are in seconds from the start of the file. Any DAW or Audacity is precise enough.
+# Keys: note name + "major"/"minor", e.g. "A minor", "F# major", "Bb minor".
+# Section labels: intro, verse, prechorus, chorus, bridge, drop, breakdown, solo, inst, outro.
+
+[[song]]
+file = "Artist - Title.flac"     # relative to the songs folder passed with --songs
+genre = "house"
+bpm = 124.0
+meter = 4                        # beats per bar
+beat1 = [0.52]                   # time of one clear Beat 1; add more for live songs that drift
+tempo_steady = true              # false for live recordings or songs without a click
+key = "A minor"
+key_changes = [{ at = 182.0, key = "B minor" }]
+sections = [
+    { at = 0.0, label = "intro" },
+    { at = 15.5, label = "verse" },
+    { at = 46.5, label = "chorus" },
+]
+notes = "key change into the last chorus"
+
+[[song]]
+file = "Another Artist - Ballad.mp3"
+genre = "pop ballad"
+bpm = 68.0
+meter = 4
+beat1 = [2.10, 95.30]
+tempo_steady = false
+key = "Eb major"

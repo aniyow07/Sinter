@@ -1,0 +1,31 @@
+[project]
+name = "sinter-tools"
+version = "0.0.0"
+description = "Sinter development tools: model export, parity tests, accuracy test. Nothing here ships."
+requires-python = "==3.12.*"
+dependencies = [
+    "torch>=2.7",          # first stable release with Blackwell (sm_120) cu128 wheels
+    "torchaudio>=2.7",
+    "beat-this",           # Beat This! beat + downbeat tracker (git, commit pinned in uv.lock)
+    "demucs==4.0.1",       # htdemucs separation, needed for key detection on bass + other
+    "librosa>=0.11",       # chroma and tuning estimate
+    "mir_eval>=0.8",       # standard beat / key / segment metrics
+    "soundfile>=0.12",
+    "soxr>=0.5",
+    "numpy",
+    "scipy",
+    "tqdm",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+torchaudio = [{ index = "pytorch-cu128" }]
+beat-this = { git = "https://github.com/CPJKU/beat_this" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

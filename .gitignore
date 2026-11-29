@@ -1,0 +1,48 @@
+# Build output
+build/
+out/
+.vs/
+CMakeUserPresets.json
+compile_commands.json
+*.user
+*.suo
+
+# Models and checkpoints (fetched by a script, never committed)
+models/*
+!models/.gitkeep
+*.onnx
+*.pt
+*.pth
+*.th
+*.ckpt
+*.safetensors
+
+# Caches and local data (answer key, stems, reports)
+cache/
+data/
+
+# Audio
+*.wav
+*.flac
+*.mp3
+*.opus
+*.ogg
+*.m4a
+*.aiff
+
+# Python
+tools/.venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+
+# OS / editors
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
