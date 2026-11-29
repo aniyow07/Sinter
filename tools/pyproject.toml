@@ -15,6 +15,14 @@ dependencies = [
     "numpy",
     "scipy",
     "tqdm",
+    "muq==0.1.0",
+    "msaf==0.1.80",
+    "ema-pytorch==0.7.7",
+    "x-transformers==2.4.14",
+    "loguru==0.7.3",
+    "transformers==4.51.1",
+    "safetensors>=0.8.0",
+    "huggingface-hub>=0.36.2",
 ]
 
 [tool.uv]

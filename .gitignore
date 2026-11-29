@@ -46,3 +46,6 @@ Thumbs.db
 desktop.ini
 .DS_Store
 .idea/
+
+# Vendored third-party source (SongFormer + submodules), cloned locally
+tools/vendor/
