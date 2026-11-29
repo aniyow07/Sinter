@@ -1,4 +1,4 @@
-"""SongFormer section detection (Step 0 test only: MuQ weights are CC-BY-NC 4.0, see DESIGN.md).
+"""SongFormer section detection (MuQ weights are CC-BY-NC 4.0: fine because Sinter is free; credit MuQ and SongFormer in the app).
 
 SongFormer lives in tools/vendor/SongFormer (gitignored). Its infer.py needs a specific working
 directory and sys.path, and loading its three models takes about two minutes and most of an 8 GB
