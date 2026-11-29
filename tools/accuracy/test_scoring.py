@@ -108,5 +108,47 @@ class AnswerKeyTests(unittest.TestCase):
                 load_answers(p)
 
 
+class Beat1OmittedTests(unittest.TestCase):
+    """beat1 is optional: missing or [] means Beat 1 is not checked for that song."""
+
+    def test_load_score_and_report(self):
+        from report import SongResult, write_report
+
+        toml = ('[[song]]\nfile = "a.mp3"\nbpm = 120\nmeter = 4\nkey = "A minor"\n'
+                '[[song]]\nfile = "b.mp3"\nbpm = 120\nmeter = 4\nbeat1 = []\nkey = "A minor"\n'
+                '[[song]]\nfile = "c.mp3"\nbpm = 120\nmeter = 4\nbeat1 = [0.5]\nkey = "A minor"\n')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.toml"
+            p.write_text(toml)
+            songs = load_answers(p)
+            self.assertEqual([s.beat1 for s in songs], [[], [], [0.5]])
+
+            b, db = grid(120)
+            not_given = score_beat1([], b, db, 4)
+            self.assertEqual((not_given.category, not_given.outcome), ("not_given", OK))
+
+            results = []
+            for s in songs:
+                r = SongResult(s.file, "", s.bpm, s.key)
+                for src in ("mix", "drums"):
+                    r.tempo[src] = score_tempo(s.bpm, b)
+                    r.beat1[src] = score_beat1(s.beat1, b, db, s.meter)
+                r.key = score_key(s.key, "A minor")
+                results.append(r)
+            md, _ = write_report(results, [], Path(d), "test", {})
+            text = md.read_text(encoding="utf-8")
+            self.assertIn("not checked for 2 songs", text)
+            self.assertIn("1/1 (100%)", text)          # Beat 1 rates only over the song that has one
+            self.assertNotIn("not_given", text)        # not listed as a failure
+
+    def test_bad_beat1_still_rejected(self):
+        bad = '[[song]]\nfile = "a.mp3"\nbpm = 120\nmeter = 4\nbeat1 = ["x"]\nkey = "A minor"\n'
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.toml"
+            p.write_text(bad)
+            with self.assertRaises(AnswerKeyError):
+                load_answers(p)
+
+
 if __name__ == "__main__":
     unittest.main()

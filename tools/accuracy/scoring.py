@@ -62,7 +62,7 @@ def score_tempo(ref_bpm: float, beats: np.ndarray) -> TempoResult:
 
 @dataclass
 class Beat1Result:
-    category: str       # correct, shift, inconsistent, off_grid, no_beats
+    category: str       # correct, shift, inconsistent, off_grid, no_beats, not_given
     shift: int | None   # beats to move Beat 1 by (+ later, - earlier) for "shift"
     detail: str
     outcome: str
@@ -92,6 +92,8 @@ def _check_one(t: float, beats: np.ndarray, downbeats: np.ndarray) -> tuple[str,
 
 
 def score_beat1(ref_times: list[float], beats: np.ndarray, downbeats: np.ndarray, meter: int) -> Beat1Result:
+    if not ref_times:
+        return Beat1Result("not_given", None, "not in answer key", OK)
     if len(beats) < 2:
         return Beat1Result("no_beats", None, "no beats detected", BROKEN)
     checks = [_check_one(t, beats, downbeats) for t in ref_times]

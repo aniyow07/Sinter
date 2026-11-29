@@ -143,11 +143,18 @@ def main() -> int:
     if sections_unavailable and any(s.sections for s, _ in todo):
         problems.append(f"Sections not scored: {sections_unavailable}")
 
+    if not any(s.sections for s, _ in todo):
+        sections_setting = "not run (no songs with sections in the answer key)"
+    elif sections_unavailable:
+        sections_setting = f"not run ({sections_unavailable})"
+    else:
+        sections_setting = "SongFormer"   # this run, or cached from an earlier one
+
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
     settings = {
         "songs": str(args.songs), "answer key": str(args.answers), "device": args.device,
         "separation": "htdemucs (4 stems)", "beats": "Beat This! final0, no DBN, on mix and drums stem",
-        "key": "Krumhansl-Kessler chroma templates on bass + other", "sections": "SongFormer (Step 0 only)" if not sections_unavailable else "not run",
+        "key": "Krumhansl-Kessler chroma templates on bass + other", "sections": sections_setting,
         "run time": f"{time.time() - t_start:.0f} s",
     }
     md, csv_path = write_report(results, problems, args.out, stamp, settings)

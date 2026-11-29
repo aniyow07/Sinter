@@ -75,11 +75,11 @@ def load_answers(path: Path) -> list[Song]:
         if not 1 <= meter <= 16:
             raise AnswerKeyError(f"{where}: meter {meter} is outside 1-16")
 
-        beat1 = e.get("beat1")
+        beat1 = e.get("beat1", [])   # optional: missing or [] means Beat 1 is not checked for this song
         if isinstance(beat1, (int, float)) and not isinstance(beat1, bool):
             beat1 = [beat1]
-        if not isinstance(beat1, list) or not beat1:
-            raise AnswerKeyError(f"{where}: 'beat1' must be a list with at least one time in seconds")
+        if not isinstance(beat1, list) or any(isinstance(t, bool) or not isinstance(t, (int, float)) for t in beat1):
+            raise AnswerKeyError(f"{where}: 'beat1' must be a list of times in seconds, e.g. [12.48]")
         beat1 = [float(t) for t in beat1]
 
         key = _require(e, "key", str, where)

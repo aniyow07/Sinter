@@ -26,7 +26,12 @@ class SongResult:
     sections: SectionResult | None = None
     sections_note: str = ""
 
+    @property
+    def has_beat1(self) -> bool:
+        return self.beat1["mix"].category != "not_given"
+
     def beat_outcome(self, source: str) -> str:
+        # without a beat1 in the answer key only the tempo counts ("not_given" scores as OK)
         return worst(self.tempo[source].outcome, self.beat1[source].outcome)
 
 
@@ -55,6 +60,9 @@ def write_report(results: list[SongResult], problems: list[str], out_dir: Path, 
             f"- **Beats on {src}:** {c[OK]} of {n} songs need no fix, {c[BUTTON]} only need a button, "
             f"{c[BROKEN]} are broken."
         )
+    with_b1 = [r for r in results if r.has_beat1]
+    if len(with_b1) < n:
+        lines.append(f"- **Beat 1:** not checked for {n - len(with_b1)} songs (no beat1 in the answer key).")
     kc = Counter(r.key.category for r in results if r.key)
     lines.append(f"- **Key:** {kc['exact']} of {n} exact. Key has no fix button, so every other result counts as a failure.")
     sec = [r for r in results if r.sections]
@@ -75,12 +83,16 @@ def write_report(results: list[SongResult], problems: list[str], out_dir: Path, 
     # Beat 1
     lines += ["## Beat 1", ""]
     rows = []
+    nb = len(with_b1)   # rates only over songs that have a beat1 in the answer key
     for src in BEAT_SOURCES:
-        c = Counter(r.beat1[src].category for r in results)
-        shifts = Counter(r.beat1[src].shift for r in results if r.beat1[src].category == "shift")
+        if not nb:
+            rows.append([src, "n/a", "n/a", "-", "n/a"])
+            continue
+        c = Counter(r.beat1[src].category for r in with_b1)
+        shifts = Counter(r.beat1[src].shift for r in with_b1 if r.beat1[src].category == "shift")
         shift_txt = ", ".join(f"{k:+d}: {v}" for k, v in sorted(shifts.items())) or "-"
-        rows.append([src, _pct(c["correct"], n), _pct(c["shift"], n), shift_txt,
-                     _pct(c["off_grid"] + c["inconsistent"] + c["no_beats"], n)])
+        rows.append([src, _pct(c["correct"], nb), _pct(c["shift"], nb), shift_txt,
+                     _pct(c["off_grid"] + c["inconsistent"] + c["no_beats"], nb)])
     lines += _table(["beats from", "correct (±70 ms)", "off by N beats (shift button)", "shift sizes", "broken"], rows)
     lines += ["", "Broken means the reference Beat 1 is not on any detected beat, or the detected bars drift.", ""]
 
@@ -113,8 +125,9 @@ def write_report(results: list[SongResult], problems: list[str], out_dir: Path, 
         rows = []
         for g, rs in sorted(by_genre.items()):
             m = len(rs)
+            b1 = [r for r in rs if r.has_beat1]
             rows.append([g, m, _pct(sum(r.tempo["mix"].outcome == OK for r in rs), m),
-                         _pct(sum(r.beat1["mix"].outcome == OK for r in rs), m),
+                         _pct(sum(r.beat1["mix"].outcome == OK for r in b1), len(b1)) if b1 else "n/a",
                          _pct(sum(r.key.category == "exact" for r in rs if r.key), m)])
         lines += _table(["genre", "songs", "tempo ok (mix)", "Beat 1 ok (mix)", "key exact"], rows) + [""]
 
