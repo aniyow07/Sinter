@@ -52,6 +52,22 @@ class RotaryEmbedding(nn.Module):
         return out.reshape(*lead, n, d)
 
 
+class FusedAttention(torch.autograd.Function):
+    """Plain softmax(q k^T / sqrt(d)) v in torch; exported as one com.microsoft.MultiHeadAttention
+    node instead of MatMul/Softmax/MatMul, so ONNX Runtime can use its fused GPU kernels."""
+
+    @staticmethod
+    def forward(ctx, q, k, v, heads):  # (b, n, h*d) each
+        b, n, hd = q.shape
+        split = lambda t: t.reshape(b, n, heads, hd // heads).transpose(1, 2)
+        out = F.scaled_dot_product_attention(split(q), split(k), split(v))
+        return out.transpose(1, 2).reshape(b, n, hd)
+
+    @staticmethod
+    def symbolic(g, q, k, v, heads):
+        return g.op("com.microsoft::MultiHeadAttention", q, k, v, num_heads_i=heads)
+
+
 class Attention(nn.Module):
     def __init__(self, dim, heads, dim_head, rotary_embed):
         super().__init__()
@@ -61,6 +77,7 @@ class Attention(nn.Module):
         self.to_qkv = nn.Linear(dim, heads * dim_head * 3, bias=False)
         self.to_gates = nn.Linear(dim, heads)
         self.to_out = nn.Sequential(nn.Linear(heads * dim_head, dim, bias=False))
+        self.fused = False  # set by use_fused_attention() before ONNX export
 
     def forward(self, x):
         x = self.norm(x)
@@ -68,7 +85,14 @@ class Attention(nn.Module):
         q, k, v = qkv[0], qkv[1], qkv[2]
         q = self.rotary_embed.rotate(q)
         k = self.rotary_embed.rotate(k)
-        out = F.scaled_dot_product_attention(q, k, v)  # default scale 1/sqrt(dim_head)
+        if self.fused:
+            # (b, n, h*d) in and out: ONNX Runtime's com.microsoft.MultiHeadAttention, whose
+            # GPU kernel never builds the full n x n score table (memory-efficient attention).
+            out = FusedAttention.apply(rearrange(q, "b h n d -> b n (h d)"), rearrange(k, "b h n d -> b n (h d)"),
+                                       rearrange(v, "b h n d -> b n (h d)"), self.heads)
+            out = rearrange(out, "b n (h d) -> b h n d", h=self.heads)
+        else:
+            out = F.scaled_dot_product_attention(q, k, v)  # default scale 1/sqrt(dim_head)
         out = out * rearrange(self.to_gates(x), "b n h -> b h n 1").sigmoid()
         return self.to_out(rearrange(out, "b h n d -> b n (h d)"))
 
@@ -195,6 +219,13 @@ class BSRoformer(nn.Module):
         y = rearrange(y, "b n (f s) t -> (b n s) f t", s=s)
         out = torch.istft(y, self.n_fft, self.hop, window=window, normalized=self.normalized)
         return rearrange(out, "(b n s) t -> b n s t", b=b, s=s)
+
+
+def use_fused_attention(model: nn.Module, fused: bool = True) -> None:
+    """Switch every attention layer to the exportable fused form (same math)."""
+    for m in model.modules():
+        if isinstance(m, Attention):
+            m.fused = fused
 
 
 def load_bs_roformer(ckpt_path, yaml_path) -> tuple[BSRoformer, dict]:

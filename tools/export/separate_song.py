@@ -54,7 +54,11 @@ class Session:
 
     def run(self, outputs, inputs):
         if self.session is None:
-            self.session = ort.InferenceSession(str(self.path), providers=self.providers)
+            options = ort.SessionOptions()
+            # The memory-pattern planner makes RoFormer's GPU arena grow past 8 GB on the
+            # second chunk (then ~60 s/chunk, spilling into system RAM); without it ~2 s/chunk.
+            options.enable_mem_pattern = False
+            self.session = ort.InferenceSession(str(self.path), options, providers=self.providers)
             used = self.session.get_providers()[0]
             if "CUDAExecutionProvider" in [p if isinstance(p, str) else p[0] for p in self.providers]:
                 assert used == "CUDAExecutionProvider", f"asked for the GPU but got {used}"
