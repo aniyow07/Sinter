@@ -6,7 +6,8 @@
 namespace sinter {
 
 // Opens the default sound output (shared-mode WASAPI) and plays a test tone.
-// All methods are called from the UI thread; the audio thread only reads atomics.
+// Create it on the main thread (it starts JUCE's message system there).
+// All methods are called from the main thread; the audio thread only reads atomics.
 class AudioOutput {
 public:
     AudioOutput();
@@ -21,6 +22,10 @@ public:
 
     void setToneOn(bool on);
     void setVolume(float volume); // 0..1, linear
+
+    // Debug aid: makes the next audio callback allocate, which the realtime
+    // guard (debug builds) must catch. Does nothing harmful in release builds.
+    void triggerRealtimeGuardTest();
 
     struct DeviceInfo {
         bool open = false;

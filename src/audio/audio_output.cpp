@@ -1,7 +1,10 @@
 #include "audio/audio_output.h"
 
+#include "common/realtime_guard.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_events/juce_events.h>
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +23,7 @@ class ToneCallback final : public juce::AudioIODeviceCallback {
 public:
     std::atomic<bool> toneOn{false};
     std::atomic<float> volume{0.2f};
+    std::atomic<bool> allocateOnce{false}; // debug: deliberately break the realtime rule
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override
     {
@@ -35,6 +39,13 @@ public:
                                           float* const* out, int numOut, int numSamples,
                                           const juce::AudioIODeviceCallbackContext&) override
     {
+        rt::ScopedRealtime realtime;
+
+        if (rt::kGuardEnabled && allocateOnce.exchange(false, std::memory_order_relaxed)) {
+            // Breaks the engine rule on purpose so the guard can be seen working.
+            sink_ = new float[64];
+        }
+
         const float target = toneOn.load(std::memory_order_relaxed)
                                  ? volume.load(std::memory_order_relaxed)
                                  : 0.0f;
@@ -55,6 +66,7 @@ public:
     }
 
 private:
+    float* volatile sink_ = nullptr; // keeps the deliberate allocation from being optimised out
     double sampleRate_ = 48000.0;
     double phase_ = 0.0;
     float gain_ = 0.0f;
@@ -64,6 +76,10 @@ private:
 } // namespace
 
 struct AudioOutput::Impl {
+    // Starts JUCE's message system on the creating (main) thread. Must outlive the
+    // device manager, so it is declared first. Its hidden window's messages are
+    // dispatched by the app's normal event loop (SDL pumps Windows messages).
+    juce::ScopedJuceInitialiser_GUI juceInit;
     juce::AudioDeviceManager deviceManager;
     ToneCallback tone;
     bool open = false;
@@ -101,6 +117,11 @@ void AudioOutput::setToneOn(bool on) { impl_->tone.toneOn.store(on, std::memory_
 void AudioOutput::setVolume(float volume)
 {
     impl_->tone.volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void AudioOutput::triggerRealtimeGuardTest()
+{
+    impl_->tone.allocateOnce.store(true, std::memory_order_relaxed);
 }
 
 AudioOutput::DeviceInfo AudioOutput::deviceInfo() const

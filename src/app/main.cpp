@@ -1,8 +1,7 @@
 // Sinter app skeleton: an SDL3 window with an ImGui panel and a JUCE test tone.
 
 #include "audio/audio_output.h"
-
-#include <juce_events/juce_events.h>
+#include "common/realtime_guard.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -25,10 +24,6 @@ int fail(const char* what)
 
 int main(int, char**)
 {
-    // JUCE's message system shares this (main) thread: SDL's event pump also
-    // dispatches the Windows messages JUCE posts to its hidden window.
-    juce::ScopedJuceInitialiser_GUI juceInit;
-
     if (!SDL_Init(SDL_INIT_VIDEO)) return fail("SDL_Init");
 
     const float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
@@ -102,6 +97,13 @@ int main(int, char**)
             ImGui::Text("Driver: %s", info.type.c_str());
             ImGui::Text("Sample rate: %.0f Hz", info.sampleRate);
             ImGui::Text("Buffer: %d samples (output latency ~%.1f ms)", info.bufferSize, info.outputLatencyMs);
+
+            if (sinter::rt::kGuardEnabled) {
+                ImGui::Separator();
+                ImGui::TextDisabled("Debug");
+                if (ImGui::Button("Trigger guard test")) audio.triggerRealtimeGuardTest();
+                ImGui::SetItemTooltip("Makes the audio code allocate once. The realtime guard should stop the app.");
+            }
         }
         ImGui::Separator();
         ImGui::Text("UI: %.1f FPS", io.Framerate);
