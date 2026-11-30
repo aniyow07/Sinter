@@ -1,9 +1,10 @@
-"""Export the htdemucs network to ONNX.
+"""Export htdemucs (or a bag like htdemucs_ft) to ONNX.
 
-    uv run --project tools tools/export/export_htdemucs.py
+    uv run --project tools tools/export/export_htdemucs.py [--model htdemucs_ft]
 
-Writes models/htdemucs.onnx (+ external weights file if large) and
-models/htdemucs.json (the settings the host code needs). Neither is committed;
+Writes one ONNX file per network (models/htdemucs.onnx, or models/htdemucs_ft_drums.onnx,
+_bass, _other, _vocals for the 4 specialists of htdemucs_ft) and models/<model>.json
+(the settings and bag weights the host code needs). Nothing here is committed;
 re-run this script to recreate them. Then run parity_htdemucs.py.
 """
 
@@ -21,7 +22,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from demucs_host import network_inputs  # noqa: E402
-from htdemucs_core import HTDemucsCore, config_from_model, load_htdemucs  # noqa: E402
+from htdemucs_core import HTDemucsCore, config_from_model, load_htdemucs_bag, network_names  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 OPSET = 17
@@ -34,40 +35,35 @@ def main() -> int:
     parser.add_argument("--dynamo", action="store_true", help="use the torch.export-based exporter")
     args = parser.parse_args()
 
-    model = load_htdemucs(args.model)
-    cfg = config_from_model(model)
-    core = HTDemucsCore(model).eval()
+    models, weights = load_htdemucs_bag(args.model)
+    cfg = config_from_model(models[0])
+    assert all(config_from_model(m) == cfg for m in models), "all networks must share settings"
+    names = network_names(args.model, weights, cfg.sources)
 
     rng = np.random.default_rng(0)
     chunk = (0.1 * rng.standard_normal((cfg.channels, cfg.segment_samples))).astype(np.float32)
     mix, mag = network_inputs(chunk, cfg)
     example = (torch.from_numpy(mix), torch.from_numpy(mag))
-
     args.out.mkdir(parents=True, exist_ok=True)
-    onnx_path = args.out / f"{args.model}.onnx"
-    print(f"exporting {args.model}: mix {tuple(mix.shape)}, mag {tuple(mag.shape)} -> {onnx_path}")
     # nn.MultiheadAttention's inference fast path (aten::_native_multi_head_attention)
     # has no ONNX export; the regular path computes the same thing.
     torch.backends.mha.set_fastpath_enabled(False)
-    start = time.perf_counter()
-    with torch.no_grad():
-        torch.onnx.export(
-            core,
-            example,
-            str(onnx_path),
-            input_names=["mix", "mag"],
-            output_names=["freq_out", "time_out"],
-            opset_version=OPSET,
-            dynamo=args.dynamo,
-        )
-    print(f"exported in {time.perf_counter() - start:.1f} s")
 
-    onnx.checker.check_model(str(onnx_path))
-    print("onnx checker: ok")
+    for model, name in zip(models, names):
+        onnx_path = args.out / f"{name}.onnx"
+        print(f"exporting {name}: mix {tuple(mix.shape)}, mag {tuple(mag.shape)} -> {onnx_path}")
+        core = HTDemucsCore(model).eval()
+        start = time.perf_counter()
+        with torch.no_grad():
+            torch.onnx.export(core, example, str(onnx_path), input_names=["mix", "mag"],
+                              output_names=["freq_out", "time_out"], opset_version=OPSET, dynamo=args.dynamo)
+        print(f"  exported in {time.perf_counter() - start:.1f} s")
+        onnx.checker.check_model(str(onnx_path))
+        print("  onnx checker: ok")
 
     meta = {
         "model": args.model,
-        "onnx": onnx_path.name,
+        "networks": [{"onnx": f"{n}.onnx", "weights": w} for n, w in zip(names, weights)],
         "opset": OPSET,
         "sample_rate": cfg.sample_rate,
         "channels": cfg.channels,

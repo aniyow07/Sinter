@@ -31,6 +31,30 @@ def load_htdemucs(name: str = "htdemucs") -> HTDemucs:
     return model
 
 
+def load_htdemucs_bag(name: str = "htdemucs") -> tuple[list[HTDemucs], list[list[float]]]:
+    """All networks of a pretrained bag and their per-stem weights.
+    htdemucs: 1 network; htdemucs_ft: 4 specialists with one-hot weights (drums, bass, other, vocals)."""
+    bag = get_model(name)
+    models = list(bag.models)
+    for m in models:
+        assert isinstance(m, HTDemucs)
+        assert list(m.sources) == list(bag.sources)
+        m.eval()
+    return models, [list(map(float, w)) for w in bag.weights]
+
+
+def network_names(name: str, weights: list[list[float]], sources) -> list[str]:
+    """File stem for each network: `htdemucs` alone, or `htdemucs_ft_drums` etc. for
+    a bag of one-hot specialists."""
+    if len(weights) == 1:
+        return [name]
+    names = []
+    for w in weights:
+        hot = [s for s, x in zip(sources, w) if x]
+        names.append(f"{name}_{hot[0]}" if len(hot) == 1 else f"{name}_{len(names)}")
+    return names
+
+
 def config_from_model(model: HTDemucs) -> HTDemucsConfig:
     cfg = HTDemucsConfig(
         sample_rate=model.samplerate,

@@ -1,13 +1,14 @@
 """Parity test: the exported ONNX htdemucs + our host code vs the official demucs.
 
-    uv run --project tools tools/export/parity_htdemucs.py [--song PATH] [--seconds N]
+    uv run --project tools tools/export/parity_htdemucs.py [--model htdemucs_ft] [--song PATH] [--seconds N]
 
 Run export_htdemucs.py first. Two checks:
-  1. Network only: ONNX vs PyTorch on identical inputs (random noise and a real chunk).
-  2. Whole song: demucs_host.separate() with the ONNX network vs demucs
+  1. Network only: ONNX vs PyTorch on identical inputs (random noise and a real chunk),
+     for every network of the bag.
+  2. Whole song: demucs_host.separate_bag() with the ONNX networks vs demucs
      apply_model(shifts=0, split=True, overlap=0.25), per stem, in dB.
-Writes the ONNX-path stems to data/parity/<song>/ (to listen to) and a report to
-data/reports/parity_htdemucs.md.
+Writes the ONNX-path stems to data/parity/<song>/ (htdemucs) or data/parity/<song>/<model>_onnx/,
+and a report to data/reports/parity_<model>.md.
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ import torch
 sys.path.insert(0, str(Path(__file__).parent))
 import demucs_host as host  # noqa: E402
 from demucs.apply import apply_model  # noqa: E402
-from htdemucs_core import HTDemucsCore, config_from_model, load_htdemucs  # noqa: E402
+from htdemucs_core import HTDemucsCore, config_from_model, load_htdemucs_bag, network_names  # noqa: E402
+from demucs.apply import BagOfModels  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -63,36 +65,60 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=None, help="only the first N seconds")
     args = parser.parse_args()
 
-    onnx_path = REPO / "models" / f"{args.model}.onnx"
-    if not onnx_path.exists():
-        print(f"missing {onnx_path}; run tools/export/export_htdemucs.py first")
+    models, weights = load_htdemucs_bag(args.model)
+    cfg = config_from_model(models[0])
+    names = network_names(args.model, weights, cfg.sources)
+    onnx_paths = [REPO / "models" / f"{n}.onnx" for n in names]
+    missing = [p for p in onnx_paths if not p.exists()]
+    if missing:
+        print(f"missing {missing[0]}; run tools/export/export_htdemucs.py --model {args.model} first")
         return 2
     song = args.song or sorted((REPO / "data" / "songs").glob("*.*"))[0]
 
     torch.backends.mha.set_fastpath_enabled(False)
-    model = load_htdemucs(args.model)
-    cfg = config_from_model(model)
-    core = HTDemucsCore(model).eval()
     # The reference runs on the CPU: GPU kernels round differently, and this model is
     # sensitive enough that official-on-GPU vs official-on-CPU already differs by
     # -25..-45 dB (reported below for information).
     device = "cpu"
     gpu = torch.cuda.is_available()
+    bag = BagOfModels(models, weights)  # what demucs' get_model returns, rebuilt from the same networks
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = 0
-    session = ort.InferenceSession(str(onnx_path), options, providers=["CPUExecutionProvider"])
+    class LazySession:
+        """Opens its ONNX file on first use and can be closed again, so only one
+        network of the bag holds memory at a time."""
 
-    def onnx_network(mix, mag):
-        f, t = session.run(["freq_out", "time_out"], {"mix": mix, "mag": mag})
-        return f, t
+        def __init__(self, path):
+            self.path, self.session = path, None
 
-    def torch_network(mix, mag):
-        with torch.no_grad():
-            f, t = core(torch.from_numpy(mix), torch.from_numpy(mag))
-        return f.numpy(), t.numpy()
+        def run(self, *a):
+            if self.session is None:
+                self.session = ort.InferenceSession(str(self.path), options, providers=["CPUExecutionProvider"])
+            return self.session.run(*a)
 
-    lines = [f"# htdemucs ONNX parity", "", f"- ONNX file: `{onnx_path.name}`, onnxruntime {ort.__version__} (CPU)",
+        def close(self):
+            self.session = None
+
+    sessions = [LazySession(p) for p in onnx_paths]
+
+    def onnx_network(session):
+        def run(mix, mag):
+            return tuple(session.run(["freq_out", "time_out"], {"mix": mix, "mag": mag}))
+        run.close = session.close
+        return run
+
+    def torch_network(model):
+        core = HTDemucsCore(model).eval()
+
+        def run(mix, mag):
+            with torch.no_grad():
+                f, t = core(torch.from_numpy(mix), torch.from_numpy(mag))
+            return f.numpy(), t.numpy()
+        return run
+
+    lines = [f"# {args.model} ONNX parity", "",
+             f"- ONNX files: {', '.join(f'`{p.name}`' for p in onnx_paths)}, onnxruntime {ort.__version__} (CPU)",
              f"- torch {torch.__version__}, reference: official demucs on the CPU", f"- song: `{song.name}`", ""]
     ok = True
 
@@ -103,18 +129,21 @@ def main() -> int:
     real_chunk, _, _ = host.chunk_input(mixture, start_sample, cfg)
     noise_chunk = (0.1 * np.random.default_rng(0).standard_normal((2, cfg.segment_samples))).astype(np.float32)
     lines += ["## 1. Network only (ONNX vs PyTorch, same inputs)", "",
-              "| input | difference (freq branch) | difference (time branch) | result |", "| --- | --- | --- | --- |"]
-    for name, chunk in [("random noise", noise_chunk), ("song chunk", real_chunk)]:
-        mix, mag = host.network_inputs(chunk, cfg)
-        t0 = time.perf_counter()
-        fo, to = onnx_network(mix, mag)
-        onnx_ms = (time.perf_counter() - t0) * 1000
-        fr, tr = torch_network(mix, mag)
-        dfreq, dtime = db(fo - fr, fr), db(to - tr, tr)
-        passed = max(dfreq, dtime) < NETWORK_MAX_DB
-        ok &= passed
-        lines.append(f"| {name} | {dfreq:.1f} dB | {dtime:.1f} dB | {'PASS' if passed else 'FAIL'} |")
-        print(f"  {name}: freq {dfreq:.1f} dB, time {dtime:.1f} dB, onnx {onnx_ms:.0f} ms/chunk")
+              "| network | input | difference (freq branch) | difference (time branch) | result |",
+              "| --- | --- | --- | --- | --- |"]
+    for name, session, model in zip(names, sessions, models):
+        for input_name, chunk in [("random noise", noise_chunk), ("song chunk", real_chunk)]:
+            mix, mag = host.network_inputs(chunk, cfg)
+            t0 = time.perf_counter()
+            fo, to = onnx_network(session)(mix, mag)
+            onnx_ms = (time.perf_counter() - t0) * 1000
+            fr, tr = torch_network(model)(mix, mag)
+            dfreq, dtime = db(fo - fr, fr), db(to - tr, tr)
+            passed = max(dfreq, dtime) < NETWORK_MAX_DB
+            ok &= passed
+            lines.append(f"| {name} | {input_name} | {dfreq:.1f} dB | {dtime:.1f} dB | {'PASS' if passed else 'FAIL'} |")
+            print(f"  {name} {input_name}: freq {dfreq:.1f} dB, time {dtime:.1f} dB, onnx {onnx_ms:.0f} ms/chunk")
+        session.close()
     lines += ["", f"Pass mark: below {NETWORK_MAX_DB:g} dB.", ""]
 
     # 2. Whole song -----------------------------------------------------------
@@ -122,14 +151,15 @@ def main() -> int:
     print(f"2/2 whole song ({seconds:.0f} s): official demucs on {device}")
     t0 = time.perf_counter()
     with torch.no_grad():
-        ref = apply_model(model, torch.from_numpy(mixture[None]), shifts=0, split=True,
+        ref = apply_model(bag, torch.from_numpy(mixture[None]), shifts=0, split=True,
                           overlap=cfg.overlap, device=device)[0].cpu().numpy().astype(np.float64)
     ref_s = time.perf_counter() - t0
 
     print("  ours: host code + ONNX on CPU")
     t0 = time.perf_counter()
-    ours = host.separate(mixture, onnx_network, cfg,
-                         progress=lambda i, n: print(f"\r  chunk {i}/{n}", end="", flush=True))
+    ours = host.separate_bag(mixture, [onnx_network(s) for s in sessions], weights, cfg,
+                             progress=lambda k, i, n: print(f"\r  network {k}/{len(sessions)} chunk {i}/{n}",
+                                                            end="", flush=True))
     ours_s = time.perf_counter() - t0
     print()
 
@@ -138,6 +168,8 @@ def main() -> int:
               f"(speed is not the point here; the C++ app runs on the GPU).", "",
               "| stem | difference vs official | result |", "| --- | --- | --- |"]
     out_dir = REPO / "data" / "parity" / song.stem
+    if args.model != "htdemucs":
+        out_dir = out_dir / f"{args.model}_onnx"
     out_dir.mkdir(parents=True, exist_ok=True)
     for i, name in enumerate(cfg.sources):
         d = db(ours[i] - ref[i], ref[i])
@@ -152,9 +184,9 @@ def main() -> int:
     if gpu:
         print("  info: official demucs on the GPU, for comparison")
         with torch.no_grad():
-            ref_gpu = apply_model(model, torch.from_numpy(mixture[None]), shifts=0, split=True,
+            ref_gpu = apply_model(bag, torch.from_numpy(mixture[None]), shifts=0, split=True,
                                   overlap=cfg.overlap, device="cuda")[0].cpu().numpy().astype(np.float64)
-        model.cpu()
+        bag.cpu()
         lines += ["For information (not a pass/fail): the official demucs on the GPU vs on the CPU, "
                   "showing how much GPU rounding alone moves each stem:", "",
                   "| stem | official GPU vs official CPU |", "| --- | --- |"]
@@ -164,10 +196,10 @@ def main() -> int:
     lines += [
               f"Sum of our 4 stems vs the original mix: {residual:.1f} dB (how much the split loses or adds; "
               f"a property of the model, not of the export).", "",
-              f"Stems to listen to: `data/parity/{song.stem}/`", "",
+              f"Stems to listen to: `{out_dir.relative_to(REPO).as_posix()}/`", "",
               f"**Overall: {'PASS' if ok else 'FAIL'}**"]
 
-    report = REPO / "data" / "reports" / "parity_htdemucs.md"
+    report = REPO / "data" / "reports" / f"parity_{args.model}.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"overall: {'PASS' if ok else 'FAIL'}; report: {report}")

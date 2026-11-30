@@ -50,7 +50,7 @@ class HTDemucsConfig:
 
 # ---------------------------------------------------------------------------
 # STFT / iSTFT (torch.stft / torch.istft semantics: hann window (periodic),
-# normalized=True, center=True with reflect padding)
+# center=True with reflect padding). htdemucs uses normalized=True, BS-RoFormer False.
 # ---------------------------------------------------------------------------
 
 
@@ -59,9 +59,9 @@ def hann(n: int) -> np.ndarray:
     return (0.5 - 0.5 * np.cos(2.0 * np.pi * np.arange(n) / n)).astype(np.float64)
 
 
-def stft(x: np.ndarray, nfft: int, hop: int) -> np.ndarray:
+def stft(x: np.ndarray, nfft: int, hop: int, normalized: bool = True) -> np.ndarray:
     """x: (..., length) real -> (..., nfft//2+1, frames) complex. Matches torch.stft
-    (center=True, pad_mode='reflect', normalized=True, onesided)."""
+    (center=True, pad_mode='reflect', onesided; normalized as given)."""
     *lead, length = x.shape
     x2 = x.reshape(-1, length).astype(np.float64)
     x2 = np.pad(x2, ((0, 0), (nfft // 2, nfft // 2)), mode="reflect")
@@ -69,18 +69,22 @@ def stft(x: np.ndarray, nfft: int, hop: int) -> np.ndarray:
     window = hann(nfft)
     idx = np.arange(nfft)[None, :] + hop * np.arange(frames)[:, None]  # (frames, nfft)
     segments = x2[:, idx] * window  # (batch, frames, nfft)
-    z = np.fft.rfft(segments, axis=-1) / math.sqrt(nfft)  # normalized=True
+    z = np.fft.rfft(segments, axis=-1)
+    if normalized:
+        z /= math.sqrt(nfft)
     z = np.swapaxes(z, -1, -2)  # (batch, freqs, frames)
     return z.reshape(*lead, z.shape[-2], z.shape[-1])
 
 
-def istft(z: np.ndarray, nfft: int, hop: int, length: int) -> np.ndarray:
+def istft(z: np.ndarray, nfft: int, hop: int, length: int, normalized: bool = True) -> np.ndarray:
     """Inverse of stft(): (..., nfft//2+1, frames) -> (..., length). Matches torch.istft
-    (center=True, normalized=True, hann window, window-squared normalisation)."""
+    (center=True, hann window, window-squared normalisation; normalized as given)."""
     *lead, freqs, frames = z.shape
     z2 = z.reshape(-1, freqs, frames)
     window = hann(nfft)
-    segments = np.fft.irfft(np.swapaxes(z2, -1, -2), n=nfft, axis=-1) * math.sqrt(nfft)
+    segments = np.fft.irfft(np.swapaxes(z2, -1, -2), n=nfft, axis=-1)
+    if normalized:
+        segments *= math.sqrt(nfft)
     segments *= window
     total = nfft + hop * (frames - 1)
     out = np.zeros((z2.shape[0], total))
@@ -213,3 +217,23 @@ def separate(mix: np.ndarray, network: Network, cfg: HTDemucsConfig = HTDemucsCo
         if progress:
             progress(i + 1, len(offsets))
     return out / weight_sum
+
+
+def separate_bag(mix: np.ndarray, networks: list[Network], weights: list[list[float]],
+                 cfg: HTDemucsConfig = HTDemucsConfig(),
+                 progress: Callable[[int, int, int], None] | None = None) -> np.ndarray:
+    """A bag of networks (like htdemucs_ft: one specialist per stem) -> stems (S, C, length).
+
+    Mirrors demucs BagOfModels in apply_model: each network separates the whole song,
+    and stem s is the weighted average over networks with weights[k][s]. A network
+    whose weights are all zero for the stems still needed is skipped."""
+    w = np.asarray(weights, dtype=np.float64)  # (networks, S)
+    out = np.zeros((len(cfg.sources), mix.shape[0], mix.shape[-1]))
+    for k, network in enumerate(networks):
+        if not w[k].any():
+            continue
+        report = (lambda i, n, k=k: progress(k + 1, i, n)) if progress else None
+        out += w[k][:, None, None] * separate(mix, network, cfg, report)
+        if hasattr(network, "close"):  # let the caller free this network before the next one
+            network.close()
+    return out / w.sum(axis=0)[:, None, None]
