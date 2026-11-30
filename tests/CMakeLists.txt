@@ -9,13 +9,16 @@ add_executable(sinter_tests
   audio/test_audio_file.cpp
   audio/test_player.cpp
   audio/test_device_playback.cpp
+  library/test_library.cpp
+  library/test_library_db.cpp
+  library/test_stem_cache.cpp
   separation/test_onnx_model.cpp
   separation/test_stft.cpp
   separation/test_host.cpp
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 
-target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio sinter_separation doctest::doctest)
+target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio sinter_separation sinter_library doctest::doctest)
 target_include_directories(sinter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_test(NAME sinter_tests COMMAND sinter_tests)

@@ -35,6 +35,10 @@ DecodeResult decodeAudioFile(const std::string& utf8Path);
 // Returns an empty string on success, else the error.
 std::string writeWavFile(const std::string& utf8Path, const AudioData& audio);
 
+// Writes `audio` as a 16-bit FLAC file (UTF-8 path), replacing any existing file.
+// Samples outside -1..1 are clipped: scale them first. Returns "" on success, else the error.
+std::string writeFlacFile(const std::string& utf8Path, const AudioData& audio);
+
 // Returns `in` converted to `targetRate`, same channels, timing preserved
 // (the converter's delay is compensated). Returns a copy if the rates match.
 // Current converter: JUCE's windowed sinc. Fine for testing; to be replaced

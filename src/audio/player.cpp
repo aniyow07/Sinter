@@ -35,14 +35,17 @@ Player::~Player()
 // Main thread
 // ---------------------------------------------------------------------------
 
-void Player::load(const std::string& utf8Path)
+void Player::load(const std::string& utf8Path, float gain)
 {
     if (isLoading()) return;
 
     const double targetRate = deviceRate_.load();
     pendingName_ = fileNameOf(utf8Path);
-    pending_ = std::async(std::launch::async, [utf8Path, targetRate] {
+    pending_ = std::async(std::launch::async, [utf8Path, targetRate, gain] {
         DecodeResult result = decodeAudioFile(utf8Path);
+        if (result.audio && gain != 1.0f)
+            for (auto& channel : result.audio->channels)
+                for (float& v : channel) v *= gain;
         if (result.audio && targetRate > 0.0 && result.audio->sampleRate != targetRate)
             *result.audio = resample(*result.audio, targetRate);
         return result;

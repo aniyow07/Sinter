@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -102,4 +103,20 @@ TEST_CASE("writeWavFile writes 32-bit float that decodes back exactly")
     REQUIRE_MESSAGE(decoded.audio != nullptr, decoded.error);
     CHECK(decoded.audio->sampleRate == 44100.0);
     CHECK(decoded.audio->channels == audio.channels);
+}
+
+// Optional timing: decode a file and resample it to 48 kHz. Set SINTER_TEST_TIMING_FILE.
+TEST_CASE("decode and resample timing (optional)")
+{
+    const char* path = std::getenv("SINTER_TEST_TIMING_FILE");
+    if (path == nullptr || *path == '\0') return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto decoded = decodeAudioFile(path);
+    REQUIRE_MESSAGE(decoded.audio != nullptr, decoded.error);
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto resampled = resample(*decoded.audio, 48000.0);
+    const auto t2 = std::chrono::steady_clock::now();
+    MESSAGE(decoded.audio->durationSeconds() << " s of audio: decode "
+            << std::chrono::duration<double>(t1 - t0).count() << " s, resample to 48 kHz "
+            << std::chrono::duration<double>(t2 - t1).count() << " s");
 }

@@ -9,7 +9,6 @@
 
 #include "imgui.h"
 
-#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -27,9 +26,8 @@ std::string formatTime(double seconds)
 
 const ImVec4 kErrorColor{1.0f, 0.4f, 0.4f, 1.0f};
 
-// Development layout: models/ and data/ in the source tree (the real app gets its own folders later).
+// Development layout: the models are read from the source tree (the real app ships them later).
 const std::filesystem::path kRepo = SINTER_SOURCE_DIR;
-const char* const kStemNames[] = {"vocals", "drums", "bass", "other"};
 
 std::string utf8(const std::filesystem::path& p)
 {
@@ -37,23 +35,12 @@ std::string utf8(const std::filesystem::path& p)
     return std::string(s.begin(), s.end());
 }
 
-std::filesystem::path fromUtf8(const std::string& s)
-{
-    return std::filesystem::path(std::u8string(s.begin(), s.end()));
-}
-
-template <typename T>
-bool isReady(const std::future<T>& f)
-{
-    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-}
-
 } // namespace
 
 DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player,
                    std::string audioError)
     : window_(window), audio_(audio), tone_(tone), player_(player), audioError_(std::move(audioError)),
-      splitter_(kRepo / "models")
+      library_({library::Library::defaultCacheDir(), library::Library::stemSplitter(kRepo / "models")})
 {
     tone_.setVolume(toneVolume_);
 }
@@ -64,10 +51,10 @@ void DevPanel::draw()
         std::lock_guard lock(chosenMutex_);
         if (!chosenFile_.empty()) {
             player_.load(chosenFile_);
-            songPath_ = chosenFile_;
-            splitMessage_.clear();
             chosenFile_.clear();
         }
+        for (const auto& path : chosenImports_) library_.import(path);
+        chosenImports_.clear();
     }
 
     ImGui::Begin("Sinter", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -76,7 +63,7 @@ void DevPanel::draw()
     } else {
         drawPlayer();
         ImGui::Separator();
-        drawStems();
+        drawLibrary();
         ImGui::Separator();
         drawTone();
         ImGui::Separator();
@@ -127,103 +114,78 @@ void DevPanel::drawPlayer()
     ImGui::EndDisabled();
 }
 
-std::filesystem::path DevPanel::stemsFolder() const
+void DevPanel::drawLibrary()
 {
-    return kRepo / "data" / "stems" / fromUtf8(songPath_).stem();
-}
+    library_.update();
 
-void DevPanel::startSplit()
-{
-    splitError_ = false;
-    splitMessage_ = "decoding...";
-    decoding_ = std::async(std::launch::async, [path = songPath_] {
-        DecodeResult r = decodeAudioFile(path);
-        if (r.audio) {
-            *r.audio = resample(*r.audio, 44100.0);
-            auto& ch = r.audio->channels;
-            if (ch.size() == 1) ch.push_back(ch[0]);
-            ch.resize(2);
-        }
-        return r;
-    });
-}
+    ImGui::TextDisabled("Library");
+    if (ImGui::Button("Import songs...")) openImportDialog();
+    ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft)\n"
+                          "and keeps the stems. Songs already split load instantly.");
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", utf8(library::Library::defaultCacheDir()).c_str());
 
-void DevPanel::drawStems()
-{
-    // Move finished background work along.
-    if (isReady(decoding_)) {
-        DecodeResult r = decoding_.get();
-        if (r.audio) {
-            splitter_.start(std::move(r.audio->channels));
-        } else {
-            splitError_ = true;
-            splitMessage_ = r.error;
+    using State = library::SongEntry::State;
+    const auto& songs = library_.songs();
+    if (songs.empty()) {
+        ImGui::TextUnformatted("No songs yet.");
+        return;
+    }
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
+    if (!ImGui::BeginTable("songs", 4, flags)) return;
+    ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
+    ImGui::TableSetupColumn("Length");
+    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
+    ImGui::TableSetupColumn("Play");
+    ImGui::TableHeadersRow();
+    for (const auto& song : songs) {
+        ImGui::PushID(static_cast<int>(song.ticket));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(song.title.c_str());
+        ImGui::SetItemTooltip("%s", song.path.c_str());
+        ImGui::TableNextColumn();
+        if (song.durationSeconds > 0.0) ImGui::TextUnformatted(formatTime(song.durationSeconds).c_str());
+        ImGui::TableNextColumn();
+        switch (song.state) {
+        case State::Queued:    ImGui::TextUnformatted("queued"); break;
+        case State::Checking:  ImGui::TextUnformatted("checking..."); break;
+        case State::Splitting: ImGui::ProgressBar(static_cast<float>(song.progress), ImVec2(-1.0f, 0.0f), "splitting"); break;
+        case State::Ready:     ImGui::TextUnformatted(song.fromCache ? "ready (cached)" : "ready"); break;
+        case State::Failed:
+            ImGui::TextColored(kErrorColor, "failed");
+            ImGui::SetItemTooltip("%s", song.error.c_str());
+            break;
         }
-    }
-    const auto progress = splitter_.progress();
-    if (progress.state == separation::StemSplitter::State::Failed && !splitError_) {
-        splitError_ = true;
-        splitMessage_ = "split failed: " + progress.error;
-    }
-    if (auto stems = splitter_.takeResult()) {
-        char text[160];
-        std::snprintf(text, sizeof(text), "split on the %s in %.0f s, writing...",
-                      stems->device == separation::Device::Gpu ? "GPU" : "CPU", stems->seconds);
-        splitMessage_ = text;
-        if (!stems->gpuError.empty()) splitMessage_ += " (GPU not used: " + stems->gpuError + ")";
-        writing_ = std::async(std::launch::async, [folder = stemsFolder(), s = std::move(*stems)]() mutable {
-            separation::Planar* parts[] = {&s.vocals, &s.drums, &s.bass, &s.other};
-            for (int i = 0; i < 4; ++i) {
-                AudioData audio;
-                audio.sampleRate = 44100.0;
-                audio.channels = std::move(*parts[i]);
-                const std::string error = writeWavFile(utf8(folder / (std::string(kStemNames[i]) + ".wav")), audio);
-                if (!error.empty()) return error;
+        ImGui::TableNextColumn();
+        ImGui::BeginDisabled(player_.isLoading());
+        if (ImGui::SmallButton("mix")) player_.load(song.path);
+        if (song.state == State::Ready)
+            for (const auto& stem : song.stems) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(stem.type.c_str())) player_.load(utf8(library_.stemPath(stem)), stem.gain);
             }
-            return std::string();
-        });
+        ImGui::EndDisabled();
+        ImGui::PopID();
     }
-    if (isReady(writing_)) {
-        const std::string error = writing_.get();
-        splitError_ = !error.empty();
-        splitMessage_ = error.empty() ? splitMessage_.substr(0, splitMessage_.find(", writing")) + ", saved" : error;
-    }
+    ImGui::EndTable();
+}
 
-    ImGui::TextDisabled("Stems");
-    const bool running = decoding_.valid() || writing_.valid() ||
-                         progress.state == separation::StemSplitter::State::Running;
-    ImGui::BeginDisabled(songPath_.empty() || running);
-    if (ImGui::Button("Split song")) startSplit();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Splits the open song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft).");
-    if (progress.state == separation::StemSplitter::State::Running) {
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) splitter_.cancel();
-        const std::string label = separation::StemSplitter::stepName(progress.step);
-        ImGui::ProgressBar(static_cast<float>(progress.fraction), ImVec2(-1.0f, 0.0f), label.c_str());
-    }
-    if (progress.state == separation::StemSplitter::State::Cancelled && splitMessage_ == "decoding...")
-        splitMessage_ = "cancelled";
-    if (!splitMessage_.empty()) {
-        if (splitError_) ImGui::TextColored(kErrorColor, "%s", splitMessage_.c_str());
-        else ImGui::TextUnformatted(splitMessage_.c_str());
-    }
+void DevPanel::openImportDialog()
+{
+    static const SDL_DialogFileFilter filters[] = {
+        {"Audio files", "mp3;wav;flac;ogg;aif;aiff"},
+        {"All files", "*"},
+    };
+    SDL_ShowOpenFileDialog(&DevPanel::onImportChosen, this, window_, filters, 2, nullptr, true);
+}
 
-    // Play a stem on its own (through the song player) once its file exists.
-    if (songPath_.empty() || running) return;
-    const auto folder = stemsFolder();
-    bool first = true;
-    for (const char* name : kStemNames) {
-        const auto path = folder / (std::string(name) + ".wav");
-        if (!std::filesystem::exists(path)) continue;
-        if (!first) ImGui::SameLine();
-        first = false;
-        if (ImGui::Button((std::string("Play ") + name).c_str())) player_.load(utf8(path));
-    }
-    if (!first) {
-        ImGui::SameLine();
-        if (ImGui::Button("Play mix")) player_.load(songPath_);
-    }
+void DevPanel::onImportChosen(void* userdata, const char* const* files, int)
+{
+    if (files == nullptr) return; // error or cancelled
+    auto* self = static_cast<DevPanel*>(userdata);
+    std::lock_guard lock(self->chosenMutex_);
+    for (; *files != nullptr; ++files) self->chosenImports_.emplace_back(*files); // UTF-8
 }
 
 void DevPanel::drawTone()

@@ -1,0 +1,15 @@
+# sinter_library: the user's songs (SQLite) and their cached stems, imported on a background worker.
+# SQLite and JUCE stay private to this module: public headers must not include them.
+
+add_library(sinter_library STATIC
+  library.cpp
+  library.h
+  library_db.cpp
+  library_db.h
+  stem_cache.cpp
+  stem_cache.h)
+sinter_configure_target(sinter_library)
+
+target_link_libraries(sinter_library
+  PUBLIC  sinter_common sinter_audio sinter_separation
+  PRIVATE SQLite::SQLite3 sinter_juce)  # juce_cryptography: SHA-256

@@ -28,6 +28,7 @@ add_subdirectory(src/common)   # sinter_common: realtime guard, lock-free queues
 add_subdirectory(src/dsp)      # sinter_dsp:    realtime-safe signal processing (ramps; later EQ, stretch)
 add_subdirectory(src/audio)    # sinter_audio:  sound device, audio callback, file decoding, player (JUCE)
 add_subdirectory(src/separation) # sinter_separation: song -> stems with the ONNX networks (ONNX Runtime)
+add_subdirectory(src/library)  # sinter_library: songs (SQLite) + stem cache + import worker
 add_subdirectory(src/tools)    # sinter_split:  command-line developer tools
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)
 

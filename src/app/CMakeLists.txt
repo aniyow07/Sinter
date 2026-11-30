@@ -6,6 +6,6 @@ add_executable(sinter WIN32
   dev_panel.h)
 sinter_configure_target(sinter)
 
-target_link_libraries(sinter PRIVATE sinter_audio sinter_separation imgui)
-# Development layout: the dev panel reads models/ and writes data/stems/ in the source tree.
+target_link_libraries(sinter PRIVATE sinter_audio sinter_library imgui)
+# Development layout: the dev panel reads models/ from the source tree.
 target_compile_definitions(sinter PRIVATE SINTER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

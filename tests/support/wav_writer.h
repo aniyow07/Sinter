@@ -25,6 +25,23 @@ private:
     std::filesystem::path path_;
 };
 
+// A unique empty folder in the system temp folder; deleted with its contents when this goes out of scope.
+class TempDir {
+public:
+    explicit TempDir(const std::string& name)
+        : path_(std::filesystem::temp_directory_path() / ("sinter_test_" + name))
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(path_, ec);
+        std::filesystem::create_directories(path_);
+    }
+    ~TempDir() { std::error_code ec; std::filesystem::remove_all(path_, ec); }
+    const std::filesystem::path& path() const { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
 // Writes 16-bit PCM. `channels` are equal length, values in -1..1.
 inline void writeWav16(const std::filesystem::path& path, int sampleRate,
                        const std::vector<std::vector<float>>& channels)

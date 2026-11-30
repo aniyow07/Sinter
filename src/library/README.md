@@ -1,0 +1,14 @@
+# library
+
+The user's songs and their stems (see `docs/DESIGN.md`, Storage). Everything here runs on
+the import worker, never on the audio thread. SQLite and JUCE are used here only, and never
+appear in this module's public headers.
+
+| File | What it is |
+| --- | --- |
+| `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
+| `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `stemsUsable`. |
+| `library.h/.cpp` | `Library`: import queue and worker. Known file -> ready without decoding; known audio -> ready; else split, save, record. Talks to the UI through SPSC queues and atomics. |
+
+Cache folder (default `%LOCALAPPDATA%\Sinter`): `library.db` and `stems/<hash>/{vocals,drums,bass,other}.flac`.
+Stems made by another `kStemModelVersion` are split again on the next import.

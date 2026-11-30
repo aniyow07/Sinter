@@ -1,0 +1,147 @@
+// Library import worker end to end, with a fake splitter (no GPU, no models).
+
+#include "library/library.h"
+#include "separation/stem_splitter.h"
+#include "support/wav_writer.h"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+
+using namespace sinter;
+using namespace sinter::library;
+
+namespace {
+
+// Splits by copying the mix into every stem, counting calls.
+Library::SplitFunction fakeSplitter(std::atomic<int>& calls)
+{
+    return [&calls](const separation::Planar& mix, const std::function<bool(double)>& progress) {
+        ++calls;
+        progress(0.5);
+        separation::Stems stems;
+        stems.vocals = stems.drums = stems.bass = stems.other = mix;
+        return std::optional<separation::Stems>(std::move(stems));
+    };
+}
+
+void waitIdle(Library& library)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (library.busy() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE_FALSE(library.busy());
+    library.update();
+}
+
+std::string utf8(const std::filesystem::path& p)
+{
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+}  // namespace
+
+TEST_CASE("Library splits a new song once and finds it again by file, by audio after a rename, and after a restart")
+{
+    test::TempDir dir("library");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100), test::sine(220, 44100, 44100)});
+    std::atomic<int> splits{0};
+
+    {
+        Library library({cache, fakeSplitter(splits)});
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        const SongEntry& e = library.songs()[0];
+        CHECK_MESSAGE(e.state == SongEntry::State::Ready, e.error);
+        CHECK_FALSE(e.fromCache);
+        CHECK(e.songId > 0);
+        CHECK(e.title == "song");
+        CHECK(e.durationSeconds == doctest::Approx(1.0));
+        REQUIRE(e.stems.size() == 4);
+        CHECK(std::filesystem::exists(library.stemPath(e.stems[0])));
+        CHECK(splits == 1);
+
+        // Same file again: no split, same list entry.
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        CHECK(library.songs().size() == 1);
+        CHECK(library.songs()[0].fromCache);
+        CHECK(splits == 1);
+
+        // Renamed: recognised by its audio.
+        const auto renamed = dir.path() / std::filesystem::path(u8"renamed é.wav");  // non-ASCII name
+        std::filesystem::rename(song, renamed);
+        REQUIRE(library.import(utf8(renamed)));
+        waitIdle(library);
+        CHECK(library.songs().size() == 1);
+        CHECK(library.songs()[0].state == SongEntry::State::Ready);
+        CHECK(library.songs()[0].path == utf8(renamed));
+        CHECK(splits == 1);
+    }
+
+    // Restart: the saved song is listed, ready, without importing.
+    Library restarted({cache, fakeSplitter(splits)});
+    waitIdle(restarted);
+    REQUIRE(restarted.songs().size() == 1);
+    CHECK(restarted.songs()[0].state == SongEntry::State::Ready);
+    CHECK(splits == 1);
+}
+
+TEST_CASE("Library splits a file again when its audio changed")
+{
+    test::TempDir dir("library_changed");
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 22050)});
+    std::atomic<int> splits{0};
+    Library library({dir.path() / "cache", fakeSplitter(splits)});
+    REQUIRE(library.import(utf8(song)));
+    waitIdle(library);
+
+    test::writeWav16(song, 44100, {test::sine(330, 44100, 30000)});  // different audio and size
+    REQUIRE(library.import(utf8(song)));
+    waitIdle(library);
+    CHECK(splits == 2);
+    CHECK(library.songs().size() == 2);  // two different songs (by audio)
+    for (const auto& e : library.songs()) CHECK_MESSAGE(e.state == SongEntry::State::Ready, e.error);
+}
+
+TEST_CASE("Library reports a missing file")
+{
+    test::TempDir dir("library_missing");
+    std::atomic<int> splits{0};
+    Library library({dir.path() / "cache", fakeSplitter(splits)});
+    REQUIRE(library.import(utf8(dir.path() / "nope.mp3")));
+    waitIdle(library);
+    REQUIRE(library.songs().size() == 1);
+    CHECK(library.songs()[0].state == SongEntry::State::Failed);
+    CHECK(!library.songs()[0].error.empty());
+    CHECK(splits == 0);
+}
+
+// Optional: a real import with the GPU splitter. Set SINTER_TEST_LIBRARY_SONG to a song (a short one).
+TEST_CASE("Library imports a real song with the real splitter (optional)")
+{
+    const char* path = std::getenv("SINTER_TEST_LIBRARY_SONG");
+    if (path == nullptr || *path == '\0') return;
+    test::TempDir dir("library_real");
+    Library library({dir.path(), Library::stemSplitter(std::filesystem::path(SINTER_SOURCE_DIR) / "models")});
+    REQUIRE(library.import(path));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+    while (library.busy() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    library.update();
+    REQUIRE(library.songs().size() == 1);
+    const SongEntry& e = library.songs()[0];
+    REQUIRE_MESSAGE(e.state == SongEntry::State::Ready, e.error);
+    for (const auto& stem : e.stems) {
+        MESSAGE(stem.type << ": gain " << stem.gain << ", " << std::filesystem::file_size(library.stemPath(stem)) / 1e6 << " MB");
+        CHECK(std::filesystem::exists(library.stemPath(stem)));
+    }
+}

@@ -54,24 +54,23 @@ DecodeResult decodeAudioFile(const std::string& utf8Path)
     return result;
 }
 
-std::string writeWavFile(const std::string& utf8Path, const AudioData& audio)
+namespace {
+
+std::string writeAudioFile(juce::AudioFormat& format, const juce::AudioFormatWriterOptions& options,
+                           const std::string& utf8Path, const AudioData& audio)
 {
     const juce::File file(juce::String::fromUTF8(utf8Path.c_str()));
     if (audio.numChannels() == 0 || audio.sampleRate <= 0.0) return "Nothing to write: " + utf8Path;
     if (!file.getParentDirectory().createDirectory()) return "Cannot create the folder for: " + utf8Path;
     file.deleteFile();
 
-    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream>(file);
-    if (!static_cast<juce::FileOutputStream*>(stream.get())->openedOk()) return "Cannot write: " + utf8Path;
+    auto fileStream = std::make_unique<juce::FileOutputStream>(file);
+    if (!fileStream->openedOk()) return "Cannot write: " + utf8Path;
+    std::unique_ptr<juce::OutputStream> stream = std::move(fileStream);
 
-    juce::WavAudioFormat wav;
-    const auto options = juce::AudioFormatWriterOptions{}
-                             .withSampleRate(audio.sampleRate)
-                             .withNumChannels(audio.numChannels())
-                             .withBitsPerSample(32)
-                             .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
-    std::unique_ptr<juce::AudioFormatWriter> writer = wav.createWriterFor(stream, options);
-    if (writer == nullptr) return "Cannot create a WAV writer for: " + utf8Path;
+    std::unique_ptr<juce::AudioFormatWriter> writer =
+        format.createWriterFor(stream, options.withSampleRate(audio.sampleRate).withNumChannels(audio.numChannels()));
+    if (writer == nullptr) return "Cannot create a writer for: " + utf8Path;
 
     std::vector<const float*> src(audio.channels.size());
     constexpr std::int64_t kChunk = 1 << 20;
@@ -81,6 +80,23 @@ std::string writeWavFile(const std::string& utf8Path, const AudioData& audio)
         if (!writer->writeFromFloatArrays(src.data(), audio.numChannels(), count)) return "Write failed: " + utf8Path;
     }
     return {};
+}
+
+} // namespace
+
+std::string writeFlacFile(const std::string& utf8Path, const AudioData& audio)
+{
+    juce::FlacAudioFormat flac;
+    return writeAudioFile(flac, juce::AudioFormatWriterOptions{}.withBitsPerSample(16), utf8Path, audio);
+}
+
+std::string writeWavFile(const std::string& utf8Path, const AudioData& audio)
+{
+    juce::WavAudioFormat wav;
+    return writeAudioFile(wav,
+                          juce::AudioFormatWriterOptions{}.withBitsPerSample(32).withSampleFormat(
+                              juce::AudioFormatWriterOptions::SampleFormat::floatingPoint),
+                          utf8Path, audio);
 }
 
 AudioData resample(const AudioData& in, double targetRate)

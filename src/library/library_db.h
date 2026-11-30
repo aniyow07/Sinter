@@ -1,0 +1,65 @@
+#pragma once
+
+// LibraryDb: the song library database (SQLite, cache/library.db). See docs/DESIGN.md, Storage.
+// Use from one thread only (the library's import worker); it is not thread safe.
+// SQLite stays private to this module: this header does not include it.
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sinter::library {
+
+struct SongRecord {
+    std::int64_t id = 0;
+    std::string hash;           // SHA-256 of the decoded audio (hex): identifies the song
+    std::string path;           // UTF-8 path of the original file where it was last seen
+    std::int64_t fileSize = 0;  // with fileTime: recognises a known file without decoding it
+    std::int64_t fileTime = 0;
+    std::string title;
+    double durationSeconds = 0.0;
+};
+
+struct StemRecord {
+    std::string type;          // vocals, drums, bass, other
+    std::string file;          // relative to the cache folder, e.g. stems/<hash>/vocals.flac
+    float gain = 1.0f;         // multiply on playback (stems that would clip are saved quieter)
+    std::string modelVersion;  // which separation produced it
+};
+
+class LibraryDb {
+public:
+    static constexpr int kSchemaVersion = 1;
+
+    // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
+    static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
+    ~LibraryDb();
+    LibraryDb(const LibraryDb&) = delete;
+    LibraryDb& operator=(const LibraryDb&) = delete;
+
+    int schemaVersion() const;
+
+    std::optional<SongRecord> findByHash(const std::string& hash) const;
+    std::optional<SongRecord> findByFile(const std::string& path, std::int64_t size, std::int64_t time) const;
+    std::vector<SongRecord> allSongs() const;
+
+    // Inserts the song, or updates the song with the same hash (its new path, size, time,
+    // title, duration). Returns its id.
+    std::int64_t saveSong(const SongRecord& song);
+
+    // Replaces all stems of a song.
+    void setStems(std::int64_t songId, const std::vector<StemRecord>& stems);
+    std::vector<StemRecord> stems(std::int64_t songId) const;
+
+    // Throws std::runtime_error on database errors (methods above too).
+
+private:
+    struct Impl;
+    explicit LibraryDb(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace sinter::library

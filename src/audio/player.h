@@ -48,7 +48,9 @@ public:
     // Starts loading a file (UTF-8 path). Ignored while another load is running.
     // A song that is playing keeps playing until the new one is ready, then
     // the new one takes over.
-    void load(const std::string& utf8Path);
+    // `gain` scales the song (stems saved quieter to avoid clipping are played back at
+    // their real level with the gain stored in the library).
+    void load(const std::string& utf8Path, float gain = 1.0f);
     void play();
     void pause();
     void stop(); // pause and rewind to the start

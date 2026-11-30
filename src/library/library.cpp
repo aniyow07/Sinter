@@ -1,0 +1,247 @@
+#include "library/library.h"
+
+#include "audio/audio_file.h"
+#include "library/stem_cache.h"
+#include "separation/stem_splitter.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+
+namespace sinter::library {
+
+namespace {
+
+std::filesystem::path fromUtf8(const std::string& s)
+{
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
+std::string utf8(const std::filesystem::path& p)
+{
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+}  // namespace
+
+Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
+{
+    return [modelsDir = std::move(modelsDir)](const separation::Planar& mix, const std::function<bool(double)>& progress) {
+        return separation::StemSplitter::split(mix, modelsDir, separation::DevicePreference::Auto,
+                                               [&](int, double fraction) { return progress(fraction); });
+    };
+}
+
+std::filesystem::path Library::defaultCacheDir()
+{
+    wchar_t* base = nullptr;
+    size_t length = 0;
+    std::filesystem::path dir;
+    if (_wdupenv_s(&base, &length, L"LOCALAPPDATA") == 0 && base != nullptr) dir = base;
+    std::free(base);
+    if (dir.empty()) dir = std::filesystem::temp_directory_path();
+    return dir / "Sinter";
+}
+
+Library::Library(Settings settings) : settings_(std::move(settings))
+{
+    pending_ = 1;  // the initial load of saved songs
+    worker_ = std::thread([this] { work(); });
+}
+
+Library::~Library()
+{
+    stop_ = true;
+    wake_.fetch_add(1);
+    wake_.notify_one();
+    if (worker_.joinable()) worker_.join();
+}
+
+bool Library::import(const std::string& utf8Path)
+{
+    Request request{nextTicket_, utf8Path};
+    pending_.fetch_add(1);
+    if (!requests_.tryPush(std::move(request))) {
+        pending_.fetch_sub(1);
+        return false;
+    }
+    SongEntry entry;
+    entry.ticket = nextTicket_++;
+    entry.path = utf8Path;
+    entry.title = utf8(fromUtf8(utf8Path).stem());
+    songs_.push_back(std::move(entry));
+    wake_.fetch_add(1);
+    wake_.notify_one();
+    return true;
+}
+
+void Library::update()
+{
+    Event event;
+    while (events_.tryPop(event)) {
+        SongEntry& in = event.entry;
+        auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == in.ticket; });
+        // A song already in the list (same database id) is updated instead of listed twice.
+        if (in.songId != 0) {
+            auto same = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) {
+                return e.songId == in.songId && e.ticket != in.ticket;
+            });
+            if (same != songs_.end()) {
+                in.ticket = same->ticket;
+                *same = std::move(in);
+                if (it != songs_.end()) songs_.erase(it);
+                continue;
+            }
+        }
+        if (it != songs_.end()) *it = std::move(in);
+        else songs_.push_back(std::move(in));
+    }
+
+    const std::int64_t ticket = progressTicket_.load();
+    for (auto& e : songs_)
+        if (e.ticket == ticket && e.state == SongEntry::State::Splitting) e.progress = progress_.load();
+}
+
+std::filesystem::path Library::stemPath(const StemRecord& stem) const
+{
+    return settings_.cacheDir / std::filesystem::path(stem.file);
+}
+
+bool Library::busy() const { return pending_.load() > 0; }
+
+void Library::send(const SongEntry& entry)
+{
+    Event event{entry};
+    while (!events_.tryPush(std::move(event))) {
+        if (stop_) return;  // the UI is gone
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
+void Library::work()
+{
+    std::string dbError;
+    std::unique_ptr<LibraryDb> db = LibraryDb::open(settings_.cacheDir / "library.db", dbError);
+
+    // Saved songs first (tickets below zero, so they never clash with imports).
+    if (db) {
+        try {
+            std::int64_t ticket = -1;
+            for (const auto& song : db->allSongs()) {
+                SongEntry e;
+                e.ticket = ticket--;
+                e.songId = song.id;
+                e.path = song.path;
+                e.title = song.title;
+                e.durationSeconds = song.durationSeconds;
+                e.stems = db->stems(song.id);
+                e.fromCache = true;
+                e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
+                if (e.state == SongEntry::State::Failed) e.error = "stems missing or outdated: import the song again";
+                send(e);
+            }
+        } catch (const std::exception& e) {
+            dbError = e.what();
+        }
+    }
+    pending_.fetch_sub(1);
+
+    while (!stop_) {
+        const std::uint32_t seen = wake_.load();
+        Request request;
+        if (!requests_.tryPop(request)) {
+            wake_.wait(seen);
+            continue;
+        }
+        process(db.get(), dbError, request);
+        pending_.fetch_sub(1);
+    }
+}
+
+void Library::process(LibraryDb* db, const std::string& dbError, const Request& request)
+{
+    SongEntry e;
+    e.ticket = request.ticket;
+    e.path = request.path;
+    e.title = utf8(fromUtf8(request.path).stem());
+    auto fail = [&](const std::string& error) {
+        e.state = SongEntry::State::Failed;
+        e.error = error;
+        send(e);
+    };
+    if (db == nullptr) return fail("library database unavailable: " + dbError);
+
+    try {
+        e.state = SongEntry::State::Checking;
+        send(e);
+
+        const auto file = fromUtf8(request.path);
+        std::error_code ec;
+        const auto size = static_cast<std::int64_t>(std::filesystem::file_size(file, ec));
+        if (ec) return fail("file not found: " + request.path);
+        const auto time = static_cast<std::int64_t>(std::filesystem::last_write_time(file, ec).time_since_epoch().count());
+
+        auto ready = [&](const SongRecord& song, std::vector<StemRecord> stems, bool fromCache) {
+            e.songId = song.id;
+            e.title = song.title;
+            e.durationSeconds = song.durationSeconds;
+            e.stems = std::move(stems);
+            e.fromCache = fromCache;
+            e.state = SongEntry::State::Ready;
+            send(e);
+        };
+
+        // 1. The same file as before: no decoding.
+        if (auto song = db->findByFile(request.path, size, time)) {
+            auto stems = db->stems(song->id);
+            if (stemsUsable(settings_.cacheDir, stems)) return ready(*song, std::move(stems), true);
+        }
+
+        // 2. Decode and hash: the same audio under another name or place?
+        DecodeResult decoded = decodeAudioFile(request.path);
+        if (!decoded.audio) return fail(decoded.error);
+        SongRecord song;
+        song.hash = hashAudio(*decoded.audio);
+        song.path = request.path;
+        song.fileSize = size;
+        song.fileTime = time;
+        song.title = e.title;
+        song.durationSeconds = decoded.audio->durationSeconds();
+        if (auto known = db->findByHash(song.hash)) {
+            auto stems = db->stems(known->id);
+            if (stemsUsable(settings_.cacheDir, stems)) {
+                song.id = db->saveSong(song);  // remember the new path
+                return ready(song, std::move(stems), true);
+            }
+        }
+
+        // 3. Split it.
+        e.state = SongEntry::State::Splitting;
+        e.durationSeconds = song.durationSeconds;
+        progress_ = 0.0;
+        progressTicket_ = e.ticket;
+        send(e);
+        AudioData mix = resample(*decoded.audio, 44100.0);
+        decoded.audio.reset();
+        if (mix.channels.size() == 1) mix.channels.push_back(mix.channels[0]);
+        mix.channels.resize(2);
+        auto stems = settings_.split(mix.channels, [this](double fraction) {
+            progress_ = fraction;
+            return !stop_.load();
+        });
+        progressTicket_ = 0;
+        if (!stems) return fail("cancelled");
+
+        auto records = writeStems(settings_.cacheDir, song.hash, *stems);
+        song.id = db->saveSong(song);
+        db->setStems(song.id, records);
+        ready(song, std::move(records), false);
+    } catch (const std::exception& ex) {
+        progressTicket_ = 0;
+        fail(ex.what());
+    }
+}
+
+}  // namespace sinter::library

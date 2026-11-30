@@ -53,7 +53,7 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3-static)
 add_library(sinter_juce STATIC)
 target_link_libraries(sinter_juce
   PRIVATE juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics
-          juce::juce_core juce::juce_events juce::juce_dsp)
+          juce::juce_core juce::juce_events juce::juce_dsp juce::juce_cryptography)
 target_compile_definitions(sinter_juce PUBLIC
   JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
   JUCE_STANDALONE_APPLICATION=1
@@ -67,3 +67,19 @@ target_compile_features(sinter_juce PUBLIC cxx_std_20)
 # Consumers see the JUCE headers and module settings, not the sources.
 target_include_directories(sinter_juce INTERFACE $<TARGET_PROPERTY:sinter_juce,INCLUDE_DIRECTORIES>)
 target_compile_definitions(sinter_juce INTERFACE $<TARGET_PROPERTY:sinter_juce,COMPILE_DEFINITIONS>)
+
+# SQLite: the song library database. The official single-file amalgamation, compiled as a
+# static library. SHA3-256 on sqlite.org/download.html: 92281c86...df28e30 (matches this zip).
+FetchContent_Declare(sqlite3
+  URL      https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  URL_HASH SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(sqlite3)
+add_library(sqlite3 STATIC ${sqlite3_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite3 SYSTEM PUBLIC ${sqlite3_SOURCE_DIR})
+target_compile_definitions(sqlite3 PRIVATE
+  SQLITE_DQS=0                 # no double-quoted string literals
+  SQLITE_DEFAULT_FOREIGN_KEYS=1
+  SQLITE_OMIT_LOAD_EXTENSION
+  SQLITE_THREADSAFE=1)
+add_library(SQLite::SQLite3 ALIAS sqlite3)

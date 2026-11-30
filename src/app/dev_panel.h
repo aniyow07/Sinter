@@ -3,13 +3,11 @@
 // DevPanel: the temporary test-bench panel used while building Step 1
 // (tone, song player, device info, debug buttons). The real UI replaces it later.
 
-#include "audio/audio_file.h"
-#include "separation/stem_splitter.h"
+#include "library/library.h"
 
-#include <filesystem>
-#include <future>
 #include <mutex>
 #include <string>
+#include <vector>
 
 struct SDL_Window;
 
@@ -29,9 +27,9 @@ public:
 
 private:
     void drawPlayer();
-    void drawStems();
-    void startSplit();
-    std::filesystem::path stemsFolder() const;
+    void drawLibrary();
+    void openImportDialog();
+    static void onImportChosen(void* userdata, const char* const* files, int filter);
     void drawTone();
     void drawDevice();
     void openFileDialog();
@@ -43,14 +41,7 @@ private:
     Player& player_;
     std::string audioError_;
 
-    std::string songPath_; // UTF-8 path of the song last opened
-
-    // Stem splitting: decode (background) -> StemSplitter (background) -> write WAVs (background).
-    separation::StemSplitter splitter_;
-    std::future<DecodeResult> decoding_;
-    std::future<std::string> writing_;  // error text, empty on success
-    std::string splitMessage_;
-    bool splitError_ = false;
+    library::Library library_; // songs + cached stems; imports run on its worker thread
 
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
@@ -60,6 +51,7 @@ private:
     // The file dialog may answer on another thread.
     std::mutex chosenMutex_;
     std::string chosenFile_;
+    std::vector<std::string> chosenImports_;
 };
 
 } // namespace sinter
