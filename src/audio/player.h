@@ -20,7 +20,9 @@
 #include <atomic>
 #include <cstdint>
 #include <future>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace sinter {
 
@@ -37,6 +39,12 @@ public:
         double durationSeconds = 0.0;
     };
 
+    // A metronome click mixed into a loaded song (to hear where the beats are).
+    struct Click {
+        double seconds = 0.0;
+        bool beatOne = false;  // higher and louder
+    };
+
     Player() = default;
     // Destroy only after the audio device using this source has stopped.
     ~Player() override;
@@ -50,7 +58,8 @@ public:
     // the new one takes over.
     // `gain` scales the song (stems saved quieter to avoid clipping are played back at
     // their real level with the gain stored in the library).
-    void load(const std::string& utf8Path, float gain = 1.0f);
+    // `clicks` are mixed in by the loader (not the audio thread).
+    void load(const std::string& utf8Path, float gain = 1.0f, std::vector<Click> clicks = {});
     void play();
     void pause();
     void stop(); // pause and rewind to the start
@@ -104,5 +113,8 @@ private:
     std::int64_t seekWhenSilent_ = -1;     // -1: no jump pending
     dsp::LinearRamp gain_;
 };
+
+// Adds a click (a decaying sine: a long loud beep on Beat 1, a short quiet tick otherwise) at each time to every channel of `audio`.
+void addClicks(AudioData& audio, std::span<const Player::Click> clicks);
 
 } // namespace sinter

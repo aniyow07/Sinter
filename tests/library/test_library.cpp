@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -25,6 +26,21 @@ Library::SplitFunction fakeSplitter(std::atomic<int>& calls)
         separation::Stems stems;
         stems.vocals = stems.drums = stems.bass = stems.other = mix;
         return std::optional<separation::Stems>(std::move(stems));
+    };
+}
+
+// "Finds" a beat every 0.5 s with Beat 1 on every 4th, counting calls.
+Library::BeatFunction fakeBeats(std::atomic<int>& calls)
+{
+    return [&calls](const separation::Planar& channels, double sampleRate) {
+        ++calls;
+        BeatRecord r;
+        const double seconds = static_cast<double>(channels.at(0).size()) / sampleRate;
+        for (double t = 0.0; t < seconds; t += 0.5) {
+            if (r.beats.size() % 4 == 0) r.downbeats.push_back(static_cast<std::int32_t>(r.beats.size()));
+            r.beats.push_back(t);
+        }
+        return r;
     };
 }
 
@@ -131,7 +147,7 @@ TEST_CASE("Library imports a real song with the real splitter (optional)")
     const char* path = std::getenv("SINTER_TEST_LIBRARY_SONG");
     if (path == nullptr || *path == '\0') return;
     test::TempDir dir("library_real");
-    Library library({dir.path(), Library::stemSplitter(std::filesystem::path(SINTER_SOURCE_DIR) / "models")});
+    Library library(Library::defaultSettings(dir.path(), std::filesystem::path(SINTER_SOURCE_DIR) / "models"));
     REQUIRE(library.import(path));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
     while (library.busy() && std::chrono::steady_clock::now() < deadline)
@@ -143,5 +159,67 @@ TEST_CASE("Library imports a real song with the real splitter (optional)")
     for (const auto& stem : e.stems) {
         MESSAGE(stem.type << ": gain " << stem.gain << ", " << std::filesystem::file_size(library.stemPath(stem)) / 1e6 << " MB");
         CHECK(std::filesystem::exists(library.stemPath(stem)));
+    }
+}
+
+TEST_CASE("Library finds beats on import, and for songs saved before beats existed")
+{
+    test::TempDir dir("library_beats");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 2 * 44100)});  // 2 s
+    std::atomic<int> splits{0}, beatCalls{0};
+
+    {  // Imported without beat tracking (like songs imported before it existed).
+        Library library({cache, fakeSplitter(splits)});
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        CHECK_FALSE(library.songs()[0].beats);
+    }
+    {  // Restart with beats: found from the original file, without splitting again.
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1"});
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        const SongEntry& e = library.songs()[0];
+        CHECK(e.state == SongEntry::State::Ready);
+        REQUIRE_MESSAGE(e.beats, e.beatError);
+        CHECK(e.beats->beats == std::vector<double>{0.0, 0.5, 1.0, 1.5});
+        CHECK(e.beats->downbeats == std::vector<std::int32_t>{0});
+        CHECK(e.beats->modelVersion == "fake/1");
+        CHECK(beatCalls == 1);
+        CHECK(splits == 1);
+    }
+    {  // Next start: stored, nothing to do.
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1"});
+        waitIdle(library);
+        REQUIRE(library.songs()[0].beats);
+        CHECK(beatCalls == 1);
+    }
+    {  // A new beat model version: found again, this time from the stems (original file gone).
+        std::filesystem::remove(song);
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2"});
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE_MESSAGE(e.beats, e.beatError);
+        CHECK(e.beats->modelVersion == "fake/2");
+        CHECK(e.beats->beats.size() == 4);
+        CHECK(beatCalls == 2);
+    }
+    {  // A new song imported with beat tracking on gets them right away.
+        const auto other = dir.path() / "other.wav";
+        test::writeWav16(other, 44100, {test::sine(330, 44100, 44100)});  // 1 s
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2"});
+        REQUIRE(library.import(utf8(other)));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 2);
+        const auto& songs = library.songs();
+        const auto it = std::find_if(songs.begin(), songs.end(), [](const SongEntry& s) { return s.title == "other"; });
+        REQUIRE(it != songs.end());
+        const SongEntry& e = *it;
+        REQUIRE_MESSAGE(e.beats, e.beatError);
+        CHECK(e.beats->beats == std::vector<double>{0.0, 0.5});
+        CHECK(beatCalls == 3);
+        CHECK(splits == 2);
     }
 }

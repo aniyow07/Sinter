@@ -30,9 +30,16 @@ struct StemRecord {
     std::string modelVersion;  // which separation produced it
 };
 
+// Every beat of a song (a tempo map) and which of them are Beat 1.
+struct BeatRecord {
+    std::vector<double> beats;            // seconds, ascending
+    std::vector<std::int32_t> downbeats;  // indices into `beats`
+    std::string modelVersion;             // which beat tracker produced it
+};
+
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 1;
+    static constexpr int kSchemaVersion = 2;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -53,6 +60,10 @@ public:
     // Replaces all stems of a song.
     void setStems(std::int64_t songId, const std::vector<StemRecord>& stems);
     std::vector<StemRecord> stems(std::int64_t songId) const;
+
+    // Replaces a song's beats; nullopt if it has none yet.
+    void setBeats(std::int64_t songId, const BeatRecord& beats);
+    std::optional<BeatRecord> beats(std::int64_t songId) const;
 
     // Throws std::runtime_error on database errors (methods above too).
 

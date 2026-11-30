@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 
 namespace sinter {
@@ -35,19 +36,43 @@ Player::~Player()
 // Main thread
 // ---------------------------------------------------------------------------
 
-void Player::load(const std::string& utf8Path, float gain)
+void addClicks(AudioData& audio, std::span<const Player::Click> clicks)
+{
+    if (audio.channels.empty() || audio.sampleRate <= 0.0) return;
+    const double rate = audio.sampleRate;
+    const auto length = static_cast<std::int64_t>(audio.channels[0].size());
+    const auto clickLength = static_cast<std::int64_t>(0.12 * rate);
+    constexpr double kTwoPi = 6.283185307179586;
+    for (const auto& click : clicks) {
+        // Beat 1: a long, loud, high beep. Other beats: a short, quiet tick.
+        const double frequency = click.beatOne ? 2000.0 : 1000.0;
+        const double level = click.beatOne ? 0.8 : 0.2;
+        const double decay = click.beatOne ? 0.040 : 0.005;
+        const auto start = static_cast<std::int64_t>(std::llround(click.seconds * rate));
+        for (std::int64_t i = 0; i < clickLength; ++i) {
+            const std::int64_t at = start + i;
+            if (at < 0 || at >= length) continue;
+            const double t = static_cast<double>(i) / rate;
+            const auto v = static_cast<float>(level * std::exp(-t / decay) * std::sin(kTwoPi * frequency * t));
+            for (auto& channel : audio.channels) channel[static_cast<size_t>(at)] += v;
+        }
+    }
+}
+
+void Player::load(const std::string& utf8Path, float gain, std::vector<Click> clicks)
 {
     if (isLoading()) return;
 
     const double targetRate = deviceRate_.load();
     pendingName_ = fileNameOf(utf8Path);
-    pending_ = std::async(std::launch::async, [utf8Path, targetRate, gain] {
+    pending_ = std::async(std::launch::async, [utf8Path, targetRate, gain, clicks = std::move(clicks)] {
         DecodeResult result = decodeAudioFile(utf8Path);
         if (result.audio && gain != 1.0f)
             for (auto& channel : result.audio->channels)
                 for (float& v : channel) v *= gain;
         if (result.audio && targetRate > 0.0 && result.audio->sampleRate != targetRate)
             *result.audio = resample(*result.audio, targetRate);
+        if (result.audio) addClicks(*result.audio, clicks);
         return result;
     });
 }

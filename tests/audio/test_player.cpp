@@ -192,3 +192,23 @@ TEST_CASE("Player seeks while playing (fade, no click) and while paused")
     CHECK(player.status().positionSeconds == doctest::Approx(4.0));
     CHECK(gRealtimeViolations == 0);
 }
+
+TEST_CASE("addClicks puts a click at each beat, louder on Beat 1")
+{
+    sinter::AudioData audio;
+    audio.sampleRate = 8000.0;
+    audio.channels.assign(2, std::vector<float>(16000, 0.0f));
+    const std::vector<sinter::Player::Click> clicks = {{0.5, false}, {1.5, true}, {1.999, false}};  // last one cut off
+    sinter::addClicks(audio, clicks);
+
+    auto peak = [&](size_t from, size_t to) {
+        float m = 0.0f;
+        for (size_t i = from; i < to; ++i) m = std::max(m, std::abs(audio.channels[0][i]));
+        return m;
+    };
+    CHECK(peak(0, 4000) == 0.0f);
+    CHECK(peak(4000, 4240) > 0.05f);
+    CHECK(peak(4960, 12000) == 0.0f);
+    CHECK(peak(12000, 12240) > peak(4000, 4240));
+    CHECK(audio.channels[1] == audio.channels[0]);
+}

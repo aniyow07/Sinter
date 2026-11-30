@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 
+#include <cstring>
 #include <ctime>
 #include <stdexcept>
 
@@ -37,6 +38,15 @@ const char* const kMigrations[] = {
         PRIMARY KEY (song_id, type)
     );
     )sql",
+    // 2: beats, one row per song: every beat time and the Beat 1 indices in one blob
+    //    (little-endian: u32 beat count, u32 Beat 1 count, f64 times[], u32 indices[])
+    R"sql(
+    CREATE TABLE beats (
+        song_id          INTEGER PRIMARY KEY REFERENCES songs (id) ON DELETE CASCADE,
+        data             BLOB    NOT NULL,
+        model_version_id INTEGER NOT NULL REFERENCES model_versions (id)
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -53,6 +63,11 @@ public:
 
     Statement& bind(int i, std::int64_t v) { check(sqlite3_bind_int64(stmt_, i, v)); return *this; }
     Statement& bind(int i, double v) { check(sqlite3_bind_double(stmt_, i, v)); return *this; }
+    Statement& bind(int i, const std::vector<std::uint8_t>& v)
+    {
+        check(sqlite3_bind_blob(stmt_, i, v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT));
+        return *this;
+    }
     Statement& bind(int i, const std::string& v)
     {
         check(sqlite3_bind_text(stmt_, i, v.c_str(), static_cast<int>(v.size()), SQLITE_TRANSIENT));
@@ -74,6 +89,12 @@ public:
     {
         const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(stmt_, col));
         return p ? std::string(p, static_cast<size_t>(sqlite3_column_bytes(stmt_, col))) : std::string();
+    }
+
+    std::vector<std::uint8_t> blob(int col) const
+    {
+        const auto* p = static_cast<const std::uint8_t*>(sqlite3_column_blob(stmt_, col));
+        return p ? std::vector<std::uint8_t>(p, p + sqlite3_column_bytes(stmt_, col)) : std::vector<std::uint8_t>();
     }
 
 private:
@@ -98,6 +119,48 @@ void exec(sqlite3* db, const char* sql)
         sqlite3_free(message);
         throw std::runtime_error("library database: " + text);
     }
+}
+
+std::int64_t modelVersionId(sqlite3* db, const std::string& name)
+{
+    Statement s(db, "INSERT INTO model_versions (name) VALUES (?) ON CONFLICT (name) DO UPDATE SET name = name RETURNING id");
+    s.bind(1, name);
+    if (!s.step()) throw std::runtime_error("library database: no model version id");
+    const std::int64_t id = s.integer(0);
+    while (s.step()) {}
+    return id;
+}
+
+// Beat blob (see migration 2). Windows on x64 is little-endian, so the bytes are copied as they are.
+std::vector<std::uint8_t> packBeats(const BeatRecord& r)
+{
+    const std::uint32_t counts[2] = {static_cast<std::uint32_t>(r.beats.size()),
+                                     static_cast<std::uint32_t>(r.downbeats.size())};
+    std::vector<std::uint8_t> out(sizeof counts + r.beats.size() * sizeof(double) +
+                                  r.downbeats.size() * sizeof(std::int32_t));
+    std::uint8_t* p = out.data();
+    std::memcpy(p, counts, sizeof counts);
+    p += sizeof counts;
+    std::memcpy(p, r.beats.data(), r.beats.size() * sizeof(double));
+    p += r.beats.size() * sizeof(double);
+    std::memcpy(p, r.downbeats.data(), r.downbeats.size() * sizeof(std::int32_t));
+    return out;
+}
+
+BeatRecord unpackBeats(const std::vector<std::uint8_t>& data)
+{
+    std::uint32_t counts[2] = {};
+    if (data.size() < sizeof counts) throw std::runtime_error("library database: damaged beats");
+    std::memcpy(counts, data.data(), sizeof counts);
+    if (data.size() != sizeof counts + counts[0] * sizeof(double) + counts[1] * sizeof(std::int32_t))
+        throw std::runtime_error("library database: damaged beats");
+    BeatRecord r;
+    r.beats.resize(counts[0]);
+    r.downbeats.resize(counts[1]);
+    const std::uint8_t* p = data.data() + sizeof counts;
+    std::memcpy(r.beats.data(), p, r.beats.size() * sizeof(double));
+    std::memcpy(r.downbeats.data(), p + r.beats.size() * sizeof(double), r.downbeats.size() * sizeof(std::int32_t));
+    return r;
 }
 
 const char* const kSongColumns = "id, hash, path, file_size, file_time, title, duration";
@@ -217,13 +280,7 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
         remove.bind(1, songId);
         remove.step();
         for (const auto& stem : stems) {
-            Statement version(impl_->db,
-                              "INSERT INTO model_versions (name) VALUES (?) ON CONFLICT (name) DO UPDATE SET name = name "
-                              "RETURNING id");
-            version.bind(1, stem.modelVersion);
-            if (!version.step()) throw std::runtime_error("library database: no model version id");
-            const std::int64_t versionId = version.integer(0);
-            while (version.step()) {}
+            const std::int64_t versionId = modelVersionId(impl_->db, stem.modelVersion);
 
             Statement insert(impl_->db,
                              "INSERT INTO stems (song_id, type, file, gain, model_version_id) VALUES (?, ?, ?, ?, ?)");
@@ -248,6 +305,39 @@ std::vector<StemRecord> LibraryDb::stems(std::int64_t songId) const
     std::vector<StemRecord> result;
     while (s.step()) result.push_back({s.text(0), s.text(1), static_cast<float>(s.real(2)), s.text(3)});
     return result;
+}
+
+void LibraryDb::setBeats(std::int64_t songId, const BeatRecord& beats)
+{
+    for (const std::int32_t i : beats.downbeats)
+        if (i < 0 || static_cast<size_t>(i) >= beats.beats.size())
+            throw std::invalid_argument("library database: Beat 1 index out of range");
+    exec(impl_->db, "BEGIN");
+    try {
+        const std::int64_t versionId = modelVersionId(impl_->db, beats.modelVersion);
+        Statement s(impl_->db, R"sql(
+            INSERT INTO beats (song_id, data, model_version_id) VALUES (?, ?, ?)
+            ON CONFLICT (song_id) DO UPDATE SET data = excluded.data, model_version_id = excluded.model_version_id)sql");
+        s.bind(1, songId).bind(2, packBeats(beats)).bind(3, versionId);
+        s.step();
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+std::optional<BeatRecord> LibraryDb::beats(std::int64_t songId) const
+{
+    Statement s(impl_->db, R"sql(
+        SELECT beats.data, model_versions.name
+        FROM beats JOIN model_versions ON model_versions.id = beats.model_version_id
+        WHERE beats.song_id = ?)sql");
+    s.bind(1, songId);
+    if (!s.step()) return std::nullopt;
+    BeatRecord r = unpackBeats(s.blob(0));
+    r.modelVersion = s.text(1);
+    return r;
 }
 
 }  // namespace sinter::library

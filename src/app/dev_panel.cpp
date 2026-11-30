@@ -1,5 +1,6 @@
 #include "app/dev_panel.h"
 
+#include "analysis/beat_tracker.h"
 #include "audio/audio_output.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
@@ -35,12 +36,21 @@ std::string utf8(const std::filesystem::path& p)
     return std::string(s.begin(), s.end());
 }
 
+std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
+{
+    std::vector<Player::Click> clicks;
+    clicks.reserve(beats.beats.size());
+    for (const double t : beats.beats) clicks.push_back({t, false});
+    for (const auto i : beats.downbeats) clicks[static_cast<size_t>(i)].beatOne = true;
+    return clicks;
+}
+
 } // namespace
 
 DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player,
                    std::string audioError)
     : window_(window), audio_(audio), tone_(tone), player_(player), audioError_(std::move(audioError)),
-      library_({library::Library::defaultCacheDir(), library::Library::stemSplitter(kRepo / "models")})
+      library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), kRepo / "models"))
 {
     tone_.setVolume(toneVolume_);
 }
@@ -121,7 +131,7 @@ void DevPanel::drawLibrary()
     ImGui::TextDisabled("Library");
     if (ImGui::Button("Import songs...")) openImportDialog();
     ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft)\n"
-                          "and keeps the stems. Songs already split load instantly.");
+                          "and finds every beat and Beat 1 (Beat This!). Songs already done load instantly.");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", utf8(library::Library::defaultCacheDir()).c_str());
 
@@ -132,10 +142,11 @@ void DevPanel::drawLibrary()
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("songs", 4, flags)) return;
+    if (!ImGui::BeginTable("songs", 5, flags)) return;
     ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Length");
     ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
+    ImGui::TableSetupColumn("Beats");
     ImGui::TableSetupColumn("Play");
     ImGui::TableHeadersRow();
     for (const auto& song : songs) {
@@ -150,6 +161,7 @@ void DevPanel::drawLibrary()
         switch (song.state) {
         case State::Queued:    ImGui::TextUnformatted("queued"); break;
         case State::Checking:  ImGui::TextUnformatted("checking..."); break;
+        case State::FindingBeats: ImGui::TextUnformatted("finding beats..."); break;
         case State::Splitting: ImGui::ProgressBar(static_cast<float>(song.progress), ImVec2(-1.0f, 0.0f), "splitting"); break;
         case State::Ready:     ImGui::TextUnformatted(song.fromCache ? "ready (cached)" : "ready"); break;
         case State::Failed:
@@ -158,8 +170,23 @@ void DevPanel::drawLibrary()
             break;
         }
         ImGui::TableNextColumn();
+        if (song.beats) {
+            const double bpm = analysis::medianBpm(song.beats->beats);
+            ImGui::Text("%.1f BPM", bpm);
+            ImGui::SetItemTooltip("%zu beats, %zu Beat 1s (%s)", song.beats->beats.size(), song.beats->downbeats.size(),
+                                  song.beats->modelVersion.c_str());
+        } else if (!song.beatError.empty()) {
+            ImGui::TextColored(kErrorColor, "failed");
+            ImGui::SetItemTooltip("%s", song.beatError.c_str());
+        }
+        ImGui::TableNextColumn();
         ImGui::BeginDisabled(player_.isLoading());
         if (ImGui::SmallButton("mix")) player_.load(song.path);
+        if (song.beats) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("mix + clicks")) player_.load(song.path, 1.0f, clicksFor(*song.beats));
+            ImGui::SetItemTooltip("The song with a click on every beat; Beat 1 clicks are higher and louder.");
+        }
         if (song.state == State::Ready)
             for (const auto& stem : song.stems) {
                 ImGui::SameLine();

@@ -88,3 +88,28 @@ TEST_CASE("LibraryDb stores and replaces a song's stems")
     REQUIRE(stems.size() == 1);
     CHECK(stems[0].modelVersion == "v2");
 }
+
+TEST_CASE("LibraryDb stores and replaces a song's beats")
+{
+    sinter::test::TempDir dir("db_beats");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    CHECK_FALSE(db->beats(id));
+
+    db->setBeats(id, {{0.5, 1.0, 1.5, 2.0, 2.5}, {0, 4}, "beat/1"});
+    auto beats = db->beats(id);
+    REQUIRE(beats);
+    CHECK(beats->beats == std::vector<double>{0.5, 1.0, 1.5, 2.0, 2.5});
+    CHECK(beats->downbeats == std::vector<std::int32_t>{0, 4});
+    CHECK(beats->modelVersion == "beat/1");
+
+    db->setBeats(id, {{}, {}, "beat/2"});  // a song with no beats found
+    beats = db->beats(id);
+    REQUIRE(beats);
+    CHECK(beats->beats.empty());
+    CHECK(beats->modelVersion == "beat/2");
+
+    CHECK_THROWS(db->setBeats(id, {{0.5}, {1}, "beat/2"}));  // Beat 1 index past the last beat
+}
