@@ -1,0 +1,83 @@
+#pragma once
+
+// StemSplitter: splits one song into vocals, drums, bass and other on a background thread.
+//
+//   1. BS-RoFormer (viperx) -> vocals; instrumental = mix - vocals
+//   2. htdemucs_ft (4 networks, one at a time) on the instrumental -> drums, bass, other
+//   3. vocals += the voice htdemucs_ft still finds in the instrumental
+//
+// One network is in memory at a time (they don't all fit on an 8 GB GPU).
+//
+// Threads:
+//   caller (UI) thread - start(), cancel(), progress(), takeResult()
+//   splitter thread    - everything else (started by start())
+// They share only atomics; the result and error are published by the release-store
+// of the final state and read after an acquire-load of it.
+
+#include "separation/onnx_model.h"
+#include "separation/planar.h"
+
+#include <atomic>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace sinter::separation {
+
+struct Stems {
+    Planar vocals, drums, bass, other;
+    Device device = Device::Cpu;  // where the networks ran
+    std::string gpuError;         // why the GPU was not used (empty if it was)
+    double seconds = 0.0;         // time the split took
+    double roformerSeconds = 0.0; // of which inside the RoFormer network
+    double demucsSeconds = 0.0;   // of which inside the htdemucs_ft networks
+};
+
+class StemSplitter {
+public:
+    enum class State { Idle, Running, Done, Failed, Cancelled };
+
+    struct Progress {
+        State state = State::Idle;
+        int step = 0;           // 0 = vocals (BS-RoFormer), 1..4 = htdemucs_ft networks
+        double fraction = 0.0;  // 0..1 over the whole split
+        std::string error;      // when Failed
+    };
+    static std::string stepName(int step);
+
+    // `modelsDir` holds the .onnx files and their .json settings.
+    explicit StemSplitter(std::filesystem::path modelsDir, DevicePreference device = DevicePreference::Auto);
+    ~StemSplitter();  // cancels a running split and waits for it
+
+    StemSplitter(const StemSplitter&) = delete;
+    StemSplitter& operator=(const StemSplitter&) = delete;
+
+    // Starts splitting `mix` (stereo, 44.1 kHz). Returns false if a split is already running.
+    bool start(Planar mix);
+    void cancel();
+    Progress progress() const;
+    // The stems once state is Done (then back to Idle); nullopt otherwise.
+    std::optional<Stems> takeResult();
+
+    // Runs the whole split on the calling thread (used by start() and by tools/tests).
+    // `report(step, fraction)` returns false to stop; throws std::runtime_error on errors.
+    static std::optional<Stems> split(const Planar& mix, const std::filesystem::path& modelsDir,
+                                      DevicePreference device, const std::function<bool(int, double)>& report);
+
+private:
+    void run(Planar mix);
+
+    std::filesystem::path modelsDir_;
+    DevicePreference device_;
+    std::thread thread_;
+    std::atomic<bool> cancel_{false};
+    std::atomic<State> state_{State::Idle};
+    std::atomic<int> step_{0};
+    std::atomic<double> fraction_{0.0};
+    std::string error_;            // written before state_ = Failed
+    std::optional<Stems> result_;  // written before state_ = Done
+};
+
+}  // namespace sinter::separation

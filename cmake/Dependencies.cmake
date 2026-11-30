@@ -46,3 +46,24 @@ add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp)
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC SDL3::SDL3-static)
+
+# sinter_juce: every JUCE module Sinter uses, compiled once. JUCE modules are source-only
+# INTERFACE targets: linked into two of our libraries they would be compiled twice and
+# clash at link time. Modules link this PRIVATE and keep JUCE out of their public headers.
+add_library(sinter_juce STATIC)
+target_link_libraries(sinter_juce
+  PRIVATE juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_basics
+          juce::juce_core juce::juce_events juce::juce_dsp)
+target_compile_definitions(sinter_juce PUBLIC
+  JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+  JUCE_STANDALONE_APPLICATION=1
+  JUCE_USE_CURL=0
+  JUCE_WEB_BROWSER=0
+  JUCE_DISPLAY_SPLASH_SCREEN=0
+  JUCE_WASAPI=1
+  JUCE_DIRECTSOUND=0
+  JUCE_ASIO=0)
+target_compile_features(sinter_juce PUBLIC cxx_std_20)
+# Consumers see the JUCE headers and module settings, not the sources.
+target_include_directories(sinter_juce INTERFACE $<TARGET_PROPERTY:sinter_juce,INCLUDE_DIRECTORIES>)
+target_compile_definitions(sinter_juce INTERFACE $<TARGET_PROPERTY:sinter_juce,COMPILE_DEFINITIONS>)

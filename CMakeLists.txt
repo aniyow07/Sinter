@@ -20,12 +20,15 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 include(Dependencies)
+include(OnnxRuntime)    # ONNX Runtime + the CUDA/cuDNN DLLs for the GPU path
 include(SinterTarget)
 
 # One static library per src/ folder; each folder's CMakeLists.txt says what it may depend on.
 add_subdirectory(src/common)   # sinter_common: realtime guard, lock-free queues (no third-party deps)
 add_subdirectory(src/dsp)      # sinter_dsp:    realtime-safe signal processing (ramps; later EQ, stretch)
 add_subdirectory(src/audio)    # sinter_audio:  sound device, audio callback, file decoding, player (JUCE)
+add_subdirectory(src/separation) # sinter_separation: song -> stems with the ONNX networks (ONNX Runtime)
+add_subdirectory(src/tools)    # sinter_split:  command-line developer tools
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)
 
 enable_testing()

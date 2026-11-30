@@ -89,3 +89,17 @@ TEST_CASE("decodeAudioFile reads a real song (optional)")
     for (float v : result.audio->channels[0]) peakValue = std::max(peakValue, std::fabs(v));
     CHECK(peakValue > 0.05f); // real music, not silence
 }
+
+TEST_CASE("writeWavFile writes 32-bit float that decodes back exactly")
+{
+    sinter::test::TempFile file("write_float.wav");
+    sinter::AudioData audio;
+    audio.sampleRate = 44100.0;
+    audio.channels = {{0.0f, 0.25f, -0.5f, 1.5f}, {0.125f, -1.0f, 0.75f, -2.0f}};  // beyond +-1 must survive
+    REQUIRE(sinter::writeWavFile(file.utf8(), audio).empty());
+
+    const auto decoded = sinter::decodeAudioFile(file.utf8());
+    REQUIRE_MESSAGE(decoded.audio != nullptr, decoded.error);
+    CHECK(decoded.audio->sampleRate == 44100.0);
+    CHECK(decoded.audio->channels == audio.channels);
+}

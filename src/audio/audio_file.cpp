@@ -54,6 +54,35 @@ DecodeResult decodeAudioFile(const std::string& utf8Path)
     return result;
 }
 
+std::string writeWavFile(const std::string& utf8Path, const AudioData& audio)
+{
+    const juce::File file(juce::String::fromUTF8(utf8Path.c_str()));
+    if (audio.numChannels() == 0 || audio.sampleRate <= 0.0) return "Nothing to write: " + utf8Path;
+    if (!file.getParentDirectory().createDirectory()) return "Cannot create the folder for: " + utf8Path;
+    file.deleteFile();
+
+    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream>(file);
+    if (!static_cast<juce::FileOutputStream*>(stream.get())->openedOk()) return "Cannot write: " + utf8Path;
+
+    juce::WavAudioFormat wav;
+    const auto options = juce::AudioFormatWriterOptions{}
+                             .withSampleRate(audio.sampleRate)
+                             .withNumChannels(audio.numChannels())
+                             .withBitsPerSample(32)
+                             .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+    std::unique_ptr<juce::AudioFormatWriter> writer = wav.createWriterFor(stream, options);
+    if (writer == nullptr) return "Cannot create a WAV writer for: " + utf8Path;
+
+    std::vector<const float*> src(audio.channels.size());
+    constexpr std::int64_t kChunk = 1 << 20;
+    for (std::int64_t start = 0; start < audio.numFrames(); start += kChunk) {
+        const auto count = static_cast<int>(std::min(kChunk, audio.numFrames() - start));
+        for (size_t c = 0; c < src.size(); ++c) src[c] = audio.channels[c].data() + start;
+        if (!writer->writeFromFloatArrays(src.data(), audio.numChannels(), count)) return "Write failed: " + utf8Path;
+    }
+    return {};
+}
+
 AudioData resample(const AudioData& in, double targetRate)
 {
     if (targetRate <= 0.0 || in.sampleRate == targetRate || in.numFrames() == 0) return in;

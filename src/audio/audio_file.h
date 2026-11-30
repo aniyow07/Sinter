@@ -31,6 +31,10 @@ struct DecodeResult {
 // Reads a WAV, FLAC, MP3, Ogg Vorbis or AIFF file. `utf8Path` is UTF-8.
 DecodeResult decodeAudioFile(const std::string& utf8Path);
 
+// Writes `audio` as a 32-bit float WAV file (UTF-8 path), replacing any existing file.
+// Returns an empty string on success, else the error.
+std::string writeWavFile(const std::string& utf8Path, const AudioData& audio);
+
 // Returns `in` converted to `targetRate`, same channels, timing preserved
 // (the converter's delay is compensated). Returns a copy if the rates match.
 // Current converter: JUCE's windowed sinc. Fine for testing; to be replaced
