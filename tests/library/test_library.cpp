@@ -44,6 +44,20 @@ Library::BeatFunction fakeBeats(std::atomic<int>& calls)
     };
 }
 
+// "Detects" A minor, 12 cents sharp, counting calls.
+Library::KeyFunction fakeKey(std::atomic<int>& calls)
+{
+    return [&calls](const separation::Planar&, double) {
+        ++calls;
+        KeyRecord r;
+        r.key = 19;
+        r.confidence = 0.9f;
+        r.probabilities[19] = 0.9f;
+        r.tuningCents = 12.0;
+        return r;
+    };
+}
+
 void waitIdle(Library& library)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
@@ -221,5 +235,43 @@ TEST_CASE("Library finds beats on import, and for songs saved before beats exist
         CHECK(e.beats->beats == std::vector<double>{0.0, 0.5});
         CHECK(beatCalls == 3);
         CHECK(splits == 2);
+    }
+}
+
+TEST_CASE("Library finds the key with the beats, and again only for a new key model")
+{
+    test::TempDir dir("library_keys");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100)});
+    std::atomic<int> splits{0}, beatCalls{0}, keyCalls{0};
+
+    {  // Imported with beats only (like songs imported before key detection existed).
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1"});
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        CHECK_FALSE(library.songs()[0].key);
+    }
+    {  // Restart with key detection: only the key is found, the beats are kept.
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1", fakeKey(keyCalls), "key/1"});
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE_MESSAGE(e.key, e.keyError);
+        CHECK(e.key->key == 19);
+        CHECK(e.key->tuningCents == doctest::Approx(12.0));
+        CHECK(e.key->modelVersion == "key/1");
+        REQUIRE(e.beats);
+        CHECK(keyCalls == 1);
+        CHECK(beatCalls == 1);
+    }
+    {  // Next start: nothing to do. A new key model: only the key again.
+        { Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1", fakeKey(keyCalls), "key/1"}); waitIdle(library); }
+        CHECK(keyCalls == 1);
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1", fakeKey(keyCalls), "key/2"});
+        waitIdle(library);
+        CHECK(library.songs()[0].key->modelVersion == "key/2");
+        CHECK(keyCalls == 2);
+        CHECK(beatCalls == 1);
+        CHECK(splits == 1);
     }
 }

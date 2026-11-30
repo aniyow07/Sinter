@@ -4,6 +4,7 @@
 // Use from one thread only (the library's import worker); it is not thread safe.
 // SQLite stays private to this module: this header does not include it.
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -37,9 +38,18 @@ struct BeatRecord {
     std::string modelVersion;             // which beat tracker produced it
 };
 
+// A song's key and tuning.
+struct KeyRecord {
+    std::array<float, 24> probabilities{};  // class = tonic * 2 + minor, tonic 0 = C
+    std::int32_t key = 0;                   // the most likely class
+    float confidence = 0.0f;                // its probability
+    double tuningCents = 0.0;               // offset from A440 tuning
+    std::string modelVersion;               // which key detector produced it
+};
+
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 2;
+    static constexpr int kSchemaVersion = 3;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -64,6 +74,10 @@ public:
     // Replaces a song's beats; nullopt if it has none yet.
     void setBeats(std::int64_t songId, const BeatRecord& beats);
     std::optional<BeatRecord> beats(std::int64_t songId) const;
+
+    // Replaces a song's key; nullopt if it has none yet.
+    void setKey(std::int64_t songId, const KeyRecord& key);
+    std::optional<KeyRecord> key(std::int64_t songId) const;
 
     // Throws std::runtime_error on database errors (methods above too).
 

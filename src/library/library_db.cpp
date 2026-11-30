@@ -47,6 +47,17 @@ const char* const kMigrations[] = {
         model_version_id INTEGER NOT NULL REFERENCES model_versions (id)
     );
     )sql",
+    // 3: key and tuning, one row per song (key per section comes with sections)
+    R"sql(
+    CREATE TABLE keys (
+        song_id          INTEGER PRIMARY KEY REFERENCES songs (id) ON DELETE CASCADE,
+        key              INTEGER NOT NULL,
+        confidence       REAL    NOT NULL,
+        probabilities    BLOB    NOT NULL,
+        tuning_cents     REAL    NOT NULL,
+        model_version_id INTEGER NOT NULL REFERENCES model_versions (id)
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -337,6 +348,49 @@ std::optional<BeatRecord> LibraryDb::beats(std::int64_t songId) const
     if (!s.step()) return std::nullopt;
     BeatRecord r = unpackBeats(s.blob(0));
     r.modelVersion = s.text(1);
+    return r;
+}
+
+void LibraryDb::setKey(std::int64_t songId, const KeyRecord& key)
+{
+    if (key.key < 0 || key.key >= 24) throw std::invalid_argument("library database: key out of range");
+    exec(impl_->db, "BEGIN");
+    try {
+        const std::int64_t versionId = modelVersionId(impl_->db, key.modelVersion);
+        std::vector<std::uint8_t> probabilities(sizeof key.probabilities);
+        std::memcpy(probabilities.data(), key.probabilities.data(), sizeof key.probabilities);
+        Statement s(impl_->db, R"sql(
+            INSERT INTO keys (song_id, key, confidence, probabilities, tuning_cents, model_version_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (song_id) DO UPDATE SET key = excluded.key, confidence = excluded.confidence,
+                probabilities = excluded.probabilities, tuning_cents = excluded.tuning_cents,
+                model_version_id = excluded.model_version_id)sql");
+        s.bind(1, songId).bind(2, static_cast<std::int64_t>(key.key)).bind(3, static_cast<double>(key.confidence));
+        s.bind(4, probabilities).bind(5, key.tuningCents).bind(6, versionId);
+        s.step();
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+std::optional<KeyRecord> LibraryDb::key(std::int64_t songId) const
+{
+    Statement s(impl_->db, R"sql(
+        SELECT keys.key, keys.confidence, keys.probabilities, keys.tuning_cents, model_versions.name
+        FROM keys JOIN model_versions ON model_versions.id = keys.model_version_id
+        WHERE keys.song_id = ?)sql");
+    s.bind(1, songId);
+    if (!s.step()) return std::nullopt;
+    KeyRecord r;
+    r.key = static_cast<std::int32_t>(s.integer(0));
+    r.confidence = static_cast<float>(s.real(1));
+    const auto probabilities = s.blob(2);
+    if (probabilities.size() != sizeof r.probabilities) throw std::runtime_error("library database: damaged key");
+    std::memcpy(r.probabilities.data(), probabilities.data(), sizeof r.probabilities);
+    r.tuningCents = s.real(3);
+    r.modelVersion = s.text(4);
     return r;
 }
 

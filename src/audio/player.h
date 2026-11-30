@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <span>
 #include <string>
@@ -58,8 +59,9 @@ public:
     // the new one takes over.
     // `gain` scales the song (stems saved quieter to avoid clipping are played back at
     // their real level with the gain stored in the library).
-    // `clicks` are mixed in by the loader (not the audio thread).
-    void load(const std::string& utf8Path, float gain = 1.0f, std::vector<Click> clicks = {});
+    // `addToSong` runs on the loader (not the audio thread) after decoding and resampling, to mix
+    // something into the song: clicks (addClicks), a key tone (addKeyTone).
+    void load(const std::string& utf8Path, float gain = 1.0f, std::function<void(AudioData&)> addToSong = {});
     void play();
     void pause();
     void stop(); // pause and rewind to the start
@@ -116,5 +118,9 @@ private:
 
 // Adds a click (a decaying sine: a long loud beep on Beat 1, a short quiet tick otherwise) at each time to every channel of `audio`.
 void addClicks(AudioData& audio, std::span<const Player::Click> clicks);
+
+// Adds a quiet sustained chord (root, third, fifth, as sines around C3-B3) through the whole
+// song: `key` is a key class (tonic * 2 + minor), tuned like the song by `tuningCents`.
+void addKeyTone(AudioData& audio, int key, double tuningCents);
 
 } // namespace sinter

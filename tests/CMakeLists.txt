@@ -4,6 +4,7 @@
 add_executable(sinter_tests
   test_main.cpp
   analysis/test_beat_tracker.cpp
+  analysis/test_key_detector.cpp
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
   dsp/test_linear_ramp.cpp

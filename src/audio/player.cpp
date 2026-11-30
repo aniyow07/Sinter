@@ -59,20 +59,42 @@ void addClicks(AudioData& audio, std::span<const Player::Click> clicks)
     }
 }
 
-void Player::load(const std::string& utf8Path, float gain, std::vector<Click> clicks)
+void addKeyTone(AudioData& audio, int key, double tuningCents)
+{
+    if (audio.channels.empty() || audio.sampleRate <= 0.0 || key < 0 || key >= 24) return;
+    const int tonic = key / 2;
+    const bool minor = key % 2 != 0;
+    // C3 = 130.81 Hz; A440 is 21 semitones above C3.
+    const double root = 440.0 * std::pow(2.0, (tonic - 21) / 12.0 + tuningCents / 1200.0);
+    const double freqs[] = {root, root * std::pow(2.0, (minor ? 3 : 4) / 12.0), root * std::pow(2.0, 7 / 12.0)};
+    const double rate = audio.sampleRate;
+    const size_t length = audio.channels[0].size();
+    const double fade = 0.05 * rate;
+    constexpr double kTwoPi = 6.283185307179586;
+    for (size_t i = 0; i < length; ++i) {
+        const double t = static_cast<double>(i) / rate;
+        double v = 0.0;
+        for (const double f : freqs) v += std::sin(kTwoPi * f * t);
+        const double envelope = std::min({1.0, static_cast<double>(i) / fade, static_cast<double>(length - i) / fade});
+        const auto sample = static_cast<float>(0.07 * envelope * v);
+        for (auto& channel : audio.channels) channel[i] += sample;
+    }
+}
+
+void Player::load(const std::string& utf8Path, float gain, std::function<void(AudioData&)> addToSong)
 {
     if (isLoading()) return;
 
     const double targetRate = deviceRate_.load();
     pendingName_ = fileNameOf(utf8Path);
-    pending_ = std::async(std::launch::async, [utf8Path, targetRate, gain, clicks = std::move(clicks)] {
+    pending_ = std::async(std::launch::async, [utf8Path, targetRate, gain, addToSong = std::move(addToSong)] {
         DecodeResult result = decodeAudioFile(utf8Path);
         if (result.audio && gain != 1.0f)
             for (auto& channel : result.audio->channels)
                 for (float& v : channel) v *= gain;
         if (result.audio && targetRate > 0.0 && result.audio->sampleRate != targetRate)
             *result.audio = resample(*result.audio, targetRate);
-        if (result.audio) addClicks(*result.audio, clicks);
+        if (result.audio && addToSong) addToSong(*result.audio);
         return result;
     });
 }

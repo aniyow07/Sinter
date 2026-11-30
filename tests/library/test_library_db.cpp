@@ -113,3 +113,38 @@ TEST_CASE("LibraryDb stores and replaces a song's beats")
 
     CHECK_THROWS(db->setBeats(id, {{0.5}, {1}, "beat/2"}));  // Beat 1 index past the last beat
 }
+
+TEST_CASE("LibraryDb stores and replaces a song's key")
+{
+    sinter::test::TempDir dir("db_keys");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    CHECK_FALSE(db->key(id));
+
+    KeyRecord k;
+    k.probabilities[19] = 0.75f;
+    k.probabilities[0] = 0.25f;
+    k.key = 19;
+    k.confidence = 0.75f;
+    k.tuningCents = -12.0;
+    k.modelVersion = "key/1";
+    db->setKey(id, k);
+    auto got = db->key(id);
+    REQUIRE(got);
+    CHECK(got->key == 19);
+    CHECK(got->confidence == doctest::Approx(0.75f));
+    CHECK(got->probabilities == k.probabilities);
+    CHECK(got->tuningCents == doctest::Approx(-12.0));
+    CHECK(got->modelVersion == "key/1");
+
+    k.key = 0;
+    k.modelVersion = "key/2";
+    db->setKey(id, k);
+    CHECK(db->key(id)->key == 0);
+    CHECK(db->key(id)->modelVersion == "key/2");
+
+    k.key = 24;
+    CHECK_THROWS(db->setKey(id, k));
+}

@@ -4,9 +4,10 @@
 //
 //   import(path)  ->  worker: known file (path, size, time)?    -> ready, nothing decoded
 //                             decode, hash the audio: known song? -> ready (renamed/moved file)
-//                             else beats + split -> 16-bit FLAC stems -> SQLite -> ready
-//                 a song without current beats (imported before beats existed) gets them
-//                 from its file, or from its stems if the file is gone
+//                             else split -> 16-bit FLAC stems -> SQLite -> analyze -> ready
+//                 analyze: beats and key, for every song that lacks them or has them from an
+//                 older model (also songs imported before they existed), from the song's file,
+//                 or from its stems if the file is gone
 //
 // Threads:
 //   UI thread      - import(), update(), songs(), stemPath()
@@ -36,7 +37,7 @@ struct Stems;
 namespace sinter::library {
 
 struct SongEntry {
-    enum class State { Queued, Checking, FindingBeats, Splitting, Ready, Failed };
+    enum class State { Queued, Checking, Splitting, Analyzing, Ready, Failed };
 
     std::int64_t ticket = 0;  // identifies this entry in the list
     std::int64_t songId = 0;  // database id once known
@@ -50,6 +51,8 @@ struct SongEntry {
     std::vector<StemRecord> stems;  // when Ready
     std::optional<BeatRecord> beats;  // when Ready (nullopt if beat tracking failed or is off)
     std::string beatError;            // why `beats` is missing
+    std::optional<KeyRecord> key;     // when Ready (nullopt if key detection failed or is off)
+    std::string keyError;             // why `key` is missing
 };
 
 class Library {
@@ -61,18 +64,25 @@ public:
     // Song (any rate and channels) -> beats with the current model version; throws on failure.
     using BeatFunction = std::function<BeatRecord(const separation::Planar& channels, double sampleRate)>;
 
+    // Song (any rate and channels) -> key; throws on failure.
+    using KeyFunction = std::function<KeyRecord(const separation::Planar& channels, double sampleRate)>;
+
     struct Settings {
         std::filesystem::path cacheDir;  // holds library.db and stems/
         SplitFunction split;
         BeatFunction beats;              // empty: no beat tracking
         std::string beatModelVersion;    // stored beats with another version are found again
+        KeyFunction key;                 // empty: no key detection
+        std::string keyModelVersion;     // stored keys with another version are found again
     };
 
     // The real splitter: BS-RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
     static SplitFunction stemSplitter(std::filesystem::path modelsDir);
     // The real beat tracker: Beat This! from `modelsDir`, GPU if possible (opened on first use).
     static BeatFunction beatTracker(std::filesystem::path modelsDir);
-    // Settings with the real splitter and beat tracker.
+    // The real key detector: drone from `modelsDir` (opened on first use).
+    static KeyFunction keyDetector(std::filesystem::path modelsDir);
+    // Settings with the real splitter, beat tracker and key detector.
     static Settings defaultSettings(std::filesystem::path cacheDir, const std::filesystem::path& modelsDir);
     // Where the cache lives for the user: %LOCALAPPDATA%\Sinter.
     static std::filesystem::path defaultCacheDir();
@@ -107,8 +117,12 @@ private:
     void process(LibraryDb* db, const std::string& dbError, const Request& request);
     void send(const SongEntry& entry);
     bool beatsCurrent(const std::optional<BeatRecord>& beats) const;
-    // Finds beats if they are missing or outdated, saves them, and puts them in `e`.
-    void ensureBeats(LibraryDb& db, SongEntry& e, const AudioData* audio);
+    bool keyCurrent(const std::optional<KeyRecord>& key) const;
+    // Loads the stored beats and key into `e`; true if both are current (or turned off).
+    bool loadAnalysis(const LibraryDb& db, SongEntry& e) const;
+    // Finds beats and key where they are missing or outdated, saves them, and puts them in `e`.
+    // `audio`: the decoded song, or nullptr to decode it only if something is missing.
+    void ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio);
 
     Settings settings_;
 

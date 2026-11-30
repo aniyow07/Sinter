@@ -1,6 +1,7 @@
 #include "app/dev_panel.h"
 
 #include "analysis/beat_tracker.h"
+#include "analysis/key_detector.h"
 #include "audio/audio_output.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
@@ -10,6 +11,8 @@
 
 #include "imgui.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -131,7 +134,7 @@ void DevPanel::drawLibrary()
     ImGui::TextDisabled("Library");
     if (ImGui::Button("Import songs...")) openImportDialog();
     ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft)\n"
-                          "and finds every beat and Beat 1 (Beat This!). Songs already done load instantly.");
+                          "and finds every beat and Beat 1 (Beat This!) and the key (drone). Songs already done load instantly.");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", utf8(library::Library::defaultCacheDir()).c_str());
 
@@ -142,11 +145,12 @@ void DevPanel::drawLibrary()
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("songs", 5, flags)) return;
+    if (!ImGui::BeginTable("songs", 6, flags)) return;
     ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Length");
     ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Beats");
+    ImGui::TableSetupColumn("Key");
     ImGui::TableSetupColumn("Play");
     ImGui::TableHeadersRow();
     for (const auto& song : songs) {
@@ -161,7 +165,7 @@ void DevPanel::drawLibrary()
         switch (song.state) {
         case State::Queued:    ImGui::TextUnformatted("queued"); break;
         case State::Checking:  ImGui::TextUnformatted("checking..."); break;
-        case State::FindingBeats: ImGui::TextUnformatted("finding beats..."); break;
+        case State::Analyzing: ImGui::TextUnformatted("finding beats and key..."); break;
         case State::Splitting: ImGui::ProgressBar(static_cast<float>(song.progress), ImVec2(-1.0f, 0.0f), "splitting"); break;
         case State::Ready:     ImGui::TextUnformatted(song.fromCache ? "ready (cached)" : "ready"); break;
         case State::Failed:
@@ -180,12 +184,43 @@ void DevPanel::drawLibrary()
             ImGui::SetItemTooltip("%s", song.beatError.c_str());
         }
         ImGui::TableNextColumn();
+        if (song.key) {
+            const auto& k = *song.key;
+            if (k.confidence < 0.3f) ImGui::TextDisabled("%s?", analysis::keyName(k.key).c_str());
+            else ImGui::TextUnformatted(analysis::keyName(k.key).c_str());
+            // Runner-up keys
+            std::array<int, 24> order{};
+            for (int i = 0; i < 24; ++i) order[static_cast<size_t>(i)] = i;
+            std::sort(order.begin(), order.end(), [&](int a, int b) {
+                return k.probabilities[static_cast<size_t>(a)] > k.probabilities[static_cast<size_t>(b)];
+            });
+            ImGui::SetItemTooltip("%.0f%% sure (2nd: %s %.0f%%, 3rd: %s %.0f%%)\ntuning %+.0f cents from A440\n%s",
+                                  100.0 * k.confidence, analysis::keyName(order[1]).c_str(),
+                                  100.0 * k.probabilities[static_cast<size_t>(order[1])],
+                                  analysis::keyName(order[2]).c_str(),
+                                  100.0 * k.probabilities[static_cast<size_t>(order[2])], k.tuningCents,
+                                  k.modelVersion.c_str());
+        } else if (!song.keyError.empty()) {
+            ImGui::TextColored(kErrorColor, "failed");
+            ImGui::SetItemTooltip("%s", song.keyError.c_str());
+        }
+        ImGui::TableNextColumn();
         ImGui::BeginDisabled(player_.isLoading());
         if (ImGui::SmallButton("mix")) player_.load(song.path);
         if (song.beats) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("mix + clicks")) player_.load(song.path, 1.0f, clicksFor(*song.beats));
+            if (ImGui::SmallButton("mix + clicks"))
+                player_.load(song.path, 1.0f, [clicks = clicksFor(*song.beats)](AudioData& a) { addClicks(a, clicks); });
             ImGui::SetItemTooltip("The song with a click on every beat; Beat 1 clicks are higher and louder.");
+        }
+        if (song.key) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("mix + key tone"))
+                player_.load(song.path, 1.0f, [key = song.key->key, cents = song.key->tuningCents](AudioData& a) {
+                    addKeyTone(a, key, cents);
+                });
+            ImGui::SetItemTooltip("The song with a quiet chord of its detected key underneath.\n"
+                                  "If the key is right, the chord blends in; if wrong, it clashes.");
         }
         if (song.state == State::Ready)
             for (const auto& stem : song.stems) {

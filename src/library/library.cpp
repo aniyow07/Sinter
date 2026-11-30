@@ -1,6 +1,7 @@
 #include "library/library.h"
 
 #include "analysis/beat_model.h"
+#include "analysis/key_model.h"
 #include "audio/audio_file.h"
 #include "library/stem_cache.h"
 #include "separation/stem_splitter.h"
@@ -54,9 +55,25 @@ Library::BeatFunction Library::beatTracker(std::filesystem::path modelsDir)
     };
 }
 
+Library::KeyFunction Library::keyDetector(std::filesystem::path modelsDir)
+{
+    auto model = std::make_shared<std::unique_ptr<analysis::KeyModel>>();
+    return [modelsDir = std::move(modelsDir), model](const separation::Planar& channels, double sampleRate) {
+        if (!*model) *model = std::make_unique<analysis::KeyModel>(modelsDir);
+        const analysis::KeyResult found = (*model)->detect(channels, sampleRate);
+        KeyRecord r;
+        r.probabilities = found.probabilities;
+        r.key = found.key;
+        r.confidence = found.confidence;
+        r.tuningCents = found.tuningCents;
+        return r;
+    };
+}
+
 Library::Settings Library::defaultSettings(std::filesystem::path cacheDir, const std::filesystem::path& modelsDir)
 {
-    return {std::move(cacheDir), stemSplitter(modelsDir), beatTracker(modelsDir), analysis::kBeatModelVersion};
+    return {std::move(cacheDir),       stemSplitter(modelsDir),   beatTracker(modelsDir),
+            analysis::kBeatModelVersion, keyDetector(modelsDir), analysis::kKeyModelVersion};
 }
 
 Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
@@ -159,7 +176,7 @@ void Library::work()
     std::unique_ptr<LibraryDb> db = LibraryDb::open(settings_.cacheDir / "library.db", dbError);
 
     // Saved songs first (tickets below zero, so they never clash with imports).
-    std::vector<SongEntry> needBeats;
+    std::vector<SongEntry> needAnalysis;
     if (db) {
         try {
             std::int64_t ticket = -1;
@@ -174,23 +191,17 @@ void Library::work()
                 e.fromCache = true;
                 e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
                 if (e.state == SongEntry::State::Failed) e.error = "stems missing or outdated: import the song again";
-                if (settings_.beats) {
-                    e.beats = db->beats(song.id);
-                    if (!beatsCurrent(e.beats)) {
-                        e.beats.reset();
-                        if (e.state == SongEntry::State::Ready) needBeats.push_back(e);
-                    }
-                }
+                if (!loadAnalysis(*db, e) && e.state == SongEntry::State::Ready) needAnalysis.push_back(e);
                 send(e);
             }
         } catch (const std::exception& e) {
             dbError = e.what();
         }
     }
-    // Songs imported before beats existed (or with an older beat model) get them now.
-    for (auto& e : needBeats) {
+    // Songs imported before beats or keys existed (or with older models) get them now.
+    for (auto& e : needAnalysis) {
         if (stop_) break;
-        ensureBeats(*db, e, nullptr);
+        ensureAnalysis(*db, e, nullptr);
         e.state = SongEntry::State::Ready;
         send(e);
     }
@@ -231,14 +242,14 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
         if (ec) return fail("file not found: " + request.path);
         const auto time = static_cast<std::int64_t>(std::filesystem::last_write_time(file, ec).time_since_epoch().count());
 
-        // `audio`: the decoded song if there is one (else ensureBeats decodes it when needed).
+        // `audio`: the decoded song if there is one (else ensureAnalysis decodes it when needed).
         auto ready = [&](const SongRecord& song, std::vector<StemRecord> stems, bool fromCache, const AudioData* audio) {
             e.songId = song.id;
             e.title = song.title;
             e.durationSeconds = song.durationSeconds;
             e.stems = std::move(stems);
             e.fromCache = fromCache;
-            ensureBeats(*db, e, audio);
+            ensureAnalysis(*db, e, audio);
             e.state = SongEntry::State::Ready;
             send(e);
         };
@@ -299,18 +310,41 @@ bool Library::beatsCurrent(const std::optional<BeatRecord>& beats) const
     return beats && beats->modelVersion == settings_.beatModelVersion;
 }
 
-void Library::ensureBeats(LibraryDb& db, SongEntry& e, const AudioData* audio)
+bool Library::keyCurrent(const std::optional<KeyRecord>& key) const
+{
+    return key && key->modelVersion == settings_.keyModelVersion;
+}
+
+bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const
+{
+    bool current = true;
+    if (settings_.beats) {
+        e.beats = db.beats(e.songId);
+        if (!beatsCurrent(e.beats)) {
+            e.beats.reset();
+            current = false;
+        }
+    }
+    if (settings_.key) {
+        e.key = db.key(e.songId);
+        if (!keyCurrent(e.key)) {
+            e.key.reset();
+            current = false;
+        }
+    }
+    return current;
+}
+
+void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio)
 {
     e.beatError.clear();
-    if (!settings_.beats) return;
-    e.beats = db.beats(e.songId);
-    if (beatsCurrent(e.beats)) return;
-    e.beats.reset();
+    e.keyError.clear();
+    if (loadAnalysis(db, e)) return;
 
-    e.state = SongEntry::State::FindingBeats;
+    e.state = SongEntry::State::Analyzing;
     send(e);
+    AudioData loaded;
     try {
-        AudioData loaded;
         if (audio == nullptr) {
             DecodeResult decoded = decodeAudioFile(e.path);
             if (decoded.audio) {
@@ -336,12 +370,31 @@ void Library::ensureBeats(LibraryDb& db, SongEntry& e, const AudioData* audio)
             }
             audio = &loaded;
         }
-        BeatRecord found = settings_.beats(audio->channels, audio->sampleRate);
-        found.modelVersion = settings_.beatModelVersion;
-        db.setBeats(e.songId, found);
-        e.beats = std::move(found);
     } catch (const std::exception& ex) {
-        e.beatError = std::string("beats: ") + ex.what();
+        if (settings_.beats && !e.beats) e.beatError = std::string("beats: ") + ex.what();
+        if (settings_.key && !e.key) e.keyError = std::string("key: ") + ex.what();
+        return;
+    }
+
+    if (settings_.beats && !e.beats) {
+        try {
+            BeatRecord found = settings_.beats(audio->channels, audio->sampleRate);
+            found.modelVersion = settings_.beatModelVersion;
+            db.setBeats(e.songId, found);
+            e.beats = std::move(found);
+        } catch (const std::exception& ex) {
+            e.beatError = std::string("beats: ") + ex.what();
+        }
+    }
+    if (settings_.key && !e.key) {
+        try {
+            KeyRecord found = settings_.key(audio->channels, audio->sampleRate);
+            found.modelVersion = settings_.keyModelVersion;
+            db.setKey(e.songId, found);
+            e.key = std::move(found);
+        } catch (const std::exception& ex) {
+            e.keyError = std::string("key: ") + ex.what();
+        }
     }
 }
 

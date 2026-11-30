@@ -212,3 +212,22 @@ TEST_CASE("addClicks puts a click at each beat, louder on Beat 1")
     CHECK(peak(12000, 12240) > peak(4000, 4240));
     CHECK(audio.channels[1] == audio.channels[0]);
 }
+
+TEST_CASE("addKeyTone adds a quiet chord through the whole song")
+{
+    sinter::AudioData audio;
+    audio.sampleRate = 8000.0;
+    audio.channels.assign(2, std::vector<float>(8000, 0.0f));
+    sinter::addKeyTone(audio, 19, 0.0);  // A minor: A3 220 Hz, C4, E4
+    float peak = 0.0f;
+    double cross = 0.0;  // correlation with A3 shows the root is there
+    for (size_t i = 0; i < 8000; ++i) {
+        peak = std::max(peak, std::abs(audio.channels[0][i]));
+        cross += audio.channels[0][i] * std::sin(6.283185307179586 * 220.0 * static_cast<double>(i) / 8000.0);
+    }
+    CHECK(peak > 0.05f);
+    CHECK(peak < 0.25f);
+    CHECK(audio.channels[0][0] == 0.0f);  // faded in
+    CHECK(cross / 8000.0 > 0.02);
+    CHECK(audio.channels[1] == audio.channels[0]);
+}
