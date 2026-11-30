@@ -4,6 +4,8 @@
 #include "analysis/key_detector.h"
 #include "audio/audio_output.h"
 #include "audio/player.h"
+#include "dsp/beat_warp.h"
+#include "dsp/key_shift.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
 
@@ -50,9 +52,9 @@ std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
 
 } // namespace
 
-DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player,
+DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, LockedPlayer& locked,
                    std::string audioError)
-    : window_(window), audio_(audio), tone_(tone), player_(player), audioError_(std::move(audioError)),
+    : window_(window), audio_(audio), tone_(tone), player_(player), locked_(locked), audioError_(std::move(audioError)),
       library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), kRepo / "models"))
 {
     tone_.setVolume(toneVolume_);
@@ -77,6 +79,8 @@ void DevPanel::draw()
         drawPlayer();
         ImGui::Separator();
         drawLibrary();
+        ImGui::Separator();
+        drawLock();
         ImGui::Separator();
         drawTone();
         ImGui::Separator();
@@ -231,6 +235,143 @@ void DevPanel::drawLibrary()
         ImGui::PopID();
     }
     ImGui::EndTable();
+}
+
+namespace {
+
+// How a part follows the master song: tempo factor, stretch and key shift.
+struct LockPlan {
+    double masterBpm = 0.0, partBpm = 0.0;
+    double perMaster = 1.0;  // part beats per master beat (0.5 half time, 2 double time)
+    double stretch = 1.0;    // > 1: the part plays faster
+    int keyShift = 0;        // semitones, without tuning
+    double transpose = 0.0;  // semitones, with tuning
+};
+
+LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part)
+{
+    LockPlan p;
+    p.masterBpm = analysis::medianBpm(master.beats->beats);
+    p.partBpm = analysis::medianBpm(part.beats->beats);
+    p.perMaster = dsp::halfOrDoubleTime(p.partBpm, p.masterBpm);
+    p.stretch = dsp::stretchRatio(p.partBpm, p.masterBpm, p.perMaster);
+    if (master.key && part.key) {
+        p.keyShift = dsp::keyShiftSemitones(part.key->key, master.key->key);
+        p.transpose = dsp::transposeSemitones(part.key->key, part.key->tuningCents, master.key->key, master.key->tuningCents);
+    }
+    return p;
+}
+
+// Decodes a file into a part locked to the master grid (background thread; throws on failure).
+PartSource lockedPart(const std::string& path, float gain, const library::BeatRecord& beats, double perMaster,
+                      double transpose)
+{
+    DecodeResult decoded = decodeAudioFile(path);
+    if (!decoded.audio) throw std::runtime_error(decoded.error);
+    PartSource part;
+    part.channels = std::move(decoded.audio->channels);
+    part.sampleRate = decoded.audio->sampleRate;
+    part.gain = gain;
+    const auto cleaned = dsp::cleanBeats(beats.beats, beats.downbeats.empty() ? 0 : beats.downbeats.front());
+    part.warp = dsp::BeatWarp(cleaned.beats, cleaned.firstDownbeat, perMaster);
+    part.transposeSemitones = transpose;
+    return part;
+}
+
+} // namespace
+
+void DevPanel::drawLock()
+{
+    using State = library::SongEntry::State;
+    ImGui::TextDisabled("Lock test");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    ImGui::SetItemTooltip("Plays a stem of one song at another song's tempo and key, with clicks on the master grid.\n"
+                          "Starts one bar early: four count-in clicks, then the loud click is Beat 1 of both songs.");
+
+    std::vector<const library::SongEntry*> ready;
+    for (const auto& song : library_.songs())
+        if (song.state == State::Ready && song.beats && song.beats->beats.size() >= 2) ready.push_back(&song);
+    if (ready.size() < 1) {
+        ImGui::TextUnformatted("Import a song first (needs stems and beats).");
+        return;
+    }
+    auto find = [&](std::int64_t ticket) -> const library::SongEntry* {
+        for (const auto* song : ready)
+            if (song->ticket == ticket) return song;
+        return nullptr;
+    };
+    auto songCombo = [&](const char* label, std::int64_t& ticket) {
+        const auto* chosen = find(ticket);
+        ImGui::SetNextItemWidth(260.0f * ImGui::GetStyle().FontScaleDpi);
+        if (ImGui::BeginCombo(label, chosen ? chosen->title.c_str() : "choose...")) {
+            for (const auto* song : ready)
+                if (ImGui::Selectable(song->title.c_str(), song == chosen)) ticket = song->ticket;
+            ImGui::EndCombo();
+        }
+    };
+    songCombo("master song (tempo, key)", lockMaster_);
+    songCombo("part song", lockPart_);
+    const auto* master = find(lockMaster_);
+    const auto* part = find(lockPart_);
+    if (part) {
+        lockStem_ = std::clamp(lockStem_, 0, std::max(0, static_cast<int>(part->stems.size()) - 1));
+        for (int i = 0; i < static_cast<int>(part->stems.size()); ++i) {
+            if (i > 0) ImGui::SameLine();
+            ImGui::RadioButton(part->stems[static_cast<size_t>(i)].type.c_str(), &lockStem_, i);
+        }
+    }
+    ImGui::Checkbox("with the master's mix", &lockWithMix_);
+    ImGui::SameLine();
+    ImGui::Checkbox("clicks", &lockClicks_);
+
+    if (master && part && !part->stems.empty()) {
+        const LockPlan plan = lockPlan(*master, *part);
+        ImGui::Text("%.1f BPM -> %.1f BPM%s (stretch x%.3f), key %s -> %s: %+d semitones (%+.2f with tuning)",
+                    plan.partBpm, plan.masterBpm,
+                    plan.perMaster == 0.5 ? " half time" : plan.perMaster == 2.0 ? " double time" : "", plan.stretch,
+                    part->key ? analysis::keyName(part->key->key).c_str() : "?",
+                    master->key ? analysis::keyName(master->key->key).c_str() : "?", plan.keyShift, plan.transpose);
+
+        const bool loading = lockLoading_.valid();
+        ImGui::BeginDisabled(loading);
+        if (ImGui::Button(loading ? "loading..." : "Play locked")) {
+            lockError_.clear();
+            const auto& stem = part->stems[static_cast<size_t>(lockStem_)];
+            lockLoading_ = std::async(std::launch::async,
+                [plan, clicks = lockClicks_, withMix = lockWithMix_, stemPath = utf8(library_.stemPath(stem)),
+                 stemGain = stem.gain, partBeats = *part->beats, masterPath = master->path, masterBeats = *master->beats] {
+                    LockedPlayer::Setup setup;
+                    setup.masterBpm = plan.masterBpm;
+                    setup.clicks = clicks;
+                    setup.parts.push_back(lockedPart(stemPath, stemGain, partBeats, plan.perMaster, plan.transpose));
+                    if (withMix) setup.parts.push_back(lockedPart(masterPath, 0.5f, masterBeats, 1.0, 0.0));
+                    return setup;
+                });
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Stop##locked")) locked_.stop();
+
+    if (lockLoading_.valid() && lockLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            player_.pause();  // one thing at a time
+            locked_.start(lockLoading_.get());
+        } catch (const std::exception& e) {
+            lockError_ = e.what();
+        }
+    }
+    const auto status = locked_.status();
+    if (status.playing) {
+        const double beat = status.masterBeat;
+        const auto whole = static_cast<long long>(std::floor(beat));
+        ImGui::SameLine();
+        ImGui::Text("bar %lld beat %lld%s", whole >= 0 ? whole / 4 + 1 : 0LL, ((whole % 4) + 4) % 4 + 1,
+                    whole < 0 ? " (count-in)" : "");
+    }
+    if (status.underruns > 0) ImGui::TextColored(kErrorColor, "%d underruns (the worker fell behind)", status.underruns);
+    if (!lockError_.empty()) ImGui::TextColored(kErrorColor, "%s", lockError_.c_str());
 }
 
 void DevPanel::openImportDialog()

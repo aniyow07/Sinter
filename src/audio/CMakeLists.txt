@@ -6,6 +6,10 @@ add_library(sinter_audio STATIC
   audio_file.h
   audio_output.cpp
   audio_output.h
+  locked_player.cpp
+  locked_player.h
+  part_renderer.cpp
+  part_renderer.h
   player.cpp
   player.h
   realtime_source.h

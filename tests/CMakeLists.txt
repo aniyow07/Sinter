@@ -5,10 +5,15 @@ add_executable(sinter_tests
   test_main.cpp
   analysis/test_beat_tracker.cpp
   analysis/test_key_detector.cpp
+  common/test_audio_ring.cpp
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
+  dsp/test_beat_warp.cpp
   dsp/test_linear_ramp.cpp
+  dsp/test_stretcher.cpp
   audio/test_audio_file.cpp
+  audio/test_locked_player.cpp
+  audio/test_part_renderer.cpp
   audio/test_player.cpp
   audio/test_device_playback.cpp
   library/test_library.cpp

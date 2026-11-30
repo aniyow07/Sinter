@@ -1,9 +1,14 @@
-# sinter_dsp: small signal-processing building blocks (ramps now; EQ, stretch wrapper,
-# drum slicer later). Header-only for now. Must stay realtime safe.
+# sinter_dsp: signal-processing building blocks: ramps, the stretch wrapper (later EQ, drum
+# slicer). Signalsmith Stretch stays private to stretcher.cpp.
 
-add_library(sinter_dsp INTERFACE)
-target_sources(sinter_dsp INTERFACE
-  FILE_SET HEADERS BASE_DIRS ${PROJECT_SOURCE_DIR}/src FILES
-  linear_ramp.h)
-target_compile_features(sinter_dsp INTERFACE cxx_std_20)
-target_link_libraries(sinter_dsp INTERFACE sinter_common)
+add_library(sinter_dsp STATIC
+  beat_warp.cpp
+  beat_warp.h
+  key_shift.h
+  linear_ramp.h
+  stretcher.cpp
+  stretcher.h)
+sinter_configure_target(sinter_dsp)
+target_link_libraries(sinter_dsp
+  PUBLIC  sinter_common
+  PRIVATE signalsmith-stretch)

@@ -2,6 +2,7 @@
 # Rule: no third-party dependencies here, so anything can link it.
 
 add_library(sinter_common STATIC
+  audio_ring.h
   realtime_guard.cpp
   realtime_guard.h
   spsc_queue.h)

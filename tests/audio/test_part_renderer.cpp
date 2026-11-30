@@ -1,0 +1,152 @@
+// PartRenderer: a part rendered onto a master grid at another tempo and sample rate must put
+// its beats on the master beats, after the stretcher's latency is compensated.
+
+#include "audio/part_renderer.h"
+
+#include <doctest/doctest.h>
+
+#include "audio/audio_file.h"
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <cmath>
+#include <numbers>
+#include <vector>
+
+using namespace sinter;
+
+namespace {
+
+// Clicks (10 ms of 2 kHz) on every beat of a part at `partBpm` from 0.3 s, rendered onto a
+// `masterBpm` grid at `outRate`. Returns the mean and the worst offset (seconds, + = late) of
+// each click's energy centre from its master beat.
+std::pair<double, double> clickOffsets(double srcRate, double partBpm, double outRate, double masterBpm, double semitones = 0.0)
+{
+    const double beat = 60.0 / partBpm;
+    std::vector<double> beats;
+    for (int i = 0; i < 80; ++i) beats.push_back(0.3 + beat * i);
+    const int click = static_cast<int>(0.010 * srcRate);
+    std::vector<float> mono(static_cast<size_t>((beats.back() + 1.0) * srcRate));
+    for (const double t : beats) {
+        const auto at = static_cast<size_t>(std::llround(t * srcRate));
+        for (int i = 0; i < click; ++i)
+            mono[at + static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 2000.0 * i / srcRate));
+    }
+    PartSource source;
+    source.channels = {mono, mono};
+    source.sampleRate = srcRate;
+    source.warp = dsp::BeatWarp(beats, 0);
+    source.transposeSemitones = semitones;
+    PartRenderer part(std::move(source), outRate, 512);
+
+    const double beatsPerFrame = masterBpm / 60.0 / outRate;
+    const double masterBeat = 60.0 / masterBpm;
+    part.start(-1.0, beatsPerFrame);  // master beat k is at output (k + 1) beats
+    const int total = static_cast<int>(22.0 * masterBeat * outRate);
+    std::vector<float> left(static_cast<size_t>(total)), right(static_cast<size_t>(total));
+    for (int at = 0; at < total; at += 512) {
+        float* out[] = {left.data() + at, right.data() + at};
+        part.render(out, std::min(512, total - at));
+    }
+    REQUIRE(part.masterBeat() == doctest::Approx(-1.0 + total * beatsPerFrame));
+
+    // The click lasts 10 ms in the song, 10 ms / stretch at the output: its centre is half that.
+    const double centre = 0.005 * partBpm / masterBpm;
+    double sum = 0.0, worst = 0.0;
+    const int clicks = 20;
+    for (int k = 0; k < clicks; ++k) {
+        const double want = (k + 1) * masterBeat;
+        const auto lo = static_cast<int>((want - 0.4 * masterBeat) * outRate);
+        const auto hi = static_cast<int>((want + 0.4 * masterBeat) * outRate);
+        double energy = 0.0, moment = 0.0;
+        for (int i = lo; i < hi; ++i) {
+            const double e = static_cast<double>(left[static_cast<size_t>(i)]) * left[static_cast<size_t>(i)];
+            energy += e;
+            moment += e * i;
+        }
+        REQUIRE(energy > 1.0);
+        const double offset = moment / energy / outRate - centre - want;
+        sum += offset;
+        if (std::abs(offset) > std::abs(worst)) worst = offset;
+    }
+    return {sum / clicks, worst};
+}
+
+}  // namespace
+
+TEST_CASE("part renderer: clicks land on the master grid")
+{
+    struct Case { double srcRate, partBpm, outRate, masterBpm, semitones; };
+    for (const Case c : {Case{44100, 120, 44100, 120, 0}, Case{44100, 120, 48000, 120, 0}, Case{44100, 100, 48000, 120, 0},
+                         Case{44100, 140, 48000, 120, 0}, Case{48000, 125, 48000, 90, 3}}) {
+        const auto [mean, worst] = clickOffsets(c.srcRate, c.partBpm, c.outRate, c.masterBpm, c.semitones);
+        MESSAGE(c.partBpm << " BPM @ " << c.srcRate << " -> " << c.masterBpm << " BPM @ " << c.outRate << ", "
+                          << c.semitones << " st: mean " << mean * 1000.0 << " ms, worst " << worst * 1000.0 << " ms");
+        CHECK(std::abs(worst) < 0.002);  // 2 ms; measured under 0.5 ms
+    }
+}
+
+// Speed on a real song: a song's mix (its Beat This! beats from data/golden/beats) on another's
+// grid, the whole song. Skipped without the golden data. Release build for real numbers.
+TEST_CASE("bench: a real song through the part renderer")
+{
+    namespace fs = std::filesystem;
+    const fs::path repo = SINTER_SOURCE_DIR;
+    const fs::path beatsFile = repo / "data/golden/beats/song/beats.f32";
+    const fs::path downsFile = repo / "data/golden/beats/song/downbeats.f32";
+    const fs::path song = repo / "data/songs/song.mp3";
+    if (!fs::exists(beatsFile) || !fs::exists(song)) {
+        MESSAGE("skipped: needs data/golden/beats and data/songs");
+        return;
+    }
+    auto readF32 = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        std::vector<float> v(fs::file_size(p) / sizeof(float));
+        in.read(reinterpret_cast<char*>(v.data()), static_cast<std::streamsize>(v.size() * sizeof(float)));
+        return std::vector<double>(v.begin(), v.end());
+    };
+    const auto beats = readF32(beatsFile);
+    const auto downs = readF32(downsFile);
+    const int rawFirst = static_cast<int>(std::lower_bound(beats.begin(), beats.end(), downs.front() - 1e-4) - beats.begin());
+    // Beat-to-beat speed jumps in the first minute, before and after cleaning.
+    auto worstJump = [](const std::vector<double>& b) {
+        double worst = 0.0;
+        for (size_t i = 2; i < b.size() && b[i] < 60.0; ++i)
+            worst = std::max(worst, std::max((b[i] - b[i - 1]) / (b[i - 1] - b[i - 2]), (b[i - 1] - b[i - 2]) / (b[i] - b[i - 1])));
+        return worst;
+    };
+    const auto cleaned = dsp::cleanBeats(beats, rawFirst);
+    MESSAGE("first minute: biggest beat-to-beat tempo jump x" << worstJump(beats) << " raw, x" << worstJump(cleaned.beats)
+                                                             << " cleaned; " << beats.size() << " -> " << cleaned.beats.size() << " beats");
+    const int first = cleaned.firstDownbeat;
+    DecodeResult decoded = decodeAudioFile(song.string());
+    REQUIRE(decoded.audio);
+    PartSource source;
+    source.channels = std::move(decoded.audio->channels);
+    source.sampleRate = decoded.audio->sampleRate;
+    source.warp = dsp::BeatWarp(cleaned.beats, first);
+    source.transposeSemitones = 5.0;
+    PartRenderer part(std::move(source), 48000.0, 512);
+    const double bpf = 125.0 / 60.0 / 48000.0;
+    part.start(-4.0, bpf);
+    std::vector<float> l(512), r(512);
+    float* out[] = {l.data(), r.data()};
+    const double blockSeconds = 512.0 / 48000.0;
+    double total = 0.0, worst = 0.0, worstAt = 0.0;
+    int slow = 0, blocks = 0;
+    while (part.masterBeat() < static_cast<double>(cleaned.beats.size() - first)) {
+        const auto t0 = std::chrono::steady_clock::now();
+        part.render(out, 512);
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        total += s;
+        ++blocks;
+        if (s > worst) { worst = s; worstAt = blocks * blockSeconds; }
+        if (s > blockSeconds * 0.5) ++slow;
+    }
+    MESSAGE(blocks << " blocks (" << blocks * blockSeconds << " s of output): " << total << " s to render ("
+                   << 100.0 * total / (blocks * blockSeconds) << "% of real time), worst block " << worst * 1000.0
+                   << " ms at " << worstAt << " s (a block is " << blockSeconds * 1000.0 << " ms), " << slow
+                   << " blocks over half real time");
+}

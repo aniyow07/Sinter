@@ -83,3 +83,16 @@ target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_LOAD_EXTENSION
   SQLITE_THREADSAFE=1)
 add_library(SQLite::SQLite3 ALIAS sqlite3)
+
+# Signalsmith Stretch (MIT): time-stretch and pitch-shift for the render-ahead worker.
+# Header-only; needs Signalsmith Linear (MIT, its FFT and STFT), pinned here so the
+# stretch library does not fetch its own copy. Used only inside src/dsp/stretcher.cpp.
+FetchContent_Declare(signalsmith-linear
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+  GIT_TAG        de55e6a50ffcf6f8f43f649692d94691c7025151  # 0.6.4
+  GIT_SHALLOW    FALSE)
+FetchContent_Declare(signalsmith-stretch
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+  GIT_TAG        a670068d9aeb64913331d5cc29337b19a457a7df  # 1.4.0
+  GIT_SHALLOW    FALSE)
+FetchContent_MakeAvailable(signalsmith-linear signalsmith-stretch)
