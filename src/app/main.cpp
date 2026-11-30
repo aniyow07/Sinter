@@ -1,7 +1,10 @@
-// Sinter app skeleton: an SDL3 window with an ImGui panel and a JUCE test tone.
+// Sinter entry point: window, GPU, ImGui and the main loop. Engine work lives in the modules;
+// this file only creates them and wires them together.
 
+#include "app/dev_panel.h"
 #include "audio/audio_output.h"
-#include "common/realtime_guard.h"
+#include "audio/player.h"
+#include "audio/tone_generator.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -56,11 +59,13 @@ int main(int, char**)
     initInfo.PresentMode = SDL_GPU_PRESENTMODE_VSYNC;
     ImGui_ImplSDLGPU3_Init(&initInfo);
 
+    // Sources must outlive the AudioOutput that plays them, so they are declared first.
+    sinter::ToneGenerator tone;
+    sinter::Player player;
     sinter::AudioOutput audio;
-    const std::string audioError = audio.open();
-    bool toneOn = false;
-    float volume = 0.2f;
-    audio.setVolume(volume);
+    audio.addSource(tone);
+    audio.addSource(player);
+    sinter::DevPanel panel(window, audio, tone, player, audio.open());
 
     bool done = false;
     while (!done) {
@@ -71,6 +76,7 @@ int main(int, char**)
             if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))
                 done = true;
         }
+        player.update(); // finish loads and free old songs, even while minimized
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(10);
             continue;
@@ -81,33 +87,7 @@ int main(int, char**)
         ImGui::NewFrame();
 
         ImGui::SetNextWindowPos(ImVec2(20 * scale, 20 * scale), ImGuiCond_FirstUseEver);
-        ImGui::Begin("Sinter", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        if (!audioError.empty()) {
-            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "Audio device error: %s", audioError.c_str());
-        } else {
-            if (ImGui::Button(toneOn ? "Stop tone" : "Play tone (440 Hz)")) {
-                toneOn = !toneOn;
-                audio.setToneOn(toneOn);
-            }
-            if (ImGui::SliderFloat("Volume", &volume, 0.0f, 1.0f)) audio.setVolume(volume);
-
-            const auto info = audio.deviceInfo();
-            ImGui::Separator();
-            ImGui::Text("Device: %s", info.name.c_str());
-            ImGui::Text("Driver: %s", info.type.c_str());
-            ImGui::Text("Sample rate: %.0f Hz", info.sampleRate);
-            ImGui::Text("Buffer: %d samples (output latency ~%.1f ms)", info.bufferSize, info.outputLatencyMs);
-
-            if (sinter::rt::kGuardEnabled) {
-                ImGui::Separator();
-                ImGui::TextDisabled("Debug");
-                if (ImGui::Button("Trigger guard test")) audio.triggerRealtimeGuardTest();
-                ImGui::SetItemTooltip("Makes the audio code allocate once. The realtime guard should stop the app.");
-            }
-        }
-        ImGui::Separator();
-        ImGui::Text("UI: %.1f FPS", io.Framerate);
-        ImGui::End();
+        panel.draw();
 
         ImGui::Render();
         ImDrawData* drawData = ImGui::GetDrawData();
@@ -130,7 +110,7 @@ int main(int, char**)
         SDL_SubmitGPUCommandBuffer(cmd);
     }
 
-    audio.close();
+    audio.close(); // stop the audio thread before the sources are destroyed
 
     SDL_WaitForGPUIdle(gpu);
     ImGui_ImplSDL3_Shutdown();

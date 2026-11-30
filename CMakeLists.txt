@@ -15,13 +15,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# All programs (sinter.exe, sinter_tests.exe) land in build/<preset>/bin.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
 list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 include(Dependencies)
 include(SinterTarget)
 
 # One static library per src/ folder; each folder's CMakeLists.txt says what it may depend on.
 add_subdirectory(src/common)   # sinter_common: realtime guard, lock-free queues (no third-party deps)
-add_subdirectory(src/audio)    # sinter_audio:  sound device + audio callback (JUCE)
+add_subdirectory(src/dsp)      # sinter_dsp:    realtime-safe signal processing (ramps; later EQ, stretch)
+add_subdirectory(src/audio)    # sinter_audio:  sound device, audio callback, file decoding, player (JUCE)
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)
 
 enable_testing()

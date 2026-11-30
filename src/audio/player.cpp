@@ -1,0 +1,215 @@
+#include "audio/player.h"
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+
+namespace sinter {
+
+namespace {
+constexpr double kFadeSeconds = 0.010;
+
+std::string fileNameOf(const std::string& utf8Path)
+{
+    const std::filesystem::path p(std::u8string(utf8Path.begin(), utf8Path.end()));
+    const auto name = p.filename().u8string();
+    return std::string(name.begin(), name.end());
+}
+} // namespace
+
+Player::~Player()
+{
+    // The audio thread has stopped, so its fields are safe to touch here.
+    if (pending_.valid()) pending_.wait();
+    delete songToSend_;
+    delete song_;
+    delete nextSong_;
+    for (int i = 0; i < retireBacklogCount_; ++i) delete retireBacklog_[static_cast<size_t>(i)];
+    Command cmd;
+    while (commands_.tryPop(cmd)) delete cmd.song;
+    AudioData* old = nullptr;
+    while (retired_.tryPop(old)) delete old;
+}
+
+// ---------------------------------------------------------------------------
+// Main thread
+// ---------------------------------------------------------------------------
+
+void Player::load(const std::string& utf8Path)
+{
+    if (isLoading()) return;
+
+    const double targetRate = deviceRate_.load();
+    pendingName_ = fileNameOf(utf8Path);
+    pending_ = std::async(std::launch::async, [utf8Path, targetRate] {
+        DecodeResult result = decodeAudioFile(utf8Path);
+        if (result.audio && targetRate > 0.0 && result.audio->sampleRate != targetRate)
+            *result.audio = resample(*result.audio, targetRate);
+        return result;
+    });
+}
+
+void Player::play() { send(Command::Type::Play); }
+void Player::pause() { send(Command::Type::Pause); }
+void Player::stop() { send(Command::Type::Stop); }
+
+void Player::seek(double seconds)
+{
+    const double rate = deviceRate_.load(std::memory_order_relaxed);
+    if (rate <= 0.0) return;
+    send(Command::Type::Seek, static_cast<std::int64_t>(std::max(0.0, seconds) * rate));
+}
+
+void Player::send(Command::Type type, std::int64_t frame)
+{
+    Command cmd;
+    cmd.type = type;
+    cmd.frame = frame;
+    commands_.tryPush(cmd); // a full queue (64 unprocessed clicks) drops this one
+}
+
+void Player::update()
+{
+    // Free songs the audio thread has finished with.
+    AudioData* old = nullptr;
+    while (retired_.tryPop(old)) delete old;
+
+    // A finished load becomes a song to send.
+    if (pending_.valid() && pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        DecodeResult result = pending_.get();
+        if (result.audio) {
+            delete songToSend_; // only if an earlier one never got through
+            durationSeconds_ = result.audio->durationSeconds();
+            songToSend_ = result.audio.release();
+            fileName_ = pendingName_;
+            error_.clear();
+            state_ = State::Ready;
+        } else {
+            error_ = result.error;
+            if (fileName_.empty()) state_ = State::Failed; // else keep playing the current song
+        }
+    }
+
+    if (songToSend_ != nullptr) {
+        Command cmd;
+        cmd.type = Command::Type::SetSong;
+        cmd.song = songToSend_;
+        if (commands_.tryPush(cmd)) songToSend_ = nullptr;
+    }
+}
+
+Player::Status Player::status() const
+{
+    Status s;
+    s.state = isLoading() ? State::Loading : state_;
+    s.fileName = isLoading() ? pendingName_ : fileName_;
+    s.error = error_;
+    s.playing = playing_.load(std::memory_order_relaxed);
+    s.durationSeconds = durationSeconds_;
+    const double rate = deviceRate_.load(std::memory_order_relaxed);
+    if (rate > 0.0) s.positionSeconds = static_cast<double>(positionFrames_.load(std::memory_order_relaxed)) / rate;
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// Audio thread
+// ---------------------------------------------------------------------------
+
+void Player::prepare(double sampleRate, int)
+{
+    deviceRate_.store(sampleRate);
+    gain_.prepare(sampleRate, kFadeSeconds);
+    gain_.reset(0.0f);
+}
+
+void Player::retire(AudioData* song) noexcept
+{
+    if (song == nullptr) return;
+    if (retireBacklogCount_ < static_cast<int>(retireBacklog_.size()))
+        retireBacklog_[static_cast<size_t>(retireBacklogCount_++)] = song;
+    // else: cannot happen in practice (one load at a time, the main thread drains
+    // every frame). The song would leak rather than be freed on the audio thread.
+}
+
+void Player::flushRetired() noexcept
+{
+    int kept = 0;
+    for (int i = 0; i < retireBacklogCount_; ++i) {
+        AudioData* song = retireBacklog_[static_cast<size_t>(i)];
+        if (!retired_.tryPush(song)) retireBacklog_[static_cast<size_t>(kept++)] = song;
+    }
+    retireBacklogCount_ = kept;
+}
+
+void Player::render(float* const* out, int numChannels, int numFrames) noexcept
+{
+    Command cmd;
+    while (commands_.tryPop(cmd)) {
+        switch (cmd.type) {
+        case Command::Type::Play:
+            wantPlaying_ = true;
+            if (song_ != nullptr && position_ >= song_->numFrames()) position_ = 0; // silent at the end
+            break;
+        case Command::Type::Pause:
+            wantPlaying_ = false;
+            break;
+        case Command::Type::Stop:
+            wantPlaying_ = false;
+            seekWhenSilent_ = 0;
+            break;
+        case Command::Type::Seek:
+            seekWhenSilent_ = cmd.frame;
+            break;
+        case Command::Type::SetSong:
+            retire(nextSong_); // a newer song replaces one still waiting
+            nextSong_ = cmd.song;
+            break;
+        case Command::Type::None:
+            break;
+        }
+    }
+
+    // Changes that would click are made only once the fade-out has reached silence.
+    if (gain_.isSettled() && gain_.current() == 0.0f) {
+        if (nextSong_ != nullptr) {
+            retire(song_);
+            song_ = nextSong_;
+            nextSong_ = nullptr;
+            position_ = 0;
+            seekWhenSilent_ = -1;
+        }
+        if (seekWhenSilent_ >= 0) {
+            position_ = song_ != nullptr ? std::min(seekWhenSilent_, song_->numFrames()) : 0;
+            seekWhenSilent_ = -1;
+        }
+    }
+    flushRetired();
+
+    const bool audible = wantPlaying_ && song_ != nullptr && nextSong_ == nullptr && seekWhenSilent_ < 0;
+    gain_.setTarget(audible ? 1.0f : 0.0f);
+
+    if (song_ != nullptr) {
+        const auto songFrames = song_->numFrames();
+        const int songChannels = song_->numChannels();
+        for (int i = 0; i < numFrames; ++i) {
+            const float g = gain_.next();
+            if (g == 0.0f && gain_.isSettled()) break; // silent and staying silent: hold position
+            if (position_ >= songFrames) {             // reached the end
+                wantPlaying_ = false;
+                gain_.reset(0.0f);
+                break;
+            }
+            for (int ch = 0; ch < numChannels; ++ch) {
+                // Mono songs play on every output; extra outputs repeat the last song channel.
+                const int src = ch < songChannels ? ch : songChannels - 1;
+                out[ch][i] += g * song_->channels[static_cast<size_t>(src)][static_cast<size_t>(position_)];
+            }
+            ++position_;
+        }
+    }
+
+    positionFrames_.store(position_, std::memory_order_relaxed);
+    playing_.store(wantPlaying_ && song_ != nullptr, std::memory_order_relaxed);
+}
+
+} // namespace sinter

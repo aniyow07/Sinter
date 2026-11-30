@@ -5,26 +5,33 @@
 
 namespace sinter {
 
-// Opens the default sound output (shared-mode WASAPI) and plays a test tone.
-// Create it on the main thread (it starts JUCE's message system there).
-// All methods are called from the main thread; the audio thread only reads atomics.
+class RealtimeSource;
+
+// Opens the default sound output (shared-mode WASAPI) and runs the audio
+// callback, which mixes every added RealtimeSource into the output.
+//
+// Create it on the main thread (it starts JUCE's message system there) and call
+// every method from the main thread.
 class AudioOutput {
 public:
+    static constexpr int kMaxSources = 8;
+
     AudioOutput();
-    ~AudioOutput();
+    ~AudioOutput(); // closes the device
 
     AudioOutput(const AudioOutput&) = delete;
     AudioOutput& operator=(const AudioOutput&) = delete;
+
+    // Add sources before open(). They must outlive this object (or its close()).
+    // Returns false if kMaxSources is reached or the device is already open.
+    bool addSource(RealtimeSource& source);
 
     // Returns an empty string on success, or the error from the device.
     std::string open();
     void close();
 
-    void setToneOn(bool on);
-    void setVolume(float volume); // 0..1, linear
-
     // Debug aid: makes the next audio callback allocate, which the realtime
-    // guard (debug builds) must catch. Does nothing harmful in release builds.
+    // guard (debug builds) must catch. Does nothing in release builds.
     void triggerRealtimeGuardTest();
 
     struct DeviceInfo {

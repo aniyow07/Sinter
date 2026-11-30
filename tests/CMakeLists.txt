@@ -4,9 +4,16 @@
 add_executable(sinter_tests
   test_main.cpp
   common/test_spsc_queue.cpp
-  common/test_realtime_guard.cpp)
+  common/test_realtime_guard.cpp
+  dsp/test_linear_ramp.cpp
+  audio/test_audio_file.cpp
+  audio/test_player.cpp
+  audio/test_device_playback.cpp
+  support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 
-target_link_libraries(sinter_tests PRIVATE sinter_common doctest::doctest)
+target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio doctest::doctest)
+target_include_directories(sinter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_test(NAME sinter_tests COMMAND sinter_tests)
+target_compile_definitions(sinter_tests PRIVATE _CRT_SECURE_NO_WARNINGS) # std::getenv in optional tests
