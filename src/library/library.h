@@ -97,7 +97,8 @@ public:
         KeyFunction key;                 // empty: no key detection
         std::string keyModelVersion;     // stored keys with another version are found again
         SectionFunction sections;        // empty: no section finding
-        std::string sectionModelVersion; // stored sections with another version are found again
+        std::string sectionModelVersion; // stored sections with another version (or another key
+                                         // model: section keys) are found again
     };
 
     // The real splitter: BS-RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
@@ -149,7 +150,12 @@ private:
     void send(const SongEntry& entry);
     bool beatsCurrent(const std::optional<BeatRecord>& beats) const;
     bool keyCurrent(const std::optional<KeyRecord>& key) const;
+    std::string sectionsVersion() const;
     bool sectionsCurrent(const std::optional<SectionsRecord>& sections) const;
+    // Each section's key (the key detector on its audio); silence and parts under
+    // kShortestKeyedSection seconds are left without one.
+    void findSectionKeys(std::vector<SectionRecord>& sections, const AudioData& audio) const;
+    static constexpr double kShortestKeyedSection = 4.0;
     // Loads the stored beats, key and sections into `e`; true if all are current (or turned off).
     bool loadAnalysis(const LibraryDb& db, SongEntry& e) const;
     // Finds beats and key where they are missing or outdated, saves them, and puts them in `e`.

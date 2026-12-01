@@ -267,9 +267,12 @@ void DevPanel::drawLibrary()
         if (!song.sections.empty()) {
             ImGui::Text("%zu", song.sections.size());
             if (ImGui::BeginItemTooltip()) {
-                for (const auto& section : song.sections)
-                    ImGui::Text("bars %3d-%-3d  %s-%s  %s", section.startBar + 1, section.endBar,
-                                formatTime(section.start).c_str(), formatTime(section.end).c_str(), section.label.c_str());
+                for (const auto& section : song.sections) {
+                    const std::string key = section.key ? analysis::keyName(*section.key) + (section.keyConfidence < 0.3f ? "?" : "") : "";
+                    ImGui::Text("bars %3d-%-3d  %s-%s  %-10s %s", section.startBar + 1, section.endBar,
+                                formatTime(section.start).c_str(), formatTime(section.end).c_str(), section.label.c_str(),
+                                key.c_str());
+                }
                 if (song.detectedSections) ImGui::TextDisabled("%s", song.detectedSections->modelVersion.c_str());
                 ImGui::EndTooltip();
             }

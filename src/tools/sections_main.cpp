@@ -3,10 +3,12 @@
 //   sinter_sections <song>... [--cpu] [--dump <dir>]
 //
 // Decodes each song, downmixes and resamples it to 24 kHz (as the library does at import), and
-// prints its sections. If data/golden/sections/<song name>/sections.txt exists (written by
+// prints its sections with each one's key (drone on the section, as the library does). If
+// data/golden/sections/<song name>/sections.txt exists (written by
 // tools/export/parity_songformer.py), compares with it: same labels, and how far each boundary
 // moved. --dump writes each song's 24 kHz mono input to <dir>/<song name>.f32 (little-endian float).
 
+#include "analysis/key_model.h"
 #include "analysis/section_model.h"
 #include "audio/audio_file.h"
 
@@ -85,7 +87,23 @@ int wmain(int argc, wchar_t** argv)
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         std::printf("%s: %zu sections in %.1f s\n", utf8(song.filename()).c_str(), sections.size(), seconds);
-        for (const auto& s : sections) std::printf("  %7.2f %7.2f  %s\n", s.start, s.end, s.label.c_str());
+        analysis::KeyModel keys(repo / "models");
+        const AudioData& audio = *decoded.audio;
+        for (const auto& s : sections) {
+            std::string key;
+            if (s.label != "silence" && s.end - s.start >= 4.0) {  // as Library::findSectionKeys
+                const auto a = static_cast<size_t>(s.start * audio.sampleRate);
+                const auto b = std::min(audio.channels[0].size(), static_cast<size_t>(s.end * audio.sampleRate));
+                separation::Planar part;
+                for (const auto& c : audio.channels)
+                    part.emplace_back(c.begin() + static_cast<ptrdiff_t>(a), c.begin() + static_cast<ptrdiff_t>(b));
+                const auto found = keys.detect(part, audio.sampleRate);
+                char text[32];
+                std::snprintf(text, sizeof text, "%s %.2f", analysis::keyName(found.key).c_str(), found.confidence);
+                key = text;
+            }
+            std::printf("  %7.2f %7.2f  %-10s %s\n", s.start, s.end, s.label.c_str(), key.c_str());
+        }
 
         const fs::path golden = repo / "data" / "golden" / "sections" / song.stem() / "sections.txt";
         if (!fs::exists(golden)) continue;

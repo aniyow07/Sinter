@@ -391,9 +391,38 @@ bool Library::keyCurrent(const std::optional<KeyRecord>& key) const
     return key && key->modelVersion == settings_.keyModelVersion;
 }
 
+std::string Library::sectionsVersion() const
+{
+    // Section keys come from the key detector: a new key model finds the sections again too.
+    return settings_.key ? settings_.sectionModelVersion + " + " + settings_.keyModelVersion : settings_.sectionModelVersion;
+}
+
 bool Library::sectionsCurrent(const std::optional<SectionsRecord>& sections) const
 {
-    return sections && sections->modelVersion == settings_.sectionModelVersion;
+    return sections && sections->modelVersion == sectionsVersion();
+}
+
+void Library::findSectionKeys(std::vector<SectionRecord>& sections, const AudioData& audio) const
+{
+    if (!settings_.key) return;
+    const auto length = audio.channels.empty() ? size_t{0} : audio.channels[0].size();
+    for (auto& section : sections) {
+        if (stop_) return;
+        if (section.label == "silence" || section.end - section.start < kShortestKeyedSection) continue;
+        const auto a = std::min(length, static_cast<size_t>(std::max(0.0, section.start) * audio.sampleRate));
+        const auto b = std::min(length, static_cast<size_t>(std::max(0.0, section.end) * audio.sampleRate));
+        if (b <= a) continue;
+        separation::Planar part;
+        for (const auto& channel : audio.channels)
+            part.emplace_back(channel.begin() + static_cast<ptrdiff_t>(a), channel.begin() + static_cast<ptrdiff_t>(b));
+        try {
+            const KeyRecord found = settings_.key(part, audio.sampleRate);
+            section.key = found.key;
+            section.keyConfidence = found.confidence;
+        } catch (const std::exception&) {
+            // this section stays without a key; the song's key still stands
+        }
+    }
 }
 
 void Library::ensureLoudness(LibraryDb& db, SongEntry& e)
@@ -507,7 +536,8 @@ void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio
     }
     if (settings_.sections && !e.detectedSections && !stop_) {
         try {
-            SectionsRecord found{settings_.sections(audio->channels, audio->sampleRate), settings_.sectionModelVersion};
+            SectionsRecord found{settings_.sections(audio->channels, audio->sampleRate), sectionsVersion()};
+            findSectionKeys(found.sections, *audio);
             db.setSections(e.songId, found);
             e.detectedSections = std::move(found);
         } catch (const std::exception& ex) {
