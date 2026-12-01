@@ -5,7 +5,8 @@ Background threads only.
 
 | File | What it is |
 | --- | --- |
-| `beat_tracker.h/.cpp` | Beat This! host code (C++ port of `tools/export/beat_this_host.py`): log-mel spectrogram, 1500-frame chunks, peak picking, Beat 1 snapped to beats. Takes the network as a function, so it is testable without a model. |
+| `beat_tracker.h/.cpp` | Beat This! host code (C++ port of `tools/export/beat_this_host.py`): log-mel spectrogram, 1500-frame chunks, beats from the bar decoder (or peak picking with Beat 1 snapped to beats, for the parity tests), `beatQuality` for the "check this song" warning. Takes the network as a function, so it is testable without a model. |
+| `beat_decoder.h/.cpp` | Bar decoder (C++ port of `tools/export/beat_decoder.py`, exact match on the golden songs): bar-pointer Viterbi with 3 or 4 beats per bar, beatless gaps filled, short bars kept, sub-frame timing. |
 | `beat_model.h/.cpp` | `BeatModel`: the Beat This! ONNX network (`models/beat_this_final0.onnx`) behind that function. |
 | `key_detector.h/.cpp` | drone host code (C++ port of `tools/export/drone_host.py`): tuning from STFT peaks, constant-Q transform tuned to the semitone, softmax over 24 keys. |
 | `key_model.h/.cpp` | `KeyModel`: the drone ONNX network (`models/drone_v2.onnx`, CPU). |
