@@ -363,10 +363,31 @@ struct SlotRequest {  // what the loader needs for one slot
     library::BeatRecord beats;
     double perMaster = 1.0;
     double transpose = 0.0;
+    std::optional<PartSource::SectionLoop> loop;
 };
 
+// The warp a part follows: its cleaned beats, master beat 0 on its first Beat 1.
+dsp::BeatWarp lockedWarp(const library::BeatRecord& beats, double perMaster)
+{
+    const auto cleaned = dsp::cleanBeats(beats.beats, beats.downbeats.empty() ? 0 : beats.downbeats.front());
+    return dsp::BeatWarp(cleaned.beats, cleaned.firstDownbeat, perMaster);
+}
+
+// A song's section as a loop on its part's bar grid; nullopt for the whole song (-1).
+std::optional<PartSource::SectionLoop> slotLoop(const library::SongEntry& song, int section, double perMaster)
+{
+    if (section < 0 || section >= static_cast<int>(song.sections.size()) || !song.beats) return std::nullopt;
+    const auto& s = song.sections[static_cast<size_t>(section)];
+    return sectionLoop(lockedWarp(*song.beats, perMaster), s.start, s.end, 4);
+}
+
+std::string sectionName(const library::SongSection& s)
+{
+    return s.label + " (bars " + std::to_string(s.startBar + 1) + "-" + std::to_string(s.endBar) + ")";
+}
+
 PartSource lockedPart(const std::string& path, float gain, float matchGain, const library::BeatRecord& beats,
-                      double perMaster, double transpose)
+                      double perMaster, double transpose, std::optional<PartSource::SectionLoop> loop)
 {
     DecodeResult decoded = decodeAudioFile(path);
     if (!decoded.audio) throw std::runtime_error(decoded.error);
@@ -375,9 +396,9 @@ PartSource lockedPart(const std::string& path, float gain, float matchGain, cons
     part.sampleRate = decoded.audio->sampleRate;
     part.gain = gain;
     part.matchGain = matchGain;
-    const auto cleaned = dsp::cleanBeats(beats.beats, beats.downbeats.empty() ? 0 : beats.downbeats.front());
-    part.warp = dsp::BeatWarp(cleaned.beats, cleaned.firstDownbeat, perMaster);
+    part.warp = lockedWarp(beats, perMaster);
     part.transposeSemitones = transpose;
+    part.loop = loop;
     return part;
 }
 
@@ -489,7 +510,9 @@ void DevPanel::drawMixer()
     ImGui::SetItemTooltip("Three slots, each a stem from any song, locked to the master song's tempo and key.\n"
                           "Starts one bar early: four count-in clicks, then the loud click is Beat 1 of every song.\n"
                           "Colours show how much a song must stretch: white within 20%%, orange 20-40%%, red beyond.\n"
-                          "While playing, changing a slot swaps it in at the next bar line.");
+                          "While playing, changing a slot swaps it in at the next bar line.\n"
+                          "A slot can play one section of its song over and over; changing sections\n"
+                          "lands on the next phrase line (every 4 or 8 bars).");
 
     std::vector<const library::SongEntry*> ready;
     for (const auto& song : library_.songs())
@@ -537,7 +560,10 @@ void DevPanel::drawMixer()
                 const double stretch = master ? lockPlan(*master, *candidate).stretch : 1.0;
                 const auto quality = dsp::stretchQuality(stretch);
                 ImGui::PushStyleColor(ImGuiCol_Text, stretchColor(quality));
-                if (ImGui::Selectable(candidate->title.c_str(), candidate == song)) slot.ticket = candidate->ticket;
+                if (ImGui::Selectable(candidate->title.c_str(), candidate == song)) {
+                    if (slot.ticket != candidate->ticket) slot.section = -1;  // another song's sections
+                    slot.ticket = candidate->ticket;
+                }
                 ImGui::PopStyleColor();
                 ImGui::SetItemTooltip("stretch x%.2f: %s", stretch, stretchHint(quality));
             }
@@ -548,6 +574,7 @@ void DevPanel::drawMixer()
         if (song) {
             anySlot = true;
             slot.stem = std::clamp(slot.stem, 0, static_cast<int>(song->stems.size()) - 1);
+            if (slot.section >= static_cast<int>(song->sections.size())) slot.section = -1;
             for (int i = 0; i < static_cast<int>(song->stems.size()); ++i) {
                 ImGui::SameLine();
                 ImGui::RadioButton(song->stems[static_cast<size_t>(i)].type.c_str(), &slot.stem, i);
@@ -570,20 +597,28 @@ void DevPanel::drawMixer()
         // Swap while playing: load the new choice, then hand it to the mixer for the next bar.
         const std::int64_t wantTicket = song ? song->ticket : 0;
         const int wantStem = song ? slot.stem : -1;
+        const int wantSection = song ? slot.section : -1;
         if (playing && master && !slot.swapLoading.valid() &&
             (wantTicket != slot.playingTicket || wantStem != slot.playingStem)) {
             slot.playingTicket = wantTicket;
             slot.playingStem = wantStem;
+            slot.playingSection = wantSection;
             std::optional<SlotRequest> request;
             if (song) {
                 const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
                 const LockPlan plan = lockPlan(*master, *song);
-                request = SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats, plan.perMaster, plan.transpose};
+                request = SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats,
+                                      plan.perMaster, plan.transpose, slotLoop(*song, slot.section, plan.perMaster)};
             }
             slot.swapLoading = std::async(std::launch::async, [request]() -> std::optional<PartSource> {
                 if (!request) return std::nullopt;
-                return lockedPart(request->path, request->gain, request->matchGain, request->beats, request->perMaster, request->transpose);
+                return lockedPart(request->path, request->gain, request->matchGain, request->beats, request->perMaster,
+                                  request->transpose, request->loop);
             });
+        } else if (playing && master && song && !slot.swapLoading.valid() && wantSection != slot.playingSection) {
+            // Same part, another section: moves there at the next phrase line.
+            if (mixer_.setSection(s, slotLoop(*song, slot.section, lockPlan(*master, *song).perMaster)))
+                slot.playingSection = wantSection;
         }
         if (slot.swapLoading.valid() && slot.swapLoading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
@@ -600,10 +635,31 @@ void DevPanel::drawMixer()
             ImGui::SameLine();
             ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "swap at bar %d", static_cast<int>(swapBeat) / 4 + 1);
         }
+        if (const double sectionBeat = mixer_.pendingSectionBeat(s); !std::isnan(sectionBeat)) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "section at bar %d", static_cast<int>(sectionBeat) / 4 + 1);
+        }
         if (song && master) {
+            // Which part of the song: all of it, or one section over and over.
+            ImGui::TextUnformatted("       ");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(comboWidth);
+            const std::string current = slot.section < 0 ? "whole song" : sectionName(song->sections[static_cast<size_t>(slot.section)]);
+            ImGui::BeginDisabled(song->sections.empty());
+            if (ImGui::BeginCombo("##section", current.c_str())) {
+                if (ImGui::Selectable("whole song", slot.section < 0)) slot.section = -1;
+                for (int i = 0; i < static_cast<int>(song->sections.size()); ++i)
+                    if (ImGui::Selectable(sectionName(song->sections[static_cast<size_t>(i)]).c_str(), slot.section == i))
+                        slot.section = i;
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip(song->sections.empty() ? "This song has no sections yet."
+                                                         : "Play the whole song, or one section of it over and over.");
+            ImGui::SameLine();
             const LockPlan plan = lockPlan(*master, *song);
             ImGui::TextColored(stretchColor(dsp::stretchQuality(plan.stretch)),
-                               "        %.1f -> %.1f BPM%s (x%.3f), %s -> %s: %+d semitones (%+.2f with tuning)",
+                               "%.1f -> %.1f BPM%s (x%.3f), %s -> %s: %+d semitones (%+.2f with tuning)",
                                plan.partBpm, plan.masterBpm,
                                plan.perMaster == 0.5 ? " half time" : plan.perMaster == 2.0 ? " double time" : "",
                                 plan.stretch, song->key ? analysis::keyName(song->key->key).c_str() : "?",
@@ -611,6 +667,38 @@ void DevPanel::drawMixer()
                                 plan.transpose);
         }
         ImGui::PopID();
+    }
+
+    // The whole mix to one kind of section: every slot whose song has one moves to its first.
+    {
+        std::vector<std::string> labels;
+        for (const auto& slot : mixSlots_)
+            if (const auto* song = find(slot.ticket))
+                for (const auto& section : song->sections)
+                    if (std::find(labels.begin(), labels.end(), section.label) == labels.end()) labels.push_back(section.label);
+        ImGui::TextUnformatted("Sections:");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("whole songs"))
+            for (auto& slot : mixSlots_) slot.section = -1;
+        ImGui::SetItemTooltip("Every slot plays its whole song again");
+        for (const auto& label : labels) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(label.c_str()))
+                for (auto& slot : mixSlots_)
+                    if (const auto* song = find(slot.ticket))
+                        for (int i = 0; i < static_cast<int>(song->sections.size()); ++i)
+                            if (song->sections[static_cast<size_t>(i)].label == label) {
+                                slot.section = i;
+                                break;
+                            }
+            ImGui::SetItemTooltip("Every slot whose song has a %s plays its first one", label.c_str());
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("| phrase");
+        for (const int bars : {4, 8}) {
+            ImGui::SameLine();
+            if (ImGui::RadioButton((std::to_string(bars) + " bars").c_str(), &mixPhraseBars_, bars)) mixer_.setPhraseBars(bars);
+        }
     }
 
     // Transport.
@@ -626,20 +714,23 @@ void DevPanel::drawMixer()
             const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
             const LockPlan plan = lockPlan(*master, *song);
             requests[static_cast<size_t>(s)] =
-                SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats, plan.perMaster, plan.transpose};
+                SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats,
+                            plan.perMaster, plan.transpose, slotLoop(*song, slot.section, plan.perMaster)};
         }
         for (int s = 0; s < Mixer::kSlots; ++s) {  // what this start plays, so later changes become swaps
             auto& slot = mixSlots_[static_cast<size_t>(s)];
             const bool filled = requests[static_cast<size_t>(s)].has_value();
             slot.playingTicket = filled ? slot.ticket : 0;
             slot.playingStem = filled ? slot.stem : -1;
+            slot.playingSection = filled ? slot.section : -1;
         }
+        mixer_.setPhraseBars(mixPhraseBars_);
         mixLoading_ = std::async(std::launch::async, [requests, bpm = analysis::medianBpm(master->beats->beats)] {
             Mixer::Setup setup;
             setup.masterBpm = bpm;
             for (size_t s = 0; s < requests.size(); ++s)
                 if (const auto& r = requests[s])
-                    setup.slots[s] = lockedPart(r->path, r->gain, r->matchGain, r->beats, r->perMaster, r->transpose);
+                    setup.slots[s] = lockedPart(r->path, r->gain, r->matchGain, r->beats, r->perMaster, r->transpose, r->loop);
             return setup;
         });
     }

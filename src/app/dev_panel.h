@@ -59,16 +59,20 @@ private:
         int stem = 0;             // index into the song's stems
         float gain = 1.0f;
         bool mute = false;
-        // What the mixer has (or is loading) for this slot; a different choice while playing
-        // loads it and swaps it in at the next bar line.
+        int section = -1;         // index into the song's sections, -1 = the whole song
+        // What the mixer has (or is loading) for this slot; a different song or stem while
+        // playing loads it and swaps it in at the next bar line, a different section moves
+        // there at the next phrase line.
         std::int64_t playingTicket = 0;
         int playingStem = -1;
+        int playingSection = -1;
         std::future<std::optional<PartSource>> swapLoading;
     };
     std::int64_t mixMaster_ = 0;  // song ticket (0 = none chosen)
     std::array<MixSlot, Mixer::kSlots> mixSlots_{};
     bool mixClicks_ = true;
     bool mixMatched_ = true;  // loudness matching (Mixer::setMatched)
+    int mixPhraseBars_ = 4;   // section changes land every 4 or 8 bars (Mixer::setPhraseBars)
     std::future<Mixer::Setup> mixLoading_;  // decoding the stems
     std::string mixError_;
     float meterPeak_ = 0.0f;       // output peak, falling slowly
