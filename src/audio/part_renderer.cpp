@@ -6,12 +6,27 @@
 
 namespace sinter {
 
+PartSource::SectionLoop sectionLoop(const dsp::BeatWarp& warp, double startSeconds, double endSeconds, int beatsPerBar)
+{
+    const double bar = static_cast<double>(beatsPerBar);
+    PartSource::SectionLoop loop;
+    loop.start = std::round(warp.masterBeat(startSeconds) / bar) * bar;
+    loop.end = std::max(loop.start + bar, std::round(warp.masterBeat(endSeconds) / bar) * bar);
+    return loop;
+}
+
 PartRenderer::PartRenderer(PartSource source, double outputRate, int maxFrames)
+    : PartRenderer(std::make_shared<const PartSource>(std::move(source)), outputRate, maxFrames)
+{
+}
+
+PartRenderer::PartRenderer(std::shared_ptr<const PartSource> source, double outputRate, int maxFrames)
     : source_(std::move(source)), outputRate_(outputRate), maxFrames_(maxFrames)
 {
-    if (source_.channels.empty() || source_.channels.size() > 2) throw std::invalid_argument("PartRenderer: 1 or 2 channels");
-    stretcher_.configure(2, source_.sampleRate);
-    stretcher_.setTransposeSemitones(source_.transposeSemitones + dsp::rateChangeSemitones(source_.sampleRate, outputRate_));
+    if (!source_) throw std::invalid_argument("PartRenderer: no source");
+    if (source_->channels.empty() || source_->channels.size() > 2) throw std::invalid_argument("PartRenderer: 1 or 2 channels");
+    stretcher_.configure(2, source_->sampleRate);
+    stretcher_.setTransposeSemitones(source_->transposeSemitones + dsp::rateChangeSemitones(source_->sampleRate, outputRate_));
     // Input per block: up to maxFrames output frames at a stretch of up to 4x, plus a seek.
     const size_t inputCapacity = static_cast<size_t>(std::max(maxFrames_ * 8, stretcher_.inputLatency() * 4 + 65536));
     input_.assign(2, std::vector<float>(inputCapacity));
@@ -20,25 +35,26 @@ PartRenderer::PartRenderer(PartSource source, double outputRate, int maxFrames)
 
 double PartRenderer::inputPosition(double masterBeat) const
 {
-    return source_.warp.sourceTime(masterBeat) * source_.sampleRate + stretcher_.inputLatency();
+    return source_->warp.sourceTime(masterBeat + offset_) * source_->sampleRate + stretcher_.inputLatency();
 }
 
 void PartRenderer::readInput(int64_t from, int frames)
 {
-    const auto length = static_cast<int64_t>(source_.channels[0].size());
+    const auto length = static_cast<int64_t>(source_->channels[0].size());
     for (int c = 0; c < 2; ++c) {
-        const auto& src = source_.channels[std::min<size_t>(static_cast<size_t>(c), source_.channels.size() - 1)];
+        const auto& src = source_->channels[std::min<size_t>(static_cast<size_t>(c), source_->channels.size() - 1)];
         float* dst = input_[static_cast<size_t>(c)].data();
         for (int i = 0; i < frames; ++i) {
             const int64_t at = from + i;
-            dst[i] = at >= 0 && at < length ? src[static_cast<size_t>(at)] * source_.gain : 0.0f;
+            dst[i] = at >= 0 && at < length ? src[static_cast<size_t>(at)] * source_->gain : 0.0f;
         }
     }
 }
 
-void PartRenderer::start(double masterBeat, double beatsPerFrame)
+void PartRenderer::start(double masterBeat, double beatsPerFrame, double partOffset)
 {
     startBeat_ = masterBeat;
+    offset_ = partOffset;
     beatsPerFrame_ = beatsPerFrame;
     rendered_ = 0;
     stretcher_.reset();

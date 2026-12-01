@@ -56,6 +56,7 @@ Mixer::Mixer()
     for (auto& m : mutes_) m.store(false);
     for (auto* v : {&workLeft_, &workRight_, &swapLeft_, &swapRight_}) v->resize(kBlock);
     for (auto& b : swapBeats_) b.store(std::nan(""));
+    for (auto& b : sectionBeats_) b.store(std::nan(""));
     for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_, &slotLeft_, &slotRight_, &masterGains_, &clicks_})
         v->resize(kMaxDeviceBlock);
 }
@@ -70,11 +71,19 @@ void Mixer::start(Setup setup)
     const double beatsPerFrame = setup.masterBpm / 60.0 / rate;
     const double startBeat = -static_cast<double>(setup.beatsPerBar);  // one bar of count-in
     for (int s = 0; s < kSlots; ++s) {
-        auto& slot = setup.slots[static_cast<size_t>(s)];
-        parts_[static_cast<size_t>(s)].reset();
+        const auto i = static_cast<size_t>(s);
+        auto& slot = setup.slots[i];
+        parts_[i].reset();
+        spares_[i].reset();
+        loops_[i].reset();
+        wanted_[i] = {};
         if (!slot) continue;
-        parts_[static_cast<size_t>(s)] = std::make_unique<PartRenderer>(std::move(*slot), rate, kBlock);
-        parts_[static_cast<size_t>(s)]->start(startBeat, beatsPerFrame);
+        const auto source = std::make_shared<const PartSource>(std::move(*slot));
+        parts_[i] = std::make_unique<PartRenderer>(source, rate, kBlock);
+        spares_[i] = std::make_unique<PartRenderer>(source, rate, kBlock);
+        loops_[i] = source->loop;
+        // Master beat 0 is the section's first bar (the count-in bar plays the bar before it).
+        parts_[i]->start(startBeat, beatsPerFrame, source->loop ? source->loop->start : 0.0);
     }
     for (int s = 0; s < kSlots; ++s) trims_[static_cast<size_t>(s)] = trimTarget(parts_[static_cast<size_t>(s)].get());
     clicker_ = Clicker{setup.beatsPerBar, rate};
@@ -82,9 +91,12 @@ void Mixer::start(Setup setup)
     workerBeat_ = startBeat;
     SwapRequest stale;
     while (swaps_.tryPop(stale)) {}  // swaps sent after the last stop are dropped
+    SectionRequest staleSection;
+    while (sectionRequests_.tryPop(staleSection)) {}
     for (int s = 0; s < kSlots; ++s) {
         pending_[static_cast<size_t>(s)] = {};
         swapBeats_[static_cast<size_t>(s)].store(std::nan(""));
+        sectionBeats_[static_cast<size_t>(s)].store(std::nan(""));
     }
 
     // The worker is stopped and the audio thread only reads, so the write positions are stable.
@@ -132,10 +144,27 @@ void Mixer::setMasterGain(float gain) noexcept { masterGain_.store(std::max(0.0f
 bool Mixer::swap(int slot, std::optional<PartSource> part)
 {
     if (slot < 0 || slot >= kSlots || !active_.load()) return false;
-    SwapRequest request{slot, nullptr};
-    if (part) request.part = std::make_unique<PartRenderer>(std::move(*part), deviceRate_.load(), kBlock);
+    SwapRequest request{slot, nullptr, nullptr};
+    if (part) {
+        const auto source = std::make_shared<const PartSource>(std::move(*part));
+        request.part = std::make_unique<PartRenderer>(source, deviceRate_.load(), kBlock);
+        request.spare = std::make_unique<PartRenderer>(source, deviceRate_.load(), kBlock);
+    }
     return swaps_.tryPush(std::move(request));
 }
+
+bool Mixer::setSection(int slot, std::optional<PartSource::SectionLoop> loop)
+{
+    if (slot < 0 || slot >= kSlots || !active_.load()) return false;
+    return sectionRequests_.tryPush(SectionRequest{slot, loop});
+}
+
+double Mixer::pendingSectionBeat(int slot) const
+{
+    return slot >= 0 && slot < kSlots ? sectionBeats_[static_cast<size_t>(slot)].load() : std::nan("");
+}
+
+void Mixer::setPhraseBars(int bars) noexcept { phraseBars_.store(std::clamp(bars, 1, 16)); }
 
 double Mixer::pendingSwapBeat(int slot) const
 {
@@ -181,6 +210,7 @@ void Mixer::workerLoop()
         }
         acceptSwaps(fadeBeats);
         for (int s = 0; s < kSlots; ++s) {
+            scheduleSection(s, fadeBeats);
             renderSlot(s, fadeBeats);
             write(*rings_[static_cast<size_t>(s)]);
         }
@@ -195,15 +225,76 @@ void Mixer::workerLoop()
 // Takes new swap requests: each lands on the first bar line the fade can still end on.
 void Mixer::acceptSwaps(double fadeBeats)
 {
+    SectionRequest section;
+    while (sectionRequests_.tryPop(section)) wanted_[static_cast<size_t>(section.slot)] = {true, section.loop};
     SwapRequest request;
     while (swaps_.tryPop(request)) {
-        auto& pending = pending_[static_cast<size_t>(request.slot)];
+        const auto i = static_cast<size_t>(request.slot);
+        auto& pending = pending_[i];
+        if (pending.active && pending.kind != PendingSwap::Kind::Swap) {
+            // A section change or loop not finished: the new part replaces it (the spare goes too).
+            sectionBeats_[i].store(std::nan(""));
+        }
         const double bar = std::ceil((workerBeat_ + fadeBeats) / beatsPerBar_) * beatsPerBar_;
+        const auto loop = request.part ? request.part->source().loop : std::nullopt;
+        pending = {};  // a swap still waiting is replaced (and freed here)
         pending.active = true;
-        pending.started = false;
-        pending.part = std::move(request.part);  // a swap still waiting is replaced (and freed here)
+        pending.kind = PendingSwap::Kind::Swap;
+        pending.part = std::move(request.part);
+        pending.spare = std::move(request.spare);
+        pending.loop = loop;
+        pending.offset = loop ? loop->start - bar : 0.0;  // a section starts on the bar line
         pending.fadeStart = bar - fadeBeats;
-        swapBeats_[static_cast<size_t>(request.slot)].store(bar);
+        wanted_[i] = {};  // the new part comes with its own section
+        swapBeats_[i].store(bar);
+    }
+}
+
+// Schedules a wanted section change (on the next phrase line) or the loop back to the start of
+// the section being played (on its last bar line), using the slot's spare renderer.
+void Mixer::scheduleSection(int slot, double fadeBeats)
+{
+    const auto i = static_cast<size_t>(slot);
+    auto& pending = pending_[i];
+    auto& wanted = wanted_[i];
+    const PartRenderer* part = parts_[i].get();
+    const double beatsPerFrame = beatsPerFrame_.load(std::memory_order_relaxed);
+
+    if (wanted.waiting) {
+        if (!part) {
+            wanted = {};  // silence has no sections
+        } else if (wanted.loop == loops_[i] && (loops_[i] || part->partOffset() == 0.0)) {
+            wanted = {};  // already playing that
+        } else if (!pending.active || (pending.kind == PendingSwap::Kind::Wrap && !pending.started)) {
+            const double phrase = static_cast<double>(phraseBars_.load(std::memory_order_relaxed) * beatsPerBar_);
+            const double at = std::ceil((workerBeat_ + fadeBeats) / phrase) * phrase;
+            if (pending.active) spares_[i] = std::move(pending.part);  // a loop not started yet: not needed
+            if (spares_[i]) {
+                pending = {};
+                pending.active = true;
+                pending.kind = PendingSwap::Kind::Section;
+                pending.part = std::move(spares_[i]);
+                pending.loop = wanted.loop;
+                pending.offset = wanted.loop ? wanted.loop->start - at : 0.0;
+                pending.fadeStart = at - fadeBeats;
+                sectionBeats_[i].store(at);
+            } else {
+                pending = {};
+            }
+            wanted = {};
+        }
+    }
+    if (!pending.active && part && loops_[i] && spares_[i]) {
+        const double wrap = loops_[i]->end - part->partOffset();  // master beat where the section ends
+        if (wrap - fadeBeats < workerBeat_ + 2.0 * kBlock * beatsPerFrame) {  // the fade starts within 2 blocks
+            pending.active = true;
+            pending.started = false;
+            pending.kind = PendingSwap::Kind::Wrap;
+            pending.part = std::move(spares_[i]);
+            pending.loop = loops_[i];
+            pending.offset = loops_[i]->start - wrap;
+            pending.fadeStart = wrap - fadeBeats;
+        }
     }
 }
 
@@ -240,7 +331,7 @@ void Mixer::renderSlot(int slot, double fadeBeats)
     const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
     if (!pending.active || blockEnd <= pending.fadeStart) return;
     if (!pending.started) {  // the new part joins the grid at this block
-        if (pending.part) pending.part->start(workerBeat_, beatsPerFrame);
+        if (pending.part) pending.part->start(workerBeat_, beatsPerFrame, pending.offset);
         pending.started = true;
     }
     renderInto(pending.part.get(), swapLeft_, swapRight_);
@@ -252,10 +343,18 @@ void Mixer::renderSlot(int slot, double fadeBeats)
         workRight_[f] = workRight_[f] * (1.0f - w) + swapRight_[f] * incomingTrim * w;
     }
     if (blockEnd >= pending.fadeStart + fadeBeats) {  // done: the new part takes over
-        parts_[i] = std::move(pending.part);
+        if (pending.kind == PendingSwap::Kind::Swap) {
+            parts_[i] = std::move(pending.part);  // the old part and its spare are freed here
+            spares_[i] = std::move(pending.spare);
+            swapBeats_[i].store(std::nan(""));
+        } else {  // the spare takes over; the old renderer becomes the spare
+            spares_[i] = std::move(parts_[i]);
+            parts_[i] = std::move(pending.part);
+            if (pending.kind == PendingSwap::Kind::Section) sectionBeats_[i].store(std::nan(""));
+        }
+        loops_[i] = pending.loop;
         trims_[i] = incomingTrim;
         pending = {};
-        swapBeats_[i].store(std::nan(""));
     }
 }
 

@@ -15,6 +15,12 @@
 // line with a 10 ms crossfade that ends exactly on the bar (sample-accurate; the audio thread
 // is not involved).
 //
+// Sections: a part can play one section of its song over and over (PartSource::loop). Each
+// slot has a second ("spare") renderer on the same audio; at the end of the section the spare
+// starts again at the section's first bar and takes over with the same crossfade. setSection()
+// moves a slot to another section (or back to the whole song) at the next phrase line (every
+// 4 or 8 bars of the master grid), the same way.
+//
 // Master beat 0 is the first Beat 1 of every part. Playback starts one bar early, so the first
 // Beat 1 comes after a bar of count-in clicks.
 
@@ -78,6 +84,15 @@ public:
     bool swap(int slot, std::optional<PartSource> part);
     // Master beat where a requested swap of `slot` lands; NaN if none is pending.
     double pendingSwapBeat(int slot) const;
+    // While playing: the slot's part plays `loop` (a section of its song, over and over), or the
+    // whole song again (nullopt: the song where it would be had it played from the start), from
+    // the next phrase line. False if not playing or too many changes are waiting.
+    bool setSection(int slot, std::optional<PartSource::SectionLoop> loop);
+    // Master beat where a requested section change of `slot` lands; NaN if none is pending.
+    double pendingSectionBeat(int slot) const;
+    // Phrase length for section changes: 4 or 8 bars (others are clamped to 1..16).
+    void setPhraseBars(int bars) noexcept;
+    int phraseBars() const noexcept { return phraseBars_.load(); }
     Status status();             // resets the peak and limiter readings
     // Records what the mixer plays (the limited mix without clicks, optionally each slot).
     Recorder& recorder() noexcept { return recorder_; }
@@ -103,17 +118,32 @@ private:
 
     struct SwapRequest {  // main -> worker
         int slot = -1;
-        std::unique_ptr<PartRenderer> part;  // null: silence
+        std::unique_ptr<PartRenderer> part;   // null: silence
+        std::unique_ptr<PartRenderer> spare;  // the same source, for section loops
+    };
+    struct SectionRequest {  // main -> worker
+        int slot = -1;
+        std::optional<PartSource::SectionLoop> loop;
+    };
+    struct WantedSection {  // worker only: a section change not scheduled yet
+        bool waiting = false;
+        std::optional<PartSource::SectionLoop> loop;
     };
     struct PendingSwap {  // worker only
+        enum class Kind { Swap, Section, Wrap };  // new part / another section / loop back to the start
         bool active = false;
         bool started = false;  // the new part has been started at its first block
-        std::unique_ptr<PartRenderer> part;
+        Kind kind = Kind::Swap;
+        std::unique_ptr<PartRenderer> part;   // Section, Wrap: the slot's spare
+        std::unique_ptr<PartRenderer> spare;  // Swap: the new part's spare
+        double offset = 0.0;                  // the incoming part's part beat - master beat
+        std::optional<PartSource::SectionLoop> loop;  // what the slot loops afterwards
         double fadeStart = 0.0;  // master beats; the fade ends on the bar line
     };
 
     void workerLoop();
     void acceptSwaps(double fadeBeats);
+    void scheduleSection(int slot, double fadeBeats);
     void renderSlot(int slot, double fadeBeats);
     float trimTarget(const PartRenderer* part) const noexcept;
 
@@ -127,7 +157,10 @@ private:
     std::atomic<int64_t> heardFrames_{0};  // frames played since this start
     std::atomic<int> underruns_{0};
     SpscQueue<SwapRequest, 8> swaps_;
-    std::array<std::atomic<double>, kSlots> swapBeats_{};  // worker -> main: pending swap bars
+    SpscQueue<SectionRequest, 16> sectionRequests_;
+    std::array<std::atomic<double>, kSlots> swapBeats_{};     // worker -> main: pending swap bars
+    std::array<std::atomic<double>, kSlots> sectionBeats_{};  // worker -> main: pending section changes
+    std::atomic<int> phraseBars_{4};
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::atomic<float> masterGain_{1.0f};
@@ -139,6 +172,9 @@ private:
     std::thread worker_;
     std::atomic<bool> quit_{false};
     std::array<std::unique_ptr<PartRenderer>, kSlots> parts_;
+    std::array<std::unique_ptr<PartRenderer>, kSlots> spares_;  // same source as parts_, idle
+    std::array<std::optional<PartSource::SectionLoop>, kSlots> loops_;  // what each slot loops
+    std::array<WantedSection, kSlots> wanted_;
     Clicker clicker_;
     int beatsPerBar_ = 4;
     double workerBeat_ = 0.0;  // master beat of the next frame the worker renders

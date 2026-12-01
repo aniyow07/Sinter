@@ -31,6 +31,20 @@ double BeatWarp::sourceTime(double masterBeat) const
     return beats_[i] + frac * (beats_[i + 1] - beats_[i]);
 }
 
+double BeatWarp::masterBeat(double seconds) const
+{
+    double s = 0.0;  // position in the part's own beats
+    if (seconds <= beats_.front()) {
+        s = (seconds - beats_.front()) / median_;
+    } else if (seconds >= beats_.back()) {
+        s = static_cast<double>(beats_.size() - 1) + (seconds - beats_.back()) / median_;
+    } else {
+        const auto i = static_cast<size_t>(std::upper_bound(beats_.begin(), beats_.end(), seconds) - beats_.begin()) - 1;
+        s = static_cast<double>(i) + (seconds - beats_[i]) / (beats_[i + 1] - beats_[i]);
+    }
+    return (s - first_) / perMaster_;
+}
+
 namespace {
 
 double medianGap(std::span<const double> beats)

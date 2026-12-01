@@ -26,6 +26,8 @@ public:
 
     // Song time (seconds) at a master beat position.
     double sourceTime(double masterBeat) const;
+    // The other way round: the master beat position where the song is at `seconds`.
+    double masterBeat(double seconds) const;
 
     double sourceBeatsPerMasterBeat() const { return perMaster_; }
     double medianBeatSeconds() const { return median_; }

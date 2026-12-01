@@ -97,3 +97,13 @@ TEST_CASE("stretch quality: clean within 20%, audible to 40%, heavy beyond")
     CHECK(stretchQuality(1.5) == StretchQuality::Heavy);
     CHECK(stretchQuality(0.55) == StretchQuality::Heavy);
 }
+
+TEST_CASE("beat warp: master beat from song time is the inverse, also outside the beats and in half time")
+{
+    const std::vector<double> beats{1.0, 1.5, 2.0, 2.6, 3.2};
+    for (const double perMaster : {1.0, 0.5, 2.0}) {
+        const BeatWarp warp(beats, 1, perMaster);
+        for (const double m : {-3.0, -0.5, 0.0, 0.7, 1.5, 2.9, 6.0})
+            CHECK(warp.masterBeat(warp.sourceTime(m)) == doctest::Approx(m));
+    }
+}

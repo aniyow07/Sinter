@@ -150,3 +150,44 @@ TEST_CASE("bench: a real song through the part renderer")
                    << " ms at " << worstAt << " s (a block is " << blockSeconds * 1000.0 << " ms), " << slow
                    << " blocks over half real time");
 }
+
+TEST_CASE("section loop: a section's start and end rounded to bar lines of the warp")
+{
+    std::vector<double> beats;
+    for (int i = 0; i < 64; ++i) beats.push_back(0.3 + 0.5 * i);  // Beat 1 = beat 0 at 0.3 s, bars of 2 s
+    const dsp::BeatWarp warp(beats, 0);
+    auto loop = sectionLoop(warp, 4.25, 12.4, 4);  // about bar 2 to bar 6
+    CHECK(loop.start == 8.0);
+    CHECK(loop.end == 24.0);
+    loop = sectionLoop(warp, 0.0, 0.9, 4);  // shorter than a bar: still one bar
+    CHECK(loop.start == 0.0);
+    CHECK(loop.end == 4.0);
+    const dsp::BeatWarp half(beats, 0, 0.5);  // 2 master beats per song beat: song bars are 2 master bars
+    loop = sectionLoop(half, 4.3, 8.3, 4);
+    CHECK(loop.start == 16.0);
+    CHECK(loop.end == 32.0);
+}
+
+TEST_CASE("part renderer: an offset plays a later part of the song at the same master beat")
+{
+    const double rate = 48000.0;
+    std::vector<double> beats;
+    for (int i = 0; i < 40; ++i) beats.push_back(0.5 * i);
+    std::vector<float> mono(static_cast<size_t>(20.0 * rate), 0.0f);
+    for (size_t i = static_cast<size_t>(8.0 * rate); i < static_cast<size_t>(9.0 * rate); ++i) mono[i] = 0.5f;  // 8-9 s
+    PartSource source;
+    source.channels = {mono};
+    source.sampleRate = rate;
+    source.warp = dsp::BeatWarp(beats, 0);
+    PartRenderer part(std::move(source), rate, 512);
+    part.start(0.0, 120.0 / 60.0 / rate, 16.0);  // part beat 16 = 8 s at master beat 0
+    std::vector<float> left(512), right(512);
+    float* out[] = {left.data(), right.data()};
+    float level = 0.0f;
+    for (int block = 0; block < 60; ++block) {  // 0.64 s
+        part.render(out, 512);
+        if (block > 10) level = std::max(level, *std::max_element(left.begin(), left.end()));
+    }
+    CHECK(level == doctest::Approx(0.5f).epsilon(0.1));
+    CHECK(part.partOffset() == 16.0);
+}

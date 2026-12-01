@@ -214,3 +214,84 @@ TEST_CASE("mixer: loudness matching scales each part, and switches to raw withou
     CHECK(level(kRawAt - 19200, kRawAt) == doctest::Approx(0.125f).epsilon(0.05));          // matched: -6 dB
     CHECK(level(kRawAt + 14400, kRawAt + 28800) == doctest::Approx(0.25f).epsilon(0.05));   // raw (heard ~0.1 s later)
 }
+
+namespace {
+
+// A 100 Hz sine (a whole number of cycles per beat) whose amplitude is amplitudes[k] in
+// song seconds [4k, 4k + 4) (two bars each at 120 BPM).
+PartSource sections(const std::vector<double>& amplitudes)
+{
+    std::vector<float> x(static_cast<size_t>(4.0 * kRate * static_cast<double>(amplitudes.size())));
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double a = amplitudes[i / static_cast<size_t>(4.0 * kRate)];
+        x[i] = static_cast<float>(a * std::sin(2.0 * std::numbers::pi * 100.0 * static_cast<double>(i) / kRate));
+    }
+    return part(std::move(x));
+}
+
+float level(const std::vector<float>& x, size_t from, size_t to)
+{
+    float m = 0.0f;
+    for (size_t i = from; i < to && i < x.size(); ++i) m = std::max(m, std::abs(x[i]));
+    return m;
+}
+
+float largestJump(const std::vector<float>& x)
+{
+    float jump = 0.0f;
+    for (size_t i = 1; i < x.size(); ++i) jump = std::max(jump, std::abs(x[i] - x[i - 1]));
+    return jump;
+}
+
+}  // namespace
+
+TEST_CASE("mixer: a section plays over and over, looping back on its last bar line without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.1, 0.2, 0.4, 0.1});  // the section: song 8-12 s (part beats 16-24)
+    setup.slots[0]->loop = PartSource::SectionLoop{16.0, 24.0};
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 8.5);  // count-in bar, then the section twice
+    mixer.stop();
+    // Master beat m is output frame (m + 4) * 24000 + 104 (limiter). The section is beats 0-8
+    // and 8-16; without the loop, beats 8-16 would be song 12-16 s (0.1).
+    constexpr size_t kBeat = 24000, kLimiter = 104;
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(-3.5), at(-0.5)) == doctest::Approx(0.2f).epsilon(0.05));  // count-in: the bar before
+    CHECK(level(left, at(0.5), at(7.5)) == doctest::Approx(0.4f).epsilon(0.05));
+    CHECK(level(left, at(8.5), at(12.5)) == doctest::Approx(0.4f).epsilon(0.05));  // looped
+    CHECK(largestJump(left) < 0.01f);  // a 100 Hz sine at 0.4 moves at most 0.0053 per sample
+}
+
+TEST_CASE("mixer: a section change lands on the next phrase line without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setPhraseBars(2);  // a phrase line every 8 beats, to keep the test short
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.1, 0.1, 0.1, 0.1, 0.1, 0.4});  // the chorus: song 20-24 s (part beats 40-48)
+    mixer.start(std::move(setup));
+    CHECK_FALSE(mixer.setSection(3, std::nullopt));  // no such slot
+
+    constexpr size_t kAskAt = 488 * kBlock;  // about master beat 1.2
+    double pendingBeat = 0.0;
+    bool asked = false;
+    const auto left = play(mixer, 9.0, [&](size_t frames) {
+        if (frames == kAskAt) asked = mixer.setSection(0, PartSource::SectionLoop{40.0, 48.0});
+        if (frames == kAskAt + 20 * kBlock) pendingBeat = mixer.pendingSectionBeat(0);
+    });
+    const double after = mixer.pendingSectionBeat(0);
+    mixer.stop();
+    CHECK(asked);
+    CHECK(pendingBeat == 8.0);  // the next phrase line
+    CHECK(std::isnan(after));
+    constexpr size_t kBeat = 24000, kLimiter = 104, kFade = 480;
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(4.0), at(8.0) - kFade) == doctest::Approx(0.1f).epsilon(0.05));  // the song until then
+    CHECK(level(left, at(8.0), at(14.0)) == doctest::Approx(0.4f).epsilon(0.05));         // then the chorus
+    CHECK(largestJump(left) < 0.01f);
+}
