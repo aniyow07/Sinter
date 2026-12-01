@@ -149,6 +149,37 @@ TEST_CASE("LibraryDb stores and replaces a song's key")
     CHECK_THROWS(db->setKey(id, k));
 }
 
+TEST_CASE("LibraryDb stores and replaces a song's sections")
+{
+    sinter::test::TempDir dir("db_sections");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    CHECK_FALSE(db->sections(id));
+
+    SectionsRecord r{{{0.0, 12.5, "intro"}, {12.5, 40.0, "verse", 19, 0.8f}, {40.0, 180.5, "chorus"}}, "songformer/1"};
+    db->setSections(id, r);
+    auto got = db->sections(id);
+    REQUIRE(got);
+    REQUIRE(got->sections.size() == 3);
+    CHECK(got->modelVersion == "songformer/1");
+    CHECK(got->sections[1].start == doctest::Approx(12.5));
+    CHECK(got->sections[1].end == doctest::Approx(40.0));
+    CHECK(got->sections[1].label == "verse");
+    CHECK(got->sections[1].key == 19);
+    CHECK(got->sections[1].keyConfidence == doctest::Approx(0.8f));
+    CHECK_FALSE(got->sections[0].key);
+
+    // Replaced as a whole: fewer sections leave no old rows behind.
+    r = SectionsRecord{{{0.0, 180.5, "verse"}}, "songformer/2"};
+    db->setSections(id, r);
+    got = db->sections(id);
+    REQUIRE(got);
+    CHECK(got->sections.size() == 1);
+    CHECK(got->modelVersion == "songformer/2");
+}
+
 TEST_CASE("LibraryDb stores, replaces and removes a song's manual fixes")
 {
     sinter::test::TempDir dir("db_overrides");

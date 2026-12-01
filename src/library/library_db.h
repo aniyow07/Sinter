@@ -52,6 +52,22 @@ struct KeyRecord {
     std::string modelVersion;               // which key detector produced it
 };
 
+// One section of a song as SongFormer found it, in seconds (snapped to bars when read, so a
+// manual Beat 1 fix moves it with the bars).
+struct SectionRecord {
+    double start = 0.0;
+    double end = 0.0;
+    std::string label;                // intro, verse, chorus, bridge, inst, outro, silence, pre-chorus
+    std::optional<std::int32_t> key;  // the section's key (class 0..23); nullopt until found
+    float keyConfidence = 0.0f;
+};
+
+// All sections of a song, in order, covering it from 0 to its end.
+struct SectionsRecord {
+    std::vector<SectionRecord> sections;
+    std::string modelVersion;         // which section finder produced them
+};
+
 // Manual fixes to a song's analysis (see library/overrides.h for how they apply).
 struct Overrides {
     std::int32_t beatOneShift = 0;    // Beat 1 moved this many beats later (earlier if negative)
@@ -64,7 +80,7 @@ struct Overrides {
 
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 5;
+    static constexpr int kSchemaVersion = 6;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -95,6 +111,10 @@ public:
     // Replaces a song's key; nullopt if it has none yet.
     void setKey(std::int64_t songId, const KeyRecord& key);
     std::optional<KeyRecord> key(std::int64_t songId) const;
+
+    // Replaces a song's sections; nullopt if it has none yet (an empty list counts as found).
+    void setSections(std::int64_t songId, const SectionsRecord& sections);
+    std::optional<SectionsRecord> sections(std::int64_t songId) const;
 
     // Replaces a song's manual fixes (empty: removes them). Kept when beats or key are found again.
     void setOverrides(std::int64_t songId, const Overrides& overrides);

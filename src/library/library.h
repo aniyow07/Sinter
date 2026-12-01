@@ -5,7 +5,7 @@
 //   import(path)  ->  worker: known file (path, size, time)?    -> ready, nothing decoded
 //                             decode, hash the audio: known song? -> ready (renamed/moved file)
 //                             else split -> 16-bit FLAC stems -> SQLite -> analyze -> ready
-//                 analyze: beats and key, for every song that lacks them or has them from an
+//                 analyze: beats, key and sections, for every song that lacks them or has them from an
 //                 older model (also songs imported before they existed), from the song's file,
 //                 or from its stems if the file is gone
 //
@@ -36,6 +36,17 @@ struct Stems;
 
 namespace sinter::library {
 
+// A section on the song's bar grid (its beats with the manual fixes applied).
+struct SongSection {
+    int startBar = 0;           // index of its first Beat 1
+    int endBar = 0;             // one past its last bar
+    double start = 0.0;         // seconds: its first Beat 1 (0 for the first section)
+    double end = 0.0;           // seconds: the next section's first Beat 1, or the song's end
+    std::string label;
+    std::optional<std::int32_t> key;  // nullopt until found
+    float keyConfidence = 0.0f;
+};
+
 struct SongEntry {
     enum class State { Queued, Checking, Splitting, Analyzing, Ready, Failed };
 
@@ -53,10 +64,14 @@ struct SongEntry {
     std::string beatError;            // why `beats` is missing
     std::optional<KeyRecord> key;     // when Ready (nullopt if key detection failed or is off)
     std::string keyError;             // why `key` is missing
-    // `beats` and `key` above have the manual fixes applied; these are what the analysis found.
+    std::vector<SongSection> sections;  // when Ready: on the bar grid of `beats` (empty if none)
+    std::string sectionError;           // why `sections` is missing
+    // `beats`, `key` and `sections` above have the manual fixes applied; these are what the
+    // analysis found.
     Overrides overrides;
     std::optional<BeatRecord> detectedBeats;
     std::optional<KeyRecord> detectedKey;
+    std::optional<SectionsRecord> detectedSections;
 };
 
 class Library {
@@ -71,6 +86,9 @@ public:
     // Song (any rate and channels) -> key; throws on failure.
     using KeyFunction = std::function<KeyRecord(const separation::Planar& channels, double sampleRate)>;
 
+    // Song (any rate and channels) -> sections in seconds; throws on failure.
+    using SectionFunction = std::function<std::vector<SectionRecord>(const separation::Planar& channels, double sampleRate)>;
+
     struct Settings {
         std::filesystem::path cacheDir;  // holds library.db and stems/
         SplitFunction split;
@@ -78,6 +96,8 @@ public:
         std::string beatModelVersion;    // stored beats with another version are found again
         KeyFunction key;                 // empty: no key detection
         std::string keyModelVersion;     // stored keys with another version are found again
+        SectionFunction sections;        // empty: no section finding
+        std::string sectionModelVersion; // stored sections with another version are found again
     };
 
     // The real splitter: BS-RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
@@ -86,7 +106,10 @@ public:
     static BeatFunction beatTracker(std::filesystem::path modelsDir);
     // The real key detector: drone from `modelsDir` (opened on first use).
     static KeyFunction keyDetector(std::filesystem::path modelsDir);
-    // Settings with the real splitter, beat tracker and key detector.
+    // The real section finder: SongFormer from `modelsDir`, GPU if possible. Opened for each song
+    // and closed after it (4.3 GB of GPU memory while it runs).
+    static SectionFunction sectionFinder(std::filesystem::path modelsDir);
+    // Settings with the real splitter, beat tracker, key detector and section finder.
     static Settings defaultSettings(std::filesystem::path cacheDir, const std::filesystem::path& modelsDir);
     // Where the cache lives for the user: %LOCALAPPDATA%\Sinter.
     static std::filesystem::path defaultCacheDir();
@@ -126,7 +149,8 @@ private:
     void send(const SongEntry& entry);
     bool beatsCurrent(const std::optional<BeatRecord>& beats) const;
     bool keyCurrent(const std::optional<KeyRecord>& key) const;
-    // Loads the stored beats and key into `e`; true if both are current (or turned off).
+    bool sectionsCurrent(const std::optional<SectionsRecord>& sections) const;
+    // Loads the stored beats, key and sections into `e`; true if all are current (or turned off).
     bool loadAnalysis(const LibraryDb& db, SongEntry& e) const;
     // Finds beats and key where they are missing or outdated, saves them, and puts them in `e`.
     // `audio`: the decoded song, or nullptr to decode it only if something is missing.

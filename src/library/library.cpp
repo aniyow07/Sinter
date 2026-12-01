@@ -2,6 +2,7 @@
 
 #include "analysis/beat_model.h"
 #include "analysis/key_model.h"
+#include "analysis/section_model.h"
 #include "audio/audio_file.h"
 #include "dsp/loudness.h"
 #include "library/overrides.h"
@@ -19,11 +20,36 @@ namespace sinter::library {
 
 namespace {
 
-// The entry's beats and key with its manual fixes applied.
+// The detected sections on the bar grid of the (fixed) beats.
+std::vector<SongSection> sectionsOnBars(const SectionsRecord& detected, const BeatRecord& beats, double duration)
+{
+    std::vector<double> barStarts;
+    for (const auto i : beats.downbeats) barStarts.push_back(beats.beats[static_cast<size_t>(i)]);
+    std::vector<analysis::Section> sections;
+    for (const auto& r : detected.sections) sections.push_back({r.start, r.end, r.label});
+    std::vector<SongSection> out;
+    for (const auto& b : analysis::snapToBars(sections, barStarts)) {
+        const SectionRecord& r = detected.sections[static_cast<size_t>(b.index)];
+        SongSection s;
+        s.startBar = b.startBar;
+        s.endBar = b.endBar;
+        s.start = b.startBar == 0 ? 0.0 : barStarts[static_cast<size_t>(b.startBar)];
+        s.end = b.endBar < static_cast<int>(barStarts.size()) ? barStarts[static_cast<size_t>(b.endBar)] : duration;
+        s.label = b.label;
+        s.key = r.key;
+        s.keyConfidence = r.keyConfidence;
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+// The entry's beats, key and sections with its manual fixes applied.
 void applyFixes(SongEntry& e)
 {
     e.beats = e.detectedBeats ? std::optional<BeatRecord>(applyBeatFixes(*e.detectedBeats, e.overrides)) : std::nullopt;
     e.key = e.detectedKey ? std::optional<KeyRecord>(applyKeyFix(*e.detectedKey, e.overrides)) : std::nullopt;
+    e.sections = e.detectedSections && e.beats ? sectionsOnBars(*e.detectedSections, *e.beats, e.durationSeconds)
+                                               : std::vector<SongSection>{};
 }
 
 std::filesystem::path fromUtf8(const std::string& s)
@@ -79,10 +105,21 @@ Library::KeyFunction Library::keyDetector(std::filesystem::path modelsDir)
     };
 }
 
+Library::SectionFunction Library::sectionFinder(std::filesystem::path modelsDir)
+{
+    return [modelsDir = std::move(modelsDir)](const separation::Planar& channels, double sampleRate) {
+        analysis::SectionModel model(modelsDir);  // let go after the song: its GPU memory goes back
+        std::vector<SectionRecord> records;
+        for (const auto& found : model.find(channels, sampleRate)) records.push_back({found.start, found.end, found.label});
+        return records;
+    };
+}
+
 Library::Settings Library::defaultSettings(std::filesystem::path cacheDir, const std::filesystem::path& modelsDir)
 {
-    return {std::move(cacheDir),       stemSplitter(modelsDir),   beatTracker(modelsDir),
-            analysis::kBeatModelVersion, keyDetector(modelsDir), analysis::kKeyModelVersion};
+    return {std::move(cacheDir),       stemSplitter(modelsDir),     beatTracker(modelsDir),
+            analysis::kBeatModelVersion, keyDetector(modelsDir),   analysis::kKeyModelVersion,
+            sectionFinder(modelsDir),    analysis::kSectionModelVersion};
 }
 
 Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
@@ -354,6 +391,11 @@ bool Library::keyCurrent(const std::optional<KeyRecord>& key) const
     return key && key->modelVersion == settings_.keyModelVersion;
 }
 
+bool Library::sectionsCurrent(const std::optional<SectionsRecord>& sections) const
+{
+    return sections && sections->modelVersion == settings_.sectionModelVersion;
+}
+
 void Library::ensureLoudness(LibraryDb& db, SongEntry& e)
 {
     for (auto& stem : e.stems) {
@@ -388,6 +430,13 @@ bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const
             current = false;
         }
     }
+    if (settings_.sections) {
+        e.detectedSections = db.sections(e.songId);
+        if (!sectionsCurrent(e.detectedSections)) {
+            e.detectedSections.reset();
+            current = false;
+        }
+    }
     e.overrides = db.overrides(e.songId);
     applyFixes(e);
     return current;
@@ -397,6 +446,7 @@ void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio
 {
     e.beatError.clear();
     e.keyError.clear();
+    e.sectionError.clear();
     if (loadAnalysis(db, e)) return;
 
     e.state = SongEntry::State::Analyzing;
@@ -431,6 +481,7 @@ void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio
     } catch (const std::exception& ex) {
         if (settings_.beats && !e.detectedBeats) e.beatError = std::string("beats: ") + ex.what();
         if (settings_.key && !e.detectedKey) e.keyError = std::string("key: ") + ex.what();
+        if (settings_.sections && !e.detectedSections) e.sectionError = std::string("sections: ") + ex.what();
         return;
     }
 
@@ -452,6 +503,15 @@ void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio
             e.detectedKey = std::move(found);
         } catch (const std::exception& ex) {
             e.keyError = std::string("key: ") + ex.what();
+        }
+    }
+    if (settings_.sections && !e.detectedSections && !stop_) {
+        try {
+            SectionsRecord found{settings_.sections(audio->channels, audio->sampleRate), settings_.sectionModelVersion};
+            db.setSections(e.songId, found);
+            e.detectedSections = std::move(found);
+        } catch (const std::exception& ex) {
+            e.sectionError = std::string("sections: ") + ex.what();
         }
     }
     applyFixes(e);

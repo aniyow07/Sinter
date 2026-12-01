@@ -329,3 +329,62 @@ TEST_CASE("Library keeps manual fixes across a restart and a new analysis")
     CHECK(library.songs()[0].key->key == 19);
     CHECK(library.songs()[0].beats->beats.size() == 8);
 }
+
+TEST_CASE("Library saves sections on the bar grid, finds them again only for a new model, and follows Beat 1 fixes")
+{
+    test::TempDir dir("library_sections");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100 * 8)});  // 8 s: Beat 1 at 0, 2, 4, 6 s
+    std::atomic<int> splits{0}, beatCalls{0}, keyCalls{0}, sectionCalls{0};
+    const Library::SectionFunction fakeSections = [&sectionCalls](const separation::Planar&, double) {
+        ++sectionCalls;
+        return std::vector<SectionRecord>{{0.0, 2.9, "intro"}, {2.9, 5.2, "verse"}, {5.2, 8.0, "chorus"}};
+    };
+    auto settings = [&](const char* sectionModel) {
+        return Library::Settings{cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1",
+                                 fakeKey(keyCalls), "key/1", fakeSections, sectionModel};
+    };
+
+    {
+        Library library(settings("sections/1"));
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE_MESSAGE(e.sections.size() == 3, e.sectionError);
+        // 2.9 s snaps to 2 s (bar 1), 5.2 s to 6 s (bar 3); the last section runs to the end.
+        CHECK(e.sections[0].label == "intro");
+        CHECK(e.sections[0].startBar == 0);
+        CHECK(e.sections[0].endBar == 1);
+        CHECK(e.sections[1].startBar == 1);
+        CHECK(e.sections[1].start == doctest::Approx(2.0));
+        CHECK(e.sections[1].endBar == 3);
+        CHECK(e.sections[2].end == doctest::Approx(8.0));
+        CHECK_FALSE(e.sections[0].key);
+        REQUIRE(e.detectedSections);
+        CHECK(e.detectedSections->sections[1].start == doctest::Approx(2.9));  // stored as found
+
+        // Beat 1 one beat later: bars at 0.5, 2.5, 4.5, 6.5 s; 2.9 s now snaps to 2.5 s.
+        Overrides fixes;
+        fixes.beatOneShift = 1;
+        library.setOverrides(e.ticket, fixes);
+        CHECK(e.sections[1].start == doctest::Approx(2.5));
+        CHECK(e.sections[2].start == doctest::Approx(4.5));
+        waitIdle(library);
+    }
+    {  // Restart: loaded, not found again.
+        Library library(settings("sections/1"));
+        waitIdle(library);
+        CHECK(library.songs()[0].sections.size() == 3);
+        CHECK(library.songs()[0].sections[1].start == doctest::Approx(2.5));
+        CHECK(sectionCalls == 1);
+    }
+    {  // A new section model: found again, beats and key kept.
+        Library library(settings("sections/2"));
+        waitIdle(library);
+        CHECK(library.songs()[0].detectedSections->modelVersion == "sections/2");
+        CHECK(sectionCalls == 2);
+        CHECK(beatCalls == 1);
+        CHECK(keyCalls == 1);
+    }
+}

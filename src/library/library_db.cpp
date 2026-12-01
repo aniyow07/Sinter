@@ -71,6 +71,24 @@ const char* const kMigrations[] = {
     R"sql(
     ALTER TABLE stems ADD COLUMN loudness REAL;
     )sql",
+    // 6: sections: one row per song saying which model found them (also when it found none),
+    //    and one row per section, in seconds, with its key once found (NULL until then)
+    R"sql(
+    CREATE TABLE section_sets (
+        song_id          INTEGER PRIMARY KEY REFERENCES songs (id) ON DELETE CASCADE,
+        model_version_id INTEGER NOT NULL REFERENCES model_versions (id)
+    );
+    CREATE TABLE sections (
+        song_id        INTEGER NOT NULL REFERENCES songs (id) ON DELETE CASCADE,
+        idx            INTEGER NOT NULL,
+        start          REAL    NOT NULL,
+        end_time       REAL    NOT NULL,
+        label          TEXT    NOT NULL,
+        key            INTEGER,
+        key_confidence REAL,
+        PRIMARY KEY (song_id, idx)
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -400,6 +418,65 @@ void LibraryDb::setKey(std::int64_t songId, const KeyRecord& key)
         sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
         throw;
     }
+}
+
+void LibraryDb::setSections(std::int64_t songId, const SectionsRecord& record)
+{
+    exec(impl_->db, "BEGIN");
+    try {
+        const std::int64_t versionId = modelVersionId(impl_->db, record.modelVersion);
+        Statement set(impl_->db, R"sql(
+            INSERT INTO section_sets (song_id, model_version_id) VALUES (?, ?)
+            ON CONFLICT (song_id) DO UPDATE SET model_version_id = excluded.model_version_id)sql");
+        set.bind(1, songId).bind(2, versionId);
+        set.step();
+        Statement clear(impl_->db, "DELETE FROM sections WHERE song_id = ?");
+        clear.bind(1, songId);
+        clear.step();
+        for (size_t i = 0; i < record.sections.size(); ++i) {
+            const SectionRecord& r = record.sections[i];
+            if (r.key && (*r.key < 0 || *r.key >= 24)) throw std::invalid_argument("library database: key out of range");
+            Statement s(impl_->db, R"sql(
+                INSERT INTO sections (song_id, idx, start, end_time, label, key, key_confidence)
+                VALUES (?, ?, ?, ?, ?, ?, ?))sql");
+            s.bind(1, songId).bind(2, static_cast<std::int64_t>(i)).bind(3, r.start).bind(4, r.end).bind(5, r.label);
+            if (r.key) s.bind(6, static_cast<std::int64_t>(*r.key)).bind(7, static_cast<double>(r.keyConfidence));
+            else s.bindNull(6).bindNull(7);
+            s.step();
+        }
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+std::optional<SectionsRecord> LibraryDb::sections(std::int64_t songId) const
+{
+    Statement set(impl_->db, R"sql(
+        SELECT model_versions.name FROM section_sets
+        JOIN model_versions ON model_versions.id = section_sets.model_version_id
+        WHERE section_sets.song_id = ?)sql");
+    set.bind(1, songId);
+    if (!set.step()) return std::nullopt;
+    SectionsRecord record;
+    record.modelVersion = set.text(0);
+    Statement s(impl_->db, R"sql(
+        SELECT start, end_time, label, key, key_confidence, key IS NULL FROM sections
+        WHERE song_id = ? ORDER BY idx)sql");
+    s.bind(1, songId);
+    while (s.step()) {
+        SectionRecord r;
+        r.start = s.real(0);
+        r.end = s.real(1);
+        r.label = s.text(2);
+        if (s.integer(5) == 0) {
+            r.key = static_cast<std::int32_t>(s.integer(3));
+            r.keyConfidence = static_cast<float>(s.real(4));
+        }
+        record.sections.push_back(std::move(r));
+    }
+    return record;
 }
 
 std::optional<KeyRecord> LibraryDb::key(std::int64_t songId) const

@@ -153,12 +153,13 @@ void DevPanel::drawLibrary()
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("songs", 6, flags)) return;
+    if (!ImGui::BeginTable("songs", 7, flags)) return;
     ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Length");
     ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Beats");
     ImGui::TableSetupColumn("Key");
+    ImGui::TableSetupColumn("Sections");
     ImGui::TableSetupColumn("Play");
     ImGui::TableHeadersRow();
     for (const auto& song : songs) {
@@ -261,6 +262,20 @@ void DevPanel::drawLibrary()
         } else if (!song.keyError.empty()) {
             ImGui::TextColored(kErrorColor, "failed");
             ImGui::SetItemTooltip("%s", song.keyError.c_str());
+        }
+        ImGui::TableNextColumn();
+        if (!song.sections.empty()) {
+            ImGui::Text("%zu", song.sections.size());
+            if (ImGui::BeginItemTooltip()) {
+                for (const auto& section : song.sections)
+                    ImGui::Text("bars %3d-%-3d  %s-%s  %s", section.startBar + 1, section.endBar,
+                                formatTime(section.start).c_str(), formatTime(section.end).c_str(), section.label.c_str());
+                if (song.detectedSections) ImGui::TextDisabled("%s", song.detectedSections->modelVersion.c_str());
+                ImGui::EndTooltip();
+            }
+        } else if (!song.sectionError.empty()) {
+            ImGui::TextColored(kErrorColor, "failed");
+            ImGui::SetItemTooltip("%s", song.sectionError.c_str());
         }
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(player_.isLoading());
