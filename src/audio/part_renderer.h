@@ -22,6 +22,7 @@ struct PartSource {
     std::vector<std::vector<float>> channels;  // the stem, 1 or 2 channels
     double sampleRate = 44100.0;
     float gain = 1.0f;                         // the stem's stored gain
+    float matchGain = 1.0f;                    // loudness matching; the mixer applies it when matched
     dsp::BeatWarp warp;                        // master beat -> song time
     double transposeSemitones = 0.0;           // key shift + tuning (rate change is added here)
 };

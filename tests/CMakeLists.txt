@@ -11,6 +11,7 @@ add_executable(sinter_tests
   dsp/test_beat_warp.cpp
   dsp/test_limiter.cpp
   dsp/test_linear_ramp.cpp
+  dsp/test_loudness.cpp
   dsp/test_stretcher.cpp
   audio/test_audio_file.cpp
   audio/test_mixer.cpp

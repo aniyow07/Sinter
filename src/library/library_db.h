@@ -29,7 +29,12 @@ struct StemRecord {
     std::string file;          // relative to the cache folder, e.g. stems/<hash>/vocals.flac
     float gain = 1.0f;         // multiply on playback (stems that would clip are saved quieter)
     std::string modelVersion;  // which separation produced it
+    // Integrated loudness (LUFS) as played (file times gain); nullopt until measured,
+    // kSilentLoudness if the stem is silent.
+    std::optional<double> loudness;
 };
+
+inline constexpr double kSilentLoudness = -200.0;
 
 // Every beat of a song (a tempo map) and which of them are Beat 1.
 struct BeatRecord {
@@ -59,7 +64,7 @@ struct Overrides {
 
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 4;
+    static constexpr int kSchemaVersion = 5;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -80,6 +85,8 @@ public:
     // Replaces all stems of a song.
     void setStems(std::int64_t songId, const std::vector<StemRecord>& stems);
     std::vector<StemRecord> stems(std::int64_t songId) const;
+    // Sets one stem's measured loudness (LUFS, or kSilentLoudness).
+    void setStemLoudness(std::int64_t songId, const std::string& type, double loudness);
 
     // Replaces a song's beats; nullopt if it has none yet.
     void setBeats(std::int64_t songId, const BeatRecord& beats);

@@ -97,6 +97,7 @@ TEST_CASE("Library splits a new song once and finds it again by file, by audio a
         REQUIRE(e.stems.size() == 4);
         CHECK(std::filesystem::exists(library.stemPath(e.stems[0])));
         CHECK(splits == 1);
+        for (const auto& stem : e.stems) CHECK_MESSAGE(stem.loudness, stem.type);  // measured on import
 
         // Same file again: no split, same list entry.
         REQUIRE(library.import(utf8(song)));
@@ -121,6 +122,7 @@ TEST_CASE("Library splits a new song once and finds it again by file, by audio a
     waitIdle(restarted);
     REQUIRE(restarted.songs().size() == 1);
     CHECK(restarted.songs()[0].state == SongEntry::State::Ready);
+    for (const auto& stem : restarted.songs()[0].stems) CHECK(stem.loudness);  // read back
     CHECK(splits == 1);
 }
 

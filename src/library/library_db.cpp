@@ -67,6 +67,10 @@ const char* const kMigrations[] = {
         key            INTEGER
     );
     )sql",
+    // 5: each stem's integrated loudness (LUFS; NULL until measured, -200 when silent)
+    R"sql(
+    ALTER TABLE stems ADD COLUMN loudness REAL;
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -304,10 +308,12 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
         for (const auto& stem : stems) {
             const std::int64_t versionId = modelVersionId(impl_->db, stem.modelVersion);
 
-            Statement insert(impl_->db,
-                             "INSERT INTO stems (song_id, type, file, gain, model_version_id) VALUES (?, ?, ?, ?, ?)");
+            Statement insert(impl_->db, R"sql(
+                INSERT INTO stems (song_id, type, file, gain, model_version_id, loudness) VALUES (?, ?, ?, ?, ?, ?))sql");
             insert.bind(1, songId).bind(2, stem.type).bind(3, stem.file);
             insert.bind(4, static_cast<double>(stem.gain)).bind(5, versionId);
+            if (stem.loudness) insert.bind(6, *stem.loudness);
+            else insert.bindNull(6);
             insert.step();
         }
         exec(impl_->db, "COMMIT");
@@ -320,13 +326,23 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
 std::vector<StemRecord> LibraryDb::stems(std::int64_t songId) const
 {
     Statement s(impl_->db, R"sql(
-        SELECT stems.type, stems.file, stems.gain, model_versions.name
+        SELECT stems.type, stems.file, stems.gain, model_versions.name, stems.loudness
         FROM stems JOIN model_versions ON model_versions.id = stems.model_version_id
         WHERE stems.song_id = ? ORDER BY stems.rowid)sql");
     s.bind(1, songId);
     std::vector<StemRecord> result;
-    while (s.step()) result.push_back({s.text(0), s.text(1), static_cast<float>(s.real(2)), s.text(3)});
+    while (s.step()) {
+        result.push_back({s.text(0), s.text(1), static_cast<float>(s.real(2)), s.text(3)});
+        if (!s.isNull(4)) result.back().loudness = s.real(4);
+    }
     return result;
+}
+
+void LibraryDb::setStemLoudness(std::int64_t songId, const std::string& type, double loudness)
+{
+    Statement s(impl_->db, "UPDATE stems SET loudness = ? WHERE song_id = ? AND type = ?");
+    s.bind(1, loudness).bind(2, songId).bind(3, type);
+    s.step();
 }
 
 void LibraryDb::setBeats(std::int64_t songId, const BeatRecord& beats)

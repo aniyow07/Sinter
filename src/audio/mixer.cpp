@@ -75,6 +75,7 @@ void Mixer::start(Setup setup)
         parts_[static_cast<size_t>(s)] = std::make_unique<PartRenderer>(std::move(*slot), rate, kBlock);
         parts_[static_cast<size_t>(s)]->start(startBeat, beatsPerFrame);
     }
+    for (int s = 0; s < kSlots; ++s) trims_[static_cast<size_t>(s)] = trimTarget(parts_[static_cast<size_t>(s)].get());
     clicker_ = Clicker{setup.beatsPerBar, rate};
     beatsPerBar_ = setup.beatsPerBar;
     workerBeat_ = startBeat;
@@ -114,6 +115,13 @@ void Mixer::setGain(int slot, float gain) noexcept
 void Mixer::setMute(int slot, bool muted) noexcept
 {
     if (slot >= 0 && slot < kSlots) mutes_[static_cast<size_t>(slot)].store(muted);
+}
+
+void Mixer::setMatched(bool on) noexcept { matched_.store(on); }
+
+float Mixer::trimTarget(const PartRenderer* part) const noexcept
+{
+    return part && matched_.load(std::memory_order_relaxed) ? part->source().matchGain : 1.0f;
 }
 
 void Mixer::setClicks(bool on) noexcept { mutes_[kClickRing].store(!on); }
@@ -213,6 +221,19 @@ void Mixer::renderSlot(int slot, double fadeBeats)
         }
     };
     renderInto(parts_[i].get(), workLeft_, workRight_);
+    // Match gain: moves to its target over the first 8 ms of the block, then holds.
+    {
+        float& trim = trims_[i];
+        const float target = trimTarget(parts_[i].get());
+        const auto rampFrames = std::max<size_t>(1, static_cast<size_t>(0.008 * clicker_.sampleRate));
+        const float step = (target - trim) / static_cast<float>(rampFrames);
+        for (size_t f = 0; f < kBlock; ++f) {
+            trim = f < rampFrames ? trim + step : target;
+            workLeft_[f] *= trim;
+            workRight_[f] *= trim;
+        }
+        trim = target;
+    }
 
     auto& pending = pending_[i];
     const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
@@ -222,14 +243,16 @@ void Mixer::renderSlot(int slot, double fadeBeats)
         pending.started = true;
     }
     renderInto(pending.part.get(), swapLeft_, swapRight_);
+    const float incomingTrim = trimTarget(pending.part.get());  // fades in anyway: no ramp
     for (size_t f = 0; f < kBlock; ++f) {
         const double beat = workerBeat_ + static_cast<double>(f) * beatsPerFrame;
         const auto w = static_cast<float>(std::clamp((beat - pending.fadeStart) / fadeBeats, 0.0, 1.0));
-        workLeft_[f] = workLeft_[f] * (1.0f - w) + swapLeft_[f] * w;
-        workRight_[f] = workRight_[f] * (1.0f - w) + swapRight_[f] * w;
+        workLeft_[f] = workLeft_[f] * (1.0f - w) + swapLeft_[f] * incomingTrim * w;
+        workRight_[f] = workRight_[f] * (1.0f - w) + swapRight_[f] * incomingTrim * w;
     }
     if (blockEnd >= pending.fadeStart + fadeBeats) {  // done: the new part takes over
         parts_[i] = std::move(pending.part);
+        trims_[i] = incomingTrim;
         pending = {};
         swapBeats_[i].store(std::nan(""));
     }

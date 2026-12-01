@@ -131,6 +131,8 @@ private:
     // Finds beats and key where they are missing or outdated, saves them, and puts them in `e`.
     // `audio`: the decoded song, or nullptr to decode it only if something is missing.
     void ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio);
+    // Measures and saves the loudness of every stem of `e` that has none yet.
+    void ensureLoudness(LibraryDb& db, SongEntry& e);
 
     Settings settings_;
 

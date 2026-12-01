@@ -68,6 +68,9 @@ public:
     void setMute(int slot, bool muted) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
+    // Loudness matching on (each part's matchGain) or off (raw). Ramped; heard after the
+    // ~100 ms the worker renders ahead.
+    void setMatched(bool on) noexcept;
     // While playing: replaces a slot's part (nullopt = silence) at the next bar line. Building
     // the part allocates; it runs here. False if not playing or too many swaps are waiting.
     bool swap(int slot, std::optional<PartSource> part);
@@ -107,6 +110,7 @@ private:
     void workerLoop();
     void acceptSwaps(double fadeBeats);
     void renderSlot(int slot, double fadeBeats);
+    float trimTarget(const PartRenderer* part) const noexcept;
 
     std::array<std::unique_ptr<AudioRing>, kRings> rings_;
     std::atomic<double> deviceRate_{0.0};
@@ -122,6 +126,7 @@ private:
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::atomic<float> masterGain_{1.0f};
+    std::atomic<bool> matched_{true};
     std::atomic<float> peak_{0.0f};         // audio -> main, reset by status()
     std::atomic<float> limiterGain_{1.0f};  // audio -> main, reset by status()
 
@@ -133,6 +138,7 @@ private:
     int beatsPerBar_ = 4;
     double workerBeat_ = 0.0;  // master beat of the next frame the worker renders
     std::array<PendingSwap, kSlots> pending_;
+    std::array<float, kSlots> trims_{};  // match gain each slot's part is at now (ramped)
     std::vector<float> workLeft_, workRight_, swapLeft_, swapRight_;
 
     // Audio thread only

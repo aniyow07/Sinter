@@ -187,3 +187,30 @@ TEST_CASE("mixer: a swap lands on the next bar line with a 10 ms crossfade and n
     for (size_t i = 1; i < left.size(); ++i) jump = std::max(jump, std::abs(left[i] - left[i - 1]));
     CHECK(jump < 0.01f);  // a 100 Hz sine at 0.5 moves at most 0.0066 per sample
 }
+
+TEST_CASE("mixer: loudness matching scales each part, and switches to raw without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 10.0));
+    setup.slots[0]->matchGain = 0.5f;
+    mixer.start(std::move(setup));
+    constexpr size_t kRawAt = 600 * kBlock;  // 3.2 s, the part started at 2 s
+    const auto left = play(mixer, 4.5, [&](size_t frames) {
+        if (frames == kRawAt) mixer.setMatched(false);
+    });
+    mixer.setMatched(true);
+    mixer.stop();
+    float jump = 0.0f;
+    for (size_t i = 1; i < left.size(); ++i) jump = std::max(jump, std::abs(left[i] - left[i - 1]));
+    CHECK(jump < 0.005f);
+    auto level = [&](size_t from, size_t to) {
+        float m = 0.0f;
+        for (size_t i = from; i < to; ++i) m = std::max(m, std::abs(left[i]));
+        return m;
+    };
+    CHECK(level(kRawAt - 19200, kRawAt) == doctest::Approx(0.125f).epsilon(0.05));          // matched: -6 dB
+    CHECK(level(kRawAt + 14400, kRawAt + 28800) == doctest::Approx(0.25f).epsilon(0.05));   // raw (heard ~0.1 s later)
+}

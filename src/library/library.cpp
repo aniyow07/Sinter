@@ -3,6 +3,7 @@
 #include "analysis/beat_model.h"
 #include "analysis/key_model.h"
 #include "audio/audio_file.h"
+#include "dsp/loudness.h"
 #include "library/overrides.h"
 #include "library/stem_cache.h"
 #include "separation/stem_splitter.h"
@@ -214,7 +215,10 @@ void Library::work()
                 e.fromCache = true;
                 e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
                 if (e.state == SongEntry::State::Failed) e.error = "stems missing or outdated: import the song again";
-                if (!loadAnalysis(*db, e) && e.state == SongEntry::State::Ready) needAnalysis.push_back(e);
+                const bool unmeasured = std::any_of(e.stems.begin(), e.stems.end(),
+                                                    [](const StemRecord& s) { return !s.loudness; });
+                if ((!loadAnalysis(*db, e) || unmeasured) && e.state == SongEntry::State::Ready)
+                    needAnalysis.push_back(e);
                 send(e);
             }
         } catch (const std::exception& e) {
@@ -225,6 +229,7 @@ void Library::work()
     for (auto& e : needAnalysis) {
         if (stop_) break;
         ensureAnalysis(*db, e, nullptr);
+        ensureLoudness(*db, e);
         e.state = SongEntry::State::Ready;
         send(e);
     }
@@ -283,6 +288,7 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
             e.stems = std::move(stems);
             e.fromCache = fromCache;
             ensureAnalysis(*db, e, audio);
+            ensureLoudness(*db, e);
             e.state = SongEntry::State::Ready;
             send(e);
         };
@@ -346,6 +352,23 @@ bool Library::beatsCurrent(const std::optional<BeatRecord>& beats) const
 bool Library::keyCurrent(const std::optional<KeyRecord>& key) const
 {
     return key && key->modelVersion == settings_.keyModelVersion;
+}
+
+void Library::ensureLoudness(LibraryDb& db, SongEntry& e)
+{
+    for (auto& stem : e.stems) {
+        if (stem.loudness || stop_) continue;
+        DecodeResult decoded = decodeAudioFile(utf8(stemPath(stem)));
+        if (!decoded.audio) continue;  // tried again next start
+        const auto lufs = dsp::integratedLoudness(decoded.audio->channels, decoded.audio->sampleRate);
+        // The file was saved quieter by `gain` if it would clip: measure what is played.
+        stem.loudness = lufs ? *lufs + 20.0 * std::log10(static_cast<double>(stem.gain)) : kSilentLoudness;
+        try {
+            db.setStemLoudness(e.songId, stem.type, *stem.loudness);
+        } catch (const std::exception&) {
+            // Kept in the entry for this session; measured again next start.
+        }
+    }
 }
 
 bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const

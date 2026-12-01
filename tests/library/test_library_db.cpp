@@ -175,3 +175,21 @@ TEST_CASE("LibraryDb stores, replaces and removes a song's manual fixes")
     o.key = 24;
     CHECK_THROWS(db->setOverrides(id, o));
 }
+
+TEST_CASE("LibraryDb stores each stem's loudness")
+{
+    sinter::test::TempDir dir("db_loudness");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    std::vector<StemRecord> stems{{"vocals", "v.flac", 1.0f, "m/1"}, {"drums", "d.flac", 0.5f, "m/1"}};
+    stems[1].loudness = -12.5;
+    db->setStems(id, stems);
+    auto got = db->stems(id);
+    REQUIRE(got.size() == 2);
+    CHECK_FALSE(got[0].loudness);
+    CHECK(*got[1].loudness == doctest::Approx(-12.5));
+    db->setStemLoudness(id, "vocals", kSilentLoudness);
+    CHECK(*db->stems(id)[0].loudness == kSilentLoudness);
+}

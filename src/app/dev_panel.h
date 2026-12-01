@@ -66,6 +66,7 @@ private:
     std::int64_t mixMaster_ = 0;  // song ticket (0 = none chosen)
     std::array<MixSlot, Mixer::kSlots> mixSlots_{};
     bool mixClicks_ = true;
+    bool mixMatched_ = true;  // loudness matching (Mixer::setMatched)
     std::future<Mixer::Setup> mixLoading_;  // decoding the stems
     std::string mixError_;
     float meterPeak_ = 0.0f;       // output peak, falling slowly

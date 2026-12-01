@@ -6,6 +6,7 @@
 #include "audio/player.h"
 #include "dsp/beat_warp.h"
 #include "dsp/key_shift.h"
+#include "dsp/loudness.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
 
@@ -340,13 +341,14 @@ const char* stretchHint(dsp::StretchQuality q)
 struct SlotRequest {  // what the loader needs for one slot
     std::string path;
     float gain = 1.0f;
+    float matchGain = 1.0f;
     library::BeatRecord beats;
     double perMaster = 1.0;
     double transpose = 0.0;
 };
 
-PartSource lockedPart(const std::string& path, float gain, const library::BeatRecord& beats, double perMaster,
-                      double transpose)
+PartSource lockedPart(const std::string& path, float gain, float matchGain, const library::BeatRecord& beats,
+                      double perMaster, double transpose)
 {
     DecodeResult decoded = decodeAudioFile(path);
     if (!decoded.audio) throw std::runtime_error(decoded.error);
@@ -354,10 +356,16 @@ PartSource lockedPart(const std::string& path, float gain, const library::BeatRe
     part.channels = std::move(decoded.audio->channels);
     part.sampleRate = decoded.audio->sampleRate;
     part.gain = gain;
+    part.matchGain = matchGain;
     const auto cleaned = dsp::cleanBeats(beats.beats, beats.downbeats.empty() ? 0 : beats.downbeats.front());
     part.warp = dsp::BeatWarp(cleaned.beats, cleaned.firstDownbeat, perMaster);
     part.transposeSemitones = transpose;
     return part;
+}
+
+float stemMatchGain(const library::StemRecord& stem)
+{
+    return stem.loudness ? dsp::matchGain(*stem.loudness) : 1.0f;  // unmeasured: as it is
 }
 
 } // namespace
@@ -438,6 +446,14 @@ void DevPanel::drawMixer()
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120.0f * ImGui::GetStyle().FontScaleDpi);
         if (ImGui::SliderFloat("##gain", &slot.gain, 0.0f, 1.5f, "gain %.2f")) mixer_.setGain(s, slot.gain);
+        if (song) {
+            const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
+            if (stem.loudness && *stem.loudness > -100.0)
+                ImGui::SetItemTooltip("%s is %.1f LUFS: matched %+.1f dB", stem.type.c_str(), *stem.loudness,
+                                      20.0 * std::log10(stemMatchGain(stem)));
+            else
+                ImGui::SetItemTooltip("%s: %s", stem.type.c_str(), stem.loudness ? "silent, not matched" : "not measured yet");
+        }
         ImGui::SameLine();
         if (ImGui::Checkbox("mute", &slot.mute)) mixer_.setMute(s, slot.mute);
 
@@ -452,11 +468,11 @@ void DevPanel::drawMixer()
             if (song) {
                 const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
                 const LockPlan plan = lockPlan(*master, *song);
-                request = SlotRequest{utf8(library_.stemPath(stem)), stem.gain, *song->beats, plan.perMaster, plan.transpose};
+                request = SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats, plan.perMaster, plan.transpose};
             }
             slot.swapLoading = std::async(std::launch::async, [request]() -> std::optional<PartSource> {
                 if (!request) return std::nullopt;
-                return lockedPart(request->path, request->gain, request->beats, request->perMaster, request->transpose);
+                return lockedPart(request->path, request->gain, request->matchGain, request->beats, request->perMaster, request->transpose);
             });
         }
         if (slot.swapLoading.valid() && slot.swapLoading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -500,7 +516,7 @@ void DevPanel::drawMixer()
             const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
             const LockPlan plan = lockPlan(*master, *song);
             requests[static_cast<size_t>(s)] =
-                SlotRequest{utf8(library_.stemPath(stem)), stem.gain, *song->beats, plan.perMaster, plan.transpose};
+                SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats, plan.perMaster, plan.transpose};
         }
         for (int s = 0; s < Mixer::kSlots; ++s) {  // what this start plays, so later changes become swaps
             auto& slot = mixSlots_[static_cast<size_t>(s)];
@@ -513,7 +529,7 @@ void DevPanel::drawMixer()
             setup.masterBpm = bpm;
             for (size_t s = 0; s < requests.size(); ++s)
                 if (const auto& r = requests[s])
-                    setup.slots[s] = lockedPart(r->path, r->gain, r->beats, r->perMaster, r->transpose);
+                    setup.slots[s] = lockedPart(r->path, r->gain, r->matchGain, r->beats, r->perMaster, r->transpose);
             return setup;
         });
     }
@@ -522,6 +538,10 @@ void DevPanel::drawMixer()
     if (ImGui::Button("Stop##mixer")) mixer_.stop();
     ImGui::SameLine();
     if (ImGui::Checkbox("clicks##mixer", &mixClicks_)) mixer_.setClicks(mixClicks_);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("matched loudness", &mixMatched_)) mixer_.setMatched(mixMatched_);
+    ImGui::SetItemTooltip("On: every part is brought to the same loudness (%.0f LUFS) before its fader.\n"
+                          "Off: raw, each stem as loud as it is in its song.", dsp::kMatchTargetLufs);
 
     if (mixLoading_.valid() && mixLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
