@@ -93,6 +93,16 @@ void DevPanel::draw()
         drawDevice();
     }
     ImGui::Separator();
+    if (ImGui::CollapsingHeader("Credits")) {
+        // The models Sinter runs, and their terms (docs/DESIGN.md, model weight licences).
+        ImGui::TextUnformatted("Song sections: SongFormer (code and weights CC BY 4.0), with its two encoders:");
+        ImGui::TextUnformatted("  MuQ (weights CC BY-NC 4.0, non-commercial) and MusicFM (non-commercial weights).");
+        ImGui::TextUnformatted("  Sinter is free and non-commercial, which these terms allow with this credit.");
+        ImGui::TextUnformatted("Stems: BS-RoFormer (viperx checkpoint) and HT Demucs fine-tuned (MIT).");
+        ImGui::TextUnformatted("Beats and Beat 1: Beat This! (MIT). Key: drone v2 (MIT).");
+        ImGui::TextUnformatted("Time-stretch and pitch: Signalsmith Stretch (MIT).");
+    }
+    ImGui::Separator();
     ImGui::Text("UI: %.1f FPS", ImGui::GetIO().Framerate);
     ImGui::End();
 }
