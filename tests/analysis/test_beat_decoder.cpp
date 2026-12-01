@@ -3,6 +3,7 @@
 // (skipped without data/golden/beats/<song>/decoded_beats.f64).
 
 #include "analysis/beat_decoder.h"
+#include "analysis/beat_tracker.h"
 
 #include <doctest/doctest.h>
 
@@ -206,4 +207,32 @@ TEST_CASE("golden: the decoder matches tools/export/beat_decoder.py")
             CHECK(worst < 1e-9);
         }
     if (songs == 0) MESSAGE("skipped: run uv run --project tools tools/export/beat_decoder.py");
+}
+
+TEST_CASE("beat quality: steady songs pass, uneven bars or gaps are shaky")
+{
+    std::vector<double> beats;
+    for (int i = 0; i < 64; ++i) beats.push_back(0.5 * i);
+    std::vector<std::int32_t> downs;
+    for (int i = 0; i < 64; i += 4) downs.push_back(i);
+    BeatQuality q = beatQuality(beats, downs);
+    CHECK(q.beatsPerBar == 4);
+    CHECK(q.oddGaps == 0.0);
+    CHECK(q.irregularBars == 0.0);
+    CHECK_FALSE(q.shaky);
+
+    // One 2-beat bar in 16 (6%): shaky.
+    std::vector<std::int32_t> uneven{0, 4, 8, 12, 16, 20, 24, 28, 30, 34, 38, 42, 46, 50, 54, 58, 62};
+    q = beatQuality(beats, uneven);
+    CHECK(q.irregularBars == doctest::Approx(1.0 / 16.0));
+    CHECK(q.shaky);
+
+    // Rubato: every fourth gap 30% longer.
+    std::vector<double> loose{0.0};
+    for (int i = 1; i < 64; ++i) loose.push_back(loose.back() + (i % 4 == 0 ? 0.65 : 0.5));
+    q = beatQuality(loose, downs);
+    CHECK(q.oddGaps > 0.2);
+    CHECK(q.shaky);
+
+    CHECK_FALSE(beatQuality(std::vector<double>{}, std::vector<std::int32_t>{}).shaky);
 }

@@ -203,6 +203,15 @@ void DevPanel::drawLibrary()
             else ImGui::Text("%.1f BPM", bpm);
             ImGui::SetItemTooltip("%zu beats, %zu Beat 1s (%s)%s", song.beats->beats.size(), song.beats->downbeats.size(),
                                   song.beats->modelVersion.c_str(), fixed ? "\nfixed by hand (blue)" : "");
+            if (const auto q = analysis::beatQuality(song.beats->beats, song.beats->downbeats); q.shaky) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "check");
+                ImGui::SetItemTooltip(
+                    "The beats may be off: %.0f%% of bars do not have %d beats, %.0f%% of beat gaps are uneven.\n"
+                    "Songs without a steady beat (free tempo, live, rubato) can drift in the mixer.\n"
+                    "Listen with the clicks on and fix Beat 1 / tempo by hand if needed.",
+                    100.0 * q.irregularBars, q.beatsPerBar, 100.0 * q.oddGaps);
+            }
             // Manual fixes: Beat 1 a beat earlier / later, double / half tempo, back to as detected.
             library::Overrides o = song.overrides;
             bool changed = false;

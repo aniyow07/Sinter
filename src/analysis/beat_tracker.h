@@ -76,4 +76,15 @@ std::vector<float> beatInput(const separation::Planar& channels, double sampleRa
 // Median tempo in BPM from beat times (0 if fewer than 2 beats).
 double medianBpm(std::span<const double> beats);
 
+// How steady a song's beats are, for the "check this song" warning. A song is shaky when more
+// than 5% of its bars have an unusual number of beats (the decoder could not find one bar length:
+// rubato, tempo or metre changes) or more than 5% of its beat gaps are 15% off the median.
+struct BeatQuality {
+    double oddGaps = 0.0;        // share of beat gaps more than 15% off the median gap
+    double irregularBars = 0.0;  // share of bars whose beat count is not the most common one
+    int beatsPerBar = 0;         // the most common beat count per bar (0: under 2 Beat 1s)
+    bool shaky = false;
+};
+BeatQuality beatQuality(std::span<const double> beats, std::span<const std::int32_t> downbeatIndices);
+
 }  // namespace sinter::analysis

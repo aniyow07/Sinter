@@ -225,4 +225,30 @@ double medianBpm(std::span<const double> beats)
     return median > 0.0 ? 60.0 / median : 0.0;
 }
 
+BeatQuality beatQuality(std::span<const double> beats, std::span<const std::int32_t> downbeatIndices)
+{
+    BeatQuality q;
+    if (beats.size() >= 3) {
+        std::vector<double> gaps;
+        for (size_t i = 1; i < beats.size(); ++i) gaps.push_back(beats[i] - beats[i - 1]);
+        std::vector<double> sorted = gaps;
+        std::sort(sorted.begin(), sorted.end());
+        const size_t n = sorted.size();
+        const double median = n % 2 ? sorted[n / 2] : 0.5 * (sorted[n / 2 - 1] + sorted[n / 2]);
+        size_t odd = 0;
+        for (double g : gaps) odd += std::abs(g - median) > 0.15 * median;
+        q.oddGaps = static_cast<double>(odd) / static_cast<double>(gaps.size());
+    }
+    if (downbeatIndices.size() >= 2) {
+        std::vector<int> counts;
+        for (size_t i = 1; i < downbeatIndices.size(); ++i) counts.push_back(downbeatIndices[i] - downbeatIndices[i - 1]);
+        std::vector<int> histogram(static_cast<size_t>(*std::max_element(counts.begin(), counts.end())) + 1, 0);
+        for (int c : counts) ++histogram[static_cast<size_t>(std::max(c, 0))];
+        q.beatsPerBar = static_cast<int>(std::max_element(histogram.begin(), histogram.end()) - histogram.begin());
+        q.irregularBars = 1.0 - static_cast<double>(histogram[static_cast<size_t>(q.beatsPerBar)]) / static_cast<double>(counts.size());
+    }
+    q.shaky = q.oddGaps > 0.05 || q.irregularBars > 0.05;
+    return q;
+}
+
 }  // namespace sinter::analysis
