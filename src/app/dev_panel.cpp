@@ -107,6 +107,8 @@ void DevPanel::draw()
     ImGui::Separator();
     ImGui::Text("UI: %.1f FPS", ImGui::GetIO().Framerate);
     ImGui::End();
+
+    map_.draw(library_);
 }
 
 void DevPanel::drawPlayer()

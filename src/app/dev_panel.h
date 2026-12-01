@@ -5,6 +5,7 @@
 
 #include "audio/mixer.h"
 #include "library/library.h"
+#include "ui/library_map.h"
 
 #include <array>
 #include <future>
@@ -51,6 +52,7 @@ private:
     std::string audioError_;
 
     library::Library library_; // songs + cached stems; imports run on its worker thread
+    ui::LibraryMap map_;       // the "Map" window
 
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
