@@ -1,11 +1,13 @@
 #pragma once
 
 // Manual fixes for what the analysis got wrong (docs/DESIGN.md, manual fixes): Beat 1 moved by
-// whole beats, tempo doubled or halved, a different key. Stored apart from the detected beats
-// and key (user_overrides table), and applied on top whenever a song is read, so a
-// re-analysis keeps them.
+// whole beats, tempo doubled or halved, a different key, sections edited by hand. Stored apart
+// from what was detected (user_overrides, user_sections tables), and applied on top whenever a
+// song is read, so a re-analysis keeps them.
 
 #include "library/library_db.h"
+
+#include <span>
 
 namespace sinter::library {
 
@@ -17,5 +19,15 @@ BeatRecord applyBeatFixes(const BeatRecord& detected, const Overrides& fixes);
 
 // The key with the fix applied: the chosen key with full confidence (tuning stays as measured).
 KeyRecord applyKeyFix(const KeyRecord& detected, const Overrides& fixes);
+
+// The hand-edited sections in place of the detected ones (the detected ones if there are none).
+// Each runs to the next one's start, the last to `duration`. A hand-edited section takes the
+// key of the detected section at its middle.
+SectionsRecord applySectionFixes(const SectionsRecord& detected, const Overrides& fixes, double duration);
+
+// A section list on the bar grid as SectionFixes: section i starts at Beat 1 of bar
+// startBars[i] (barStarts: the Beat 1s in seconds), the first one at 0 s.
+std::vector<SectionFix> sectionFixesOnBars(std::span<const int> startBars, std::span<const std::string> labels,
+                                           std::span<const double> barStarts);
 
 }  // namespace sinter::library

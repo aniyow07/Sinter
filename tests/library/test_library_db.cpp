@@ -200,7 +200,19 @@ TEST_CASE("LibraryDb stores, replaces and removes a song's manual fixes")
     db->setOverrides(id, o);
     CHECK(db->overrides(id) == o);
 
-    db->setOverrides(id, Overrides{});  // reset: the row goes
+    o.sections = {{0.0, "intro"}, {12.0, "verse"}, {40.5, "chorus"}};  // hand-edited sections
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+    o.sections = {{0.0, "verse"}};  // fewer: no old rows left behind
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+
+    Overrides onlySections;  // sections alone are a fix too
+    onlySections.sections = {{0.0, "verse"}, {20.0, "chorus"}};
+    db->setOverrides(id, onlySections);
+    CHECK(db->overrides(id) == onlySections);
+
+    db->setOverrides(id, Overrides{});  // reset: the rows go
     CHECK(db->overrides(id).empty());
 
     o.key = 24;

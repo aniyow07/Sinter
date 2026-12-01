@@ -2,11 +2,13 @@
 
 #include "analysis/beat_tracker.h"
 #include "analysis/key_detector.h"
+#include "analysis/section_finder.h"
 #include "audio/audio_output.h"
 #include "audio/player.h"
 #include "dsp/beat_warp.h"
 #include "dsp/key_shift.h"
 #include "dsp/loudness.h"
+#include "library/overrides.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
 
@@ -213,7 +215,7 @@ void DevPanel::drawLibrary()
             if (!song.overrides.empty()) {
                 ImGui::SameLine();
                 if (ImGui::SmallButton("reset")) { o = {}; changed = true; }
-                ImGui::SetItemTooltip("Undo all manual fixes (beats and key): back to what the analysis found");
+                ImGui::SetItemTooltip("Undo all manual fixes (beats, key and sections): back to what the analysis found");
             }
             if (changed) library_.setOverrides(song.ticket, o);
         } else if (!song.beatError.empty()) {
@@ -264,17 +266,15 @@ void DevPanel::drawLibrary()
             ImGui::SetItemTooltip("%s", song.keyError.c_str());
         }
         ImGui::TableNextColumn();
-        if (!song.sections.empty()) {
-            ImGui::Text("%zu", song.sections.size());
-            if (ImGui::BeginItemTooltip()) {
-                for (const auto& section : song.sections) {
-                    const std::string key = section.key ? analysis::keyName(*section.key) + (section.keyConfidence < 0.3f ? "?" : "") : "";
-                    ImGui::Text("bars %3d-%-3d  %s-%s  %-10s %s", section.startBar + 1, section.endBar,
-                                formatTime(section.start).c_str(), formatTime(section.end).c_str(), section.label.c_str(),
-                                key.c_str());
-                }
-                if (song.detectedSections) ImGui::TextDisabled("%s", song.detectedSections->modelVersion.c_str());
-                ImGui::EndTooltip();
+        if (!song.sections.empty() && song.beats) {
+            const bool fixed = !song.overrides.sections.empty();
+            if (fixed) ImGui::PushStyleColor(ImGuiCol_Text, fixedColor);
+            if (ImGui::SmallButton((std::to_string(song.sections.size()) + " sections").c_str())) ImGui::OpenPopup("sections");
+            if (fixed) ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("See and fix the sections%s", fixed ? "\nfixed by hand (blue)" : "");
+            if (ImGui::BeginPopup("sections")) {
+                drawSectionEditor(song);
+                ImGui::EndPopup();
             }
         } else if (!song.sectionError.empty()) {
             ImGui::TextColored(kErrorColor, "failed");
@@ -387,6 +387,98 @@ float stemMatchGain(const library::StemRecord& stem)
 }
 
 } // namespace
+
+void DevPanel::drawSectionEditor(const library::SongEntry& song)
+{
+    // Edits work on (first bar, label) per section and are saved as the song's hand-edited
+    // section list, which replaces the detected one until reset.
+    std::vector<int> starts;
+    std::vector<std::string> labels;
+    for (const auto& s : song.sections) {
+        starts.push_back(s.startBar);
+        labels.push_back(s.label);
+    }
+    bool changed = false;
+    static const std::vector<std::string> kLabels = analysis::SectionConfig{}.labels;
+
+    ImGui::TextDisabled("%s%s", song.detectedSections ? song.detectedSections->modelVersion.c_str() : "",
+                        song.overrides.sections.empty() ? "" : ", fixed by hand");
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
+    if (ImGui::BeginTable("section list", 5, flags)) {
+        ImGui::TableSetupColumn("Bars");
+        ImGui::TableSetupColumn("Time");
+        ImGui::TableSetupColumn("Label");
+        ImGui::TableSetupColumn("Key");
+        ImGui::TableSetupColumn("Fix");
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < song.sections.size(); ++i) {
+            const auto& s = song.sections[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Text("%3d-%-3d", s.startBar + 1, s.endBar);
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton((formatTime(s.start) + "-" + formatTime(s.end)).c_str())) player_.seek(s.start);
+            ImGui::SetItemTooltip("Jump the player to this section (play the song with \"mix\" first)");
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(110.0f * ImGui::GetStyle().FontScaleDpi);
+            if (ImGui::BeginCombo("##label", s.label.c_str())) {
+                for (const auto& label : kLabels)
+                    if (ImGui::Selectable(label.c_str(), label == s.label)) {
+                        labels[i] = label;
+                        changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::TableNextColumn();
+            if (s.key) ImGui::Text("%s%s", analysis::keyName(*s.key).c_str(), s.keyConfidence < 0.3f ? "?" : "");
+            ImGui::TableNextColumn();
+            if (i > 0) {  // move this section's start (the boundary before it) by a bar
+                ImGui::BeginDisabled(starts[i] - 1 <= starts[i - 1]);
+                if (ImGui::SmallButton("<")) { --starts[i]; changed = true; }
+                ImGui::EndDisabled();
+                ImGui::SetItemTooltip("Start one bar earlier");
+                ImGui::SameLine();
+                ImGui::BeginDisabled(starts[i] + 1 >= s.endBar);
+                if (ImGui::SmallButton(">")) { ++starts[i]; changed = true; }
+                ImGui::EndDisabled();
+                ImGui::SetItemTooltip("Start one bar later");
+                ImGui::SameLine();
+            }
+            ImGui::BeginDisabled(s.endBar - s.startBar < 2);
+            if (ImGui::SmallButton("split")) {
+                starts.insert(starts.begin() + static_cast<ptrdiff_t>(i) + 1, (s.startBar + s.endBar) / 2);
+                labels.insert(labels.begin() + static_cast<ptrdiff_t>(i) + 1, s.label);
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Split in two at the middle bar");
+            if (i + 1 < song.sections.size()) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("merge")) {
+                    starts.erase(starts.begin() + static_cast<ptrdiff_t>(i) + 1);
+                    labels.erase(labels.begin() + static_cast<ptrdiff_t>(i) + 1);
+                    changed = true;
+                }
+                ImGui::SetItemTooltip("Join with the next section (keeps this label)");
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (!song.overrides.sections.empty() && ImGui::Button("Back to detected sections")) {
+        library::Overrides o = song.overrides;
+        o.sections.clear();
+        library_.setOverrides(song.ticket, o);
+    }
+    if (changed) {
+        std::vector<double> barStarts;
+        for (const auto d : song.beats->downbeats) barStarts.push_back(song.beats->beats[static_cast<size_t>(d)]);
+        library::Overrides o = song.overrides;
+        o.sections = library::sectionFixesOnBars(starts, labels, barStarts);
+        library_.setOverrides(song.ticket, o);
+    }
+}
 
 void DevPanel::drawMixer()
 {

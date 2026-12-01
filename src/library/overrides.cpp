@@ -50,4 +50,39 @@ KeyRecord applyKeyFix(const KeyRecord& detected, const Overrides& fixes)
     return r;
 }
 
+SectionsRecord applySectionFixes(const SectionsRecord& detected, const Overrides& fixes, double duration)
+{
+    if (fixes.sections.empty()) return detected;
+    SectionsRecord r;
+    r.modelVersion = detected.modelVersion;
+    for (size_t i = 0; i < fixes.sections.size(); ++i) {
+        SectionRecord s;
+        s.start = fixes.sections[i].start;
+        s.end = i + 1 < fixes.sections.size() ? fixes.sections[i + 1].start : std::max(duration, s.start);
+        s.label = fixes.sections[i].label;
+        const double middle = 0.5 * (s.start + s.end);
+        for (const auto& d : detected.sections)
+            if (d.start <= middle && middle < d.end) {
+                s.key = d.key;
+                s.keyConfidence = d.keyConfidence;
+                break;
+            }
+        r.sections.push_back(std::move(s));
+    }
+    return r;
+}
+
+std::vector<SectionFix> sectionFixesOnBars(std::span<const int> startBars, std::span<const std::string> labels,
+                                           std::span<const double> barStarts)
+{
+    std::vector<SectionFix> out;
+    for (size_t i = 0; i < startBars.size() && i < labels.size(); ++i) {
+        double start = 0.0;
+        if (i > 0 && !barStarts.empty())
+            start = barStarts[static_cast<size_t>(std::clamp(startBars[i], 0, static_cast<int>(barStarts.size()) - 1))];
+        out.push_back({start, labels[i]});
+    }
+    return out;
+}
+
 }  // namespace sinter::library

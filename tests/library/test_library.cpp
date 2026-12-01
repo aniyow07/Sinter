@@ -1,6 +1,7 @@
 // Library import worker end to end, with a fake splitter (no GPU, no models).
 
 #include "library/library.h"
+#include "library/overrides.h"
 #include "separation/stem_splitter.h"
 #include "support/wav_writer.h"
 
@@ -403,4 +404,52 @@ TEST_CASE("Library saves sections with their keys on the bar grid, finds them ag
         CHECK(keyCalls == 8);
         CHECK(beatCalls == 1);
     }
+}
+
+TEST_CASE("Library keeps hand-edited sections across a restart and a new section model")
+{
+    test::TempDir dir("library_section_fixes");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100 * 16)});  // 16 s: Beat 1 every 2 s
+    std::atomic<int> splits{0}, beatCalls{0}, keyCalls{0}, sectionCalls{0};
+    const Library::SectionFunction fakeSections = [&sectionCalls](const separation::Planar&, double) {
+        ++sectionCalls;
+        return std::vector<SectionRecord>{{0.0, 2.9, "intro"}, {2.9, 9.2, "verse"}, {9.2, 16.0, "chorus"}};
+    };
+    auto settings = [&](const char* sectionModel) {
+        return Library::Settings{cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1",
+                                 fakeKey(keyCalls), "key/1", fakeSections, sectionModel};
+    };
+    Overrides fixes;
+    {
+        Library library(settings("sections/1"));
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE(e.sections.size() == 3);
+        // The verse starts a bar later (bar 2, 4 s) and the chorus becomes a bridge.
+        const std::vector<double> barStarts{0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0};
+        fixes.sections = sectionFixesOnBars(std::vector<int>{0, 2, 5}, std::vector<std::string>{"intro", "verse", "bridge"},
+                                            barStarts);
+        library.setOverrides(e.ticket, fixes);
+        REQUIRE(e.sections.size() == 3);
+        CHECK(e.sections[1].startBar == 2);
+        CHECK(e.sections[1].start == doctest::Approx(4.0));
+        CHECK(e.sections[2].label == "bridge");
+        CHECK(e.sections[2].key == 19);  // the detected chorus's key
+        waitIdle(library);
+    }
+    for (const char* model : {"sections/1", "sections/2"}) {  // a restart, then a new section model
+        INFO(model);
+        Library library(settings(model));
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        CHECK(e.overrides == fixes);
+        REQUIRE(e.sections.size() == 3);
+        CHECK(e.sections[1].startBar == 2);
+        CHECK(e.sections[2].label == "bridge");
+        CHECK(e.detectedSections->sections[2].label == "chorus");
+    }
+    CHECK(sectionCalls == 2);  // found again for the new model, the hand edits kept
 }

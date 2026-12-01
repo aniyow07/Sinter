@@ -73,3 +73,38 @@ TEST_CASE("fixes: a chosen key replaces the detected one, tuning stays")
     CHECK(fixed.confidence == 1.0f);
     CHECK(fixed.tuningCents == 14.0);
 }
+
+TEST_CASE("fixes: hand-edited sections replace the detected ones and take their keys")
+{
+    SectionsRecord detected{{{0.0, 10.0, "intro", 3, 0.5f}, {10.0, 30.0, "verse", 7, 0.8f}, {30.0, 60.0, "chorus"}},
+                            "songformer/1"};
+    Overrides none;
+    CHECK(applySectionFixes(detected, none, 60.0).sections.size() == 3);
+
+    Overrides fixes;
+    fixes.sections = {{0.0, "intro"}, {14.0, "verse"}, {24.0, "bridge"}};
+    const auto r = applySectionFixes(detected, fixes, 60.0);
+    REQUIRE(r.sections.size() == 3);
+    CHECK(r.modelVersion == "songformer/1");
+    CHECK(r.sections[0].end == doctest::Approx(14.0));
+    CHECK(r.sections[1].start == doctest::Approx(14.0));
+    CHECK(r.sections[1].end == doctest::Approx(24.0));
+    CHECK(r.sections[2].label == "bridge");
+    CHECK(r.sections[2].end == doctest::Approx(60.0));
+    CHECK(r.sections[0].key == 3);       // middle 7 s: in the intro
+    CHECK(r.sections[1].key == 7);       // middle 19 s: in the verse
+    CHECK_FALSE(r.sections[2].key);      // middle 42 s: in the chorus, which has none
+}
+
+TEST_CASE("fixes: a section list on bars becomes start times at Beat 1s")
+{
+    const std::vector<double> barStarts{0.4, 2.4, 4.4, 6.4};
+    const std::vector<int> starts{0, 1, 3};
+    const std::vector<std::string> labels{"intro", "verse", "chorus"};
+    const auto fixes = sectionFixesOnBars(starts, labels, barStarts);
+    REQUIRE(fixes.size() == 3);
+    CHECK(fixes[0].start == 0.0);  // the first section starts with the song
+    CHECK(fixes[1].start == doctest::Approx(2.4));
+    CHECK(fixes[2].start == doctest::Approx(6.4));
+    CHECK(fixes[2].label == "chorus");
+}

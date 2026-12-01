@@ -48,8 +48,10 @@ void applyFixes(SongEntry& e)
 {
     e.beats = e.detectedBeats ? std::optional<BeatRecord>(applyBeatFixes(*e.detectedBeats, e.overrides)) : std::nullopt;
     e.key = e.detectedKey ? std::optional<KeyRecord>(applyKeyFix(*e.detectedKey, e.overrides)) : std::nullopt;
-    e.sections = e.detectedSections && e.beats ? sectionsOnBars(*e.detectedSections, *e.beats, e.durationSeconds)
-                                               : std::vector<SongSection>{};
+    e.sections = e.detectedSections && e.beats
+                     ? sectionsOnBars(applySectionFixes(*e.detectedSections, e.overrides, e.durationSeconds), *e.beats,
+                                      e.durationSeconds)
+                     : std::vector<SongSection>{};
 }
 
 std::filesystem::path fromUtf8(const std::string& s)

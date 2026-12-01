@@ -32,6 +32,7 @@ public:
 private:
     void drawPlayer();
     void drawLibrary();
+    void drawSectionEditor(const library::SongEntry& song);  // inside a popup
     void drawMixer();
     void drawRecorder();
     void openImportDialog();

@@ -68,19 +68,28 @@ struct SectionsRecord {
     std::string modelVersion;         // which section finder produced them
 };
 
+// One section of a hand-edited section list: it starts at `start` seconds (a Beat 1, or 0 for
+// the first) and runs to the next one's start, the last to the end of the song.
+struct SectionFix {
+    double start = 0.0;
+    std::string label;
+    bool operator==(const SectionFix&) const = default;
+};
+
 // Manual fixes to a song's analysis (see library/overrides.h for how they apply).
 struct Overrides {
     std::int32_t beatOneShift = 0;    // Beat 1 moved this many beats later (earlier if negative)
     std::int32_t tempoScale = 0;      // +1: twice the beats (x2), -1: half (/2), 0: as detected
     std::optional<std::int32_t> key;  // replaces the detected key (class 0..23)
+    std::vector<SectionFix> sections; // replaces the detected sections (empty: as detected)
 
-    bool empty() const { return beatOneShift == 0 && tempoScale == 0 && !key; }
+    bool empty() const { return beatOneShift == 0 && tempoScale == 0 && !key && sections.empty(); }
     bool operator==(const Overrides&) const = default;
 };
 
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 6;
+    static constexpr int kSchemaVersion = 7;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);

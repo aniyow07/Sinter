@@ -89,6 +89,16 @@ const char* const kMigrations[] = {
         PRIMARY KEY (song_id, idx)
     );
     )sql",
+    // 7: hand-edited sections (part of the manual fixes): the whole list, start in seconds
+    R"sql(
+    CREATE TABLE user_sections (
+        song_id INTEGER NOT NULL REFERENCES songs (id) ON DELETE CASCADE,
+        idx     INTEGER NOT NULL,
+        start   REAL    NOT NULL,
+        label   TEXT    NOT NULL,
+        PRIMARY KEY (song_id, idx)
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -502,21 +512,33 @@ void LibraryDb::setOverrides(std::int64_t songId, const Overrides& overrides)
 {
     if (overrides.key && (*overrides.key < 0 || *overrides.key >= 24))
         throw std::invalid_argument("library database: key out of range");
-    if (overrides.empty()) {
-        Statement s(impl_->db, "DELETE FROM user_overrides WHERE song_id = ?");
-        s.bind(1, songId);
-        s.step();
-        return;
+    exec(impl_->db, "BEGIN");
+    try {
+        for (const char* sql : {"DELETE FROM user_overrides WHERE song_id = ?", "DELETE FROM user_sections WHERE song_id = ?"}) {
+            Statement s(impl_->db, sql);
+            s.bind(1, songId);
+            s.step();
+        }
+        if (!overrides.empty()) {
+            Statement s(impl_->db, R"sql(
+                INSERT INTO user_overrides (song_id, beat_one_shift, tempo_scale, key) VALUES (?, ?, ?, ?))sql");
+            s.bind(1, songId).bind(2, static_cast<std::int64_t>(overrides.beatOneShift));
+            s.bind(3, static_cast<std::int64_t>(overrides.tempoScale));
+            if (overrides.key) s.bind(4, static_cast<std::int64_t>(*overrides.key));
+            else s.bindNull(4);
+            s.step();
+        }
+        for (size_t i = 0; i < overrides.sections.size(); ++i) {
+            Statement s(impl_->db, "INSERT INTO user_sections (song_id, idx, start, label) VALUES (?, ?, ?, ?)");
+            s.bind(1, songId).bind(2, static_cast<std::int64_t>(i)).bind(3, overrides.sections[i].start);
+            s.bind(4, overrides.sections[i].label);
+            s.step();
+        }
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
     }
-    Statement s(impl_->db, R"sql(
-        INSERT INTO user_overrides (song_id, beat_one_shift, tempo_scale, key) VALUES (?, ?, ?, ?)
-        ON CONFLICT (song_id) DO UPDATE SET beat_one_shift = excluded.beat_one_shift,
-            tempo_scale = excluded.tempo_scale, key = excluded.key)sql");
-    s.bind(1, songId).bind(2, static_cast<std::int64_t>(overrides.beatOneShift));
-    s.bind(3, static_cast<std::int64_t>(overrides.tempoScale));
-    if (overrides.key) s.bind(4, static_cast<std::int64_t>(*overrides.key));
-    else s.bindNull(4);
-    s.step();
 }
 
 Overrides LibraryDb::overrides(std::int64_t songId) const
@@ -528,6 +550,9 @@ Overrides LibraryDb::overrides(std::int64_t songId) const
     r.beatOneShift = static_cast<std::int32_t>(s.integer(0));
     r.tempoScale = static_cast<std::int32_t>(s.integer(1));
     if (!s.isNull(2)) r.key = static_cast<std::int32_t>(s.integer(2));
+    Statement sections(impl_->db, "SELECT start, label FROM user_sections WHERE song_id = ? ORDER BY idx");
+    sections.bind(1, songId);
+    while (sections.step()) r.sections.push_back({sections.real(0), sections.text(1)});
     return r;
 }
 
