@@ -96,7 +96,7 @@ TEST_CASE("mixer: count-in bar, then Beat 1 on master beat 0, no underruns")
     }
 }
 
-TEST_CASE("mixer: three loud slots are limited to -1 dBTP")
+TEST_CASE("mixer: four loud slots are limited to -1 dBTP")
 {
     Mixer mixer;
     mixer.prepare(kRate, kBlock);
@@ -109,7 +109,7 @@ TEST_CASE("mixer: three loud slots are limited to -1 dBTP")
     mixer.stop();
     float peak = 0.0f;
     for (const float v : left) peak = std::max(peak, std::abs(v));
-    MESSAGE("three slots at -0.9 dBFS each: output peak " << 20.0 * std::log10(peak) << " dBFS, limiter gain "
+    MESSAGE("four slots at -0.9 dBFS each: output peak " << 20.0 * std::log10(peak) << " dBFS, limiter gain "
                                                           << status.limiterGain);
     CHECK(peak <= 0.8913f);
     CHECK(peak > 0.85f);
@@ -158,7 +158,7 @@ TEST_CASE("mixer: a swap lands on the next bar line with a 10 ms crossfade and n
     Mixer::Setup setup;
     setup.slots[0] = part(sine(100.0, 0.25, 12.0));
     mixer.start(std::move(setup));
-    CHECK_FALSE(mixer.swap(3, std::nullopt));  // no such slot
+    CHECK_FALSE(mixer.swap(Mixer::kSlots, std::nullopt));  // no such slot
 
     // Asked for at about 2.6 s (master beat 1.2): lands on the next bar line, beat 4 =
     // output frame (4 + 4) * 24000, plus the limiter's 104 frames.
@@ -275,7 +275,7 @@ TEST_CASE("mixer: a section change lands on the next phrase line without a click
     Mixer::Setup setup;
     setup.slots[0] = sections({0.1, 0.1, 0.1, 0.1, 0.1, 0.4});  // the chorus: song 20-24 s (part beats 40-48)
     mixer.start(std::move(setup));
-    CHECK_FALSE(mixer.setSection(3, std::nullopt));  // no such slot
+    CHECK_FALSE(mixer.setSection(Mixer::kSlots, std::nullopt));  // no such slot
 
     constexpr size_t kAskAt = 488 * kBlock;  // about master beat 1.2
     double pendingBeat = 0.0;

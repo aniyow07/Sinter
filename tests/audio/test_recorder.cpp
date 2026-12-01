@@ -192,14 +192,14 @@ TEST_CASE("recorder: through the mixer, the file is exactly what was heard, with
     REQUIRE(mix.numFrames() >= static_cast<std::int64_t>(heard.size() - first));
     for (size_t i = first; i < heard.size(); ++i) REQUIRE(mix.channels[0][i - first] == heard[i]);
 
-    // Stems: same length as the mix; the empty slot is silent, the others are not.
+    // Stems: same length as the mix; the empty slots are silent, the others are not.
     for (size_t s = 1; s < files.size(); ++s) {
         const AudioData stem = readBack(files[s]);
         CHECK(stem.numFrames() == mix.numFrames());
         float peak = 0.0f;
         for (const float v : stem.channels[0]) peak = std::max(peak, std::abs(v));
         INFO("slot " << s);
-        if (s == 2) CHECK(peak == 0.0f);
+        if (s == 2 || s == 4) CHECK(peak == 0.0f);  // slots 1 and 3 (files 2, 4) are empty
         else CHECK(peak > 0.5f);
     }
 }

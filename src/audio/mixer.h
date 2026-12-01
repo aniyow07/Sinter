@@ -1,6 +1,6 @@
 #pragma once
 
-// Mixer: three slots, each holding one part (a stem from any song) locked to the master
+// Mixer: four slots, each holding one part (a stem from any song) locked to the master
 // tempo and key, plus a metronome, through a low-cut and a true-peak limiter.
 //
 // Threads:
@@ -45,7 +45,7 @@ namespace sinter {
 
 class Mixer final : public RealtimeSource {
 public:
-    static constexpr int kSlots = 3;
+    static constexpr int kSlots = 4;
 
     struct Setup {
         std::array<std::optional<PartSource>, kSlots> slots;  // empty slots play silence

@@ -53,7 +53,7 @@ private:
 
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
-    // Mixer: three slots, each a stem of any song, locked to the master song's tempo and key.
+    // Mixer: four slots, each a stem of any song, locked to the master song's tempo and key.
     struct MixSlot {
         std::int64_t ticket = 0;  // song (0 = empty)
         int stem = 0;             // index into the song's stems
