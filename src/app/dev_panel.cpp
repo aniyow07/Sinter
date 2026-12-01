@@ -9,6 +9,7 @@
 #include "dsp/beat_warp.h"
 #include "dsp/key_shift.h"
 #include "dsp/loudness.h"
+#include "library/fit_part.h"
 #include "library/overrides.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
@@ -564,6 +565,38 @@ void DevPanel::drawSectionEditor(const library::SongEntry& song)
     }
 }
 
+void DevPanel::drawSlotFit(const library::SongEntry& master, int slotIndex)
+{
+    // This slot's part against the master and the other unmuted, filled slots.
+    std::optional<analysis::FitPart> part;
+    std::vector<analysis::FitPart> others;
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto& slot = mixSlots_[static_cast<size_t>(s)];
+        const library::SongEntry* song = nullptr;
+        for (const auto& e : library_.songs())
+            if (slot.ticket != 0 && e.ticket == slot.ticket) song = &e;
+        if (!song) continue;
+        auto p = library::fitPart(*song, slot.stem, slot.section);
+        if (s == slotIndex) part = p;
+        else if (!slot.mute) others.push_back(p);
+    }
+    if (!part) return;
+    const analysis::FitScore f = analysis::fitScore(*part, library::fitMaster(master), others);
+    const ImVec4 color = f.total >= 0.75 ? ImVec4(0.45f, 0.9f, 0.45f, 1.0f)
+                       : f.total >= 0.5  ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                         : ImVec4(1.0f, 0.55f, 0.35f, 1.0f);
+    ImGui::TextColored(color, "fit %.2f", f.total);
+    const analysis::FitWeights w;
+    ImGui::SetItemTooltip("How well this part fits the master song and the other slots (1 = best).\n"
+                          "tempo  %.2f  (x%.2f stretch, weight %.0f%%)\n"
+                          "key    %.2f  (%+d semitones, weight %.0f%%%s)\n"
+                          "energy %.2f  (weight %.0f%%)\n"
+                          "clash  %.2f  (1 = no frequency overlap, weight %.0f%%)",
+                          f.tempo, f.stretch, 100.0 * w.tempo, f.key, f.keyShift, 100.0 * w.key,
+                          part->pitched ? "" : ", left out for drums", f.energy, 100.0 * w.energy, f.clash,
+                          100.0 * w.clash);
+}
+
 void DevPanel::drawMixer()
 {
     using State = library::SongEntry::State;
@@ -656,6 +689,10 @@ void DevPanel::drawMixer()
         }
         ImGui::SameLine();
         if (ImGui::Checkbox("mute", &slot.mute)) mixer_.setMute(s, slot.mute);
+        if (master && song) {
+            ImGui::SameLine();
+            drawSlotFit(*master, s);
+        }
 
         // Swap while playing: load the new choice, then hand it to the mixer for the next bar.
         const std::int64_t wantTicket = song ? song->ticket : 0;

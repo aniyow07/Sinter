@@ -9,6 +9,8 @@ add_library(sinter_analysis STATIC
   beat_tracker.h
   features.cpp
   features.h
+  fit_score.cpp
+  fit_score.h
   key_detector.cpp
   key_detector.h
   key_model.cpp

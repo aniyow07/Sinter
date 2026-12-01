@@ -9,6 +9,7 @@ Background threads only.
 | `beat_decoder.h/.cpp` | Bar decoder (C++ port of `tools/export/beat_decoder.py`, exact match on the golden songs): bar-pointer Viterbi with 3 or 4 beats per bar, beatless gaps filled, short bars kept, sub-frame timing. |
 | `beat_model.h/.cpp` | `BeatModel`: the Beat This! ONNX network (`models/beat_this_final0.onnx`) behind that function. |
 | `features.h/.cpp` | Stem features for the map and suggestions: power in 8 frequency bands every 0.5 s (`measureFeatures`), summed over any time range into energy (dB) and band balance (`summarize`), so section fixes never make them stale. No model. |
+| `fit_score.h/.cpp` | Fit score of a part against the master song and the mix: tempo (stretch), key (shift and circle of fifths, left out for drums), energy (intensity within its song), frequency clash. Hand-set weights. No model. |
 | `key_detector.h/.cpp` | drone host code (C++ port of `tools/export/drone_host.py`): tuning from STFT peaks, constant-Q transform tuned to the semitone, softmax over 24 keys. |
 | `key_model.h/.cpp` | `KeyModel`: the drone ONNX network (`models/drone_v2.onnx`, CPU). |
 | `section_finder.h/.cpp` | SongFormer host code (C++ port of `tools/export/songformer_host.py`): 420 s windows, 30 s pieces, front end in chunks, peak picking, infer.py's rules; `snapToBars` moves each boundary to the nearest Beat 1. Takes the networks as functions. |

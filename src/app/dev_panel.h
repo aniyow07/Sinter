@@ -34,6 +34,7 @@ private:
     void drawLibrary();
     void drawSectionEditor(const library::SongEntry& song);  // inside a popup
     void drawMixer();
+    void drawSlotFit(const library::SongEntry& master, int slotIndex);  // "fit 0.82" + breakdown
     void drawRecorder();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);

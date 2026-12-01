@@ -2,6 +2,8 @@
 # SQLite and JUCE stay private to this module: public headers must not include them.
 
 add_library(sinter_library STATIC
+  fit_part.cpp
+  fit_part.h
   library.cpp
   library.h
   library_db.cpp
