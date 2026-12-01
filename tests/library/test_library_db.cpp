@@ -236,3 +236,40 @@ TEST_CASE("LibraryDb stores each stem's loudness")
     db->setStemLoudness(id, "vocals", kSilentLoudness);
     CHECK(*db->stems(id)[0].loudness == kSilentLoudness);
 }
+
+TEST_CASE("LibraryDb stores each stem's features, and drops them with the stem")
+{
+    sinter::test::TempDir dir("db_features");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    std::vector<StemRecord> stems{{"vocals", "v.flac", 1.0f, "m/1"}, {"drums", "d.flac", 0.5f, "m/1"}};
+    stems[1].features = sinter::analysis::FeatureFrames{0.5f, std::vector<float>(3 * sinter::analysis::kFeatureBands, 0.25f), "f/1"};
+    db->setStems(id, stems);
+    auto got = db->stems(id);
+    REQUIRE(got.size() == 2);
+    CHECK_FALSE(got[0].features);
+    REQUIRE(got[1].features);
+    CHECK(got[1].features->frames() == 3);
+    CHECK(got[1].features->hopSeconds == 0.5f);
+    CHECK(got[1].features->power == stems[1].features->power);
+    CHECK(got[1].features->version == "f/1");
+
+    sinter::analysis::FeatureFrames vocals{0.5f, std::vector<float>(sinter::analysis::kFeatureBands, 0.0f), "f/2"};
+    vocals.power[2] = 1.5f;
+    db->setStemFeatures(id, "vocals", vocals);
+    db->setStemFeatures(id, "vocals", vocals);  // replaces
+    got = db->stems(id);
+    REQUIRE(got[0].features);
+    CHECK(got[0].features->power == vocals.power);
+    CHECK(got[0].features->version == "f/2");
+
+    vocals.power.pop_back();  // not whole frames
+    CHECK_THROWS(db->setStemFeatures(id, "vocals", vocals));
+
+    db->setStems(id, {{"vocals", "v.flac", 1.0f, "m/2"}});  // new stems: old features go
+    got = db->stems(id);
+    REQUIRE(got.size() == 1);
+    CHECK_FALSE(got[0].features);
+}

@@ -4,6 +4,8 @@
 // Use from one thread only (the library's import worker); it is not thread safe.
 // SQLite stays private to this module: this header does not include it.
 
+#include "analysis/features.h"
+
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -32,6 +34,8 @@ struct StemRecord {
     // Integrated loudness (LUFS) as played (file times gain); nullopt until measured,
     // kSilentLoudness if the stem is silent.
     std::optional<double> loudness;
+    // Energy in 8 bands every 0.5 s (analysis/features.h); nullopt until measured. Removed with the stem.
+    std::optional<analysis::FeatureFrames> features;
 };
 
 inline constexpr double kSilentLoudness = -200.0;
@@ -89,7 +93,7 @@ struct Overrides {
 
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 7;
+    static constexpr int kSchemaVersion = 8;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -112,6 +116,8 @@ public:
     std::vector<StemRecord> stems(std::int64_t songId) const;
     // Sets one stem's measured loudness (LUFS, or kSilentLoudness).
     void setStemLoudness(std::int64_t songId, const std::string& type, double loudness);
+    // Sets one stem's features (replacing older ones); the stem must exist.
+    void setStemFeatures(std::int64_t songId, const std::string& type, const analysis::FeatureFrames& features);
 
     // Replaces a song's beats; nullopt if it has none yet.
     void setBeats(std::int64_t songId, const BeatRecord& beats);

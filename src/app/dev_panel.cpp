@@ -1,6 +1,7 @@
 #include "app/dev_panel.h"
 
 #include "analysis/beat_tracker.h"
+#include "analysis/features.h"
 #include "analysis/key_detector.h"
 #include "analysis/section_finder.h"
 #include "audio/audio_output.h"
@@ -426,6 +427,32 @@ float stemMatchGain(const library::StemRecord& stem)
     return stem.loudness ? dsp::matchGain(*stem.loudness) : 1.0f;  // unmeasured: as it is
 }
 
+// One stem's energy over [start, end) as a table cell, with its band balance in the tooltip.
+void featureCell(const library::StemRecord& stem, double start, double end)
+{
+    if (!stem.features) {
+        ImGui::TextDisabled("...");
+        ImGui::SetItemTooltip("%s: not measured yet", stem.type.c_str());
+        return;
+    }
+    const analysis::FeatureSummary s = analysis::summarize(*stem.features, start, end, stem.gain);
+    if (s.silent()) {
+        ImGui::TextDisabled("silent");
+        return;
+    }
+    ImGui::Text("%5.1f", s.energyDb);
+    if (ImGui::BeginItemTooltip()) {
+        ImGui::Text("%s: %.1f dB, share of energy per band", stem.type.c_str(), s.energyDb);
+        const float scale = ImGui::GetStyle().FontScaleDpi;
+        ImGui::PlotHistogram("##bands", s.balance.data(), analysis::kFeatureBands, 0, nullptr, 0.0f, 1.0f,
+                             ImVec2(240.0f * scale, 80.0f * scale));
+        for (int b = 0; b < analysis::kFeatureBands; ++b)
+            ImGui::Text("from %5.0f Hz  %4.1f%%", analysis::kFeatureBandStarts[static_cast<size_t>(b)],
+                        100.0 * s.balance[static_cast<size_t>(b)]);
+        ImGui::EndTooltip();
+    }
+}
+
 } // namespace
 
 void DevPanel::drawSectionEditor(const library::SongEntry& song)
@@ -444,11 +471,13 @@ void DevPanel::drawSectionEditor(const library::SongEntry& song)
     ImGui::TextDisabled("%s%s", song.detectedSections ? song.detectedSections->modelVersion.c_str() : "",
                         song.overrides.sections.empty() ? "" : ", fixed by hand");
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
-    if (ImGui::BeginTable("section list", 5, flags)) {
+    // Per stem: the section's energy in dB (hover for its frequency balance).
+    if (ImGui::BeginTable("section list", 5 + static_cast<int>(song.stems.size()), flags)) {
         ImGui::TableSetupColumn("Bars");
         ImGui::TableSetupColumn("Time");
         ImGui::TableSetupColumn("Label");
         ImGui::TableSetupColumn("Key");
+        for (const auto& stem : song.stems) ImGui::TableSetupColumn(stem.type.c_str());
         ImGui::TableSetupColumn("Fix");
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < song.sections.size(); ++i) {
@@ -472,6 +501,10 @@ void DevPanel::drawSectionEditor(const library::SongEntry& song)
             }
             ImGui::TableNextColumn();
             if (s.key) ImGui::Text("%s%s", analysis::keyName(*s.key).c_str(), s.keyConfidence < 0.3f ? "?" : "");
+            for (const auto& stem : song.stems) {
+                ImGui::TableNextColumn();
+                featureCell(stem, s.start, s.end);
+            }
             ImGui::TableNextColumn();
             if (i > 0) {  // move this section's start (the boundary before it) by a bar
                 ImGui::BeginDisabled(starts[i] - 1 <= starts[i - 1]);
@@ -503,6 +536,17 @@ void DevPanel::drawSectionEditor(const library::SongEntry& song)
                 ImGui::SetItemTooltip("Join with the next section (keeps this label)");
             }
             ImGui::PopID();
+        }
+        // The whole song, to compare the sections with.
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("whole song");
+        ImGui::TableNextColumn();
+        for (const auto& stem : song.stems) {
+            ImGui::TableNextColumn();
+            featureCell(stem, 0.0, song.durationSeconds);
         }
         ImGui::EndTable();
     }

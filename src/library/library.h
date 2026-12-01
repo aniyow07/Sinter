@@ -8,6 +8,8 @@
 //                 analyze: beats, key and sections, for every song that lacks them or has them from an
 //                 older model (also songs imported before they existed), from the song's file,
 //                 or from its stems if the file is gone
+//                 measure: each stem's loudness and features (analysis/features.h), where missing
+//                 or from an older feature version
 //
 // Threads:
 //   UI thread      - import(), update(), songs(), stemPath()
@@ -35,6 +37,9 @@ struct Stems;
 }
 
 namespace sinter::library {
+
+// True if the stem has loudness and features of the current version (else the worker measures it).
+bool stemMeasured(const StemRecord& stem);
 
 // A section on the song's bar grid (its beats with the manual fixes applied).
 struct SongSection {
@@ -161,8 +166,9 @@ private:
     // Finds beats and key where they are missing or outdated, saves them, and puts them in `e`.
     // `audio`: the decoded song, or nullptr to decode it only if something is missing.
     void ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio);
-    // Measures and saves the loudness of every stem of `e` that has none yet.
-    void ensureLoudness(LibraryDb& db, SongEntry& e);
+    // Measures and saves the loudness and features of every stem of `e` that lacks them (or has
+    // features of an older version); each stem file is decoded once for both.
+    void ensureStemMeasures(LibraryDb& db, SongEntry& e);
 
     Settings settings_;
 

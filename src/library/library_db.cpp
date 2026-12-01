@@ -99,6 +99,18 @@ const char* const kMigrations[] = {
         PRIMARY KEY (song_id, idx)
     );
     )sql",
+    // 8: stem features: energy in 8 bands every 0.5 s, one blob per stem
+    //    (little-endian: u32 frame count, f32 hop seconds, f32 power[frames * 8]); go with the stem
+    R"sql(
+    CREATE TABLE stem_features (
+        song_id          INTEGER NOT NULL,
+        type             TEXT    NOT NULL,
+        data             BLOB    NOT NULL,
+        model_version_id INTEGER NOT NULL REFERENCES model_versions (id),
+        PRIMARY KEY (song_id, type),
+        FOREIGN KEY (song_id, type) REFERENCES stems (song_id, type) ON DELETE CASCADE
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -215,6 +227,45 @@ BeatRecord unpackBeats(const std::vector<std::uint8_t>& data)
     std::memcpy(r.beats.data(), p, r.beats.size() * sizeof(double));
     std::memcpy(r.downbeats.data(), p + r.beats.size() * sizeof(double), r.downbeats.size() * sizeof(std::int32_t));
     return r;
+}
+
+// Feature blob (see migration 8).
+std::vector<std::uint8_t> packFeatures(const analysis::FeatureFrames& f)
+{
+    const auto frames = static_cast<std::uint32_t>(f.frames());
+    std::vector<std::uint8_t> out(sizeof frames + sizeof f.hopSeconds + f.power.size() * sizeof(float));
+    std::memcpy(out.data(), &frames, sizeof frames);
+    std::memcpy(out.data() + sizeof frames, &f.hopSeconds, sizeof f.hopSeconds);
+    std::memcpy(out.data() + sizeof frames + sizeof f.hopSeconds, f.power.data(), f.power.size() * sizeof(float));
+    return out;
+}
+
+analysis::FeatureFrames unpackFeatures(const std::vector<std::uint8_t>& data)
+{
+    std::uint32_t frames = 0;
+    analysis::FeatureFrames f;
+    const size_t header = sizeof frames + sizeof f.hopSeconds;
+    if (data.size() < header) throw std::runtime_error("library database: damaged features");
+    std::memcpy(&frames, data.data(), sizeof frames);
+    std::memcpy(&f.hopSeconds, data.data() + sizeof frames, sizeof f.hopSeconds);
+    const size_t values = static_cast<size_t>(frames) * analysis::kFeatureBands;
+    if (data.size() != header + values * sizeof(float)) throw std::runtime_error("library database: damaged features");
+    f.power.resize(values);
+    std::memcpy(f.power.data(), data.data() + header, values * sizeof(float));
+    return f;
+}
+
+// Inserts or replaces one stem's features (inside the caller's transaction).
+void saveFeatures(sqlite3* db, std::int64_t songId, const std::string& type, const analysis::FeatureFrames& features)
+{
+    if (features.power.size() % analysis::kFeatureBands != 0)
+        throw std::invalid_argument("library database: features are not whole frames");
+    const std::int64_t versionId = modelVersionId(db, features.version);
+    Statement s(db, R"sql(
+        INSERT INTO stem_features (song_id, type, data, model_version_id) VALUES (?, ?, ?, ?)
+        ON CONFLICT (song_id, type) DO UPDATE SET data = excluded.data, model_version_id = excluded.model_version_id)sql");
+    s.bind(1, songId).bind(2, type).bind(3, packFeatures(features)).bind(4, versionId);
+    s.step();
 }
 
 const char* const kSongColumns = "id, hash, path, file_size, file_time, title, duration";
@@ -343,6 +394,7 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
             if (stem.loudness) insert.bind(6, *stem.loudness);
             else insert.bindNull(6);
             insert.step();
+            if (stem.features) saveFeatures(impl_->db, songId, stem.type, *stem.features);
         }
         exec(impl_->db, "COMMIT");
     } catch (...) {
@@ -354,14 +406,20 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
 std::vector<StemRecord> LibraryDb::stems(std::int64_t songId) const
 {
     Statement s(impl_->db, R"sql(
-        SELECT stems.type, stems.file, stems.gain, model_versions.name, stems.loudness
+        SELECT stems.type, stems.file, stems.gain, model_versions.name, stems.loudness, stem_features.data, fv.name
         FROM stems JOIN model_versions ON model_versions.id = stems.model_version_id
+        LEFT JOIN stem_features ON stem_features.song_id = stems.song_id AND stem_features.type = stems.type
+        LEFT JOIN model_versions AS fv ON fv.id = stem_features.model_version_id
         WHERE stems.song_id = ? ORDER BY stems.rowid)sql");
     s.bind(1, songId);
     std::vector<StemRecord> result;
     while (s.step()) {
         result.push_back({s.text(0), s.text(1), static_cast<float>(s.real(2)), s.text(3)});
         if (!s.isNull(4)) result.back().loudness = s.real(4);
+        if (!s.isNull(5)) {
+            result.back().features = unpackFeatures(s.blob(5));
+            result.back().features->version = s.text(6);
+        }
     }
     return result;
 }
@@ -371,6 +429,18 @@ void LibraryDb::setStemLoudness(std::int64_t songId, const std::string& type, do
     Statement s(impl_->db, "UPDATE stems SET loudness = ? WHERE song_id = ? AND type = ?");
     s.bind(1, loudness).bind(2, songId).bind(3, type);
     s.step();
+}
+
+void LibraryDb::setStemFeatures(std::int64_t songId, const std::string& type, const analysis::FeatureFrames& features)
+{
+    exec(impl_->db, "BEGIN");
+    try {
+        saveFeatures(impl_->db, songId, type, features);
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 void LibraryDb::setBeats(std::int64_t songId, const BeatRecord& beats)

@@ -1,6 +1,7 @@
 #include "library/library.h"
 
 #include "analysis/beat_model.h"
+#include "analysis/features.h"
 #include "analysis/key_model.h"
 #include "analysis/section_model.h"
 #include "audio/audio_file.h"
@@ -254,8 +255,7 @@ void Library::work()
                 e.fromCache = true;
                 e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
                 if (e.state == SongEntry::State::Failed) e.error = "stems missing or outdated: import the song again";
-                const bool unmeasured = std::any_of(e.stems.begin(), e.stems.end(),
-                                                    [](const StemRecord& s) { return !s.loudness; });
+                const bool unmeasured = !std::all_of(e.stems.begin(), e.stems.end(), stemMeasured);
                 if ((!loadAnalysis(*db, e) || unmeasured) && e.state == SongEntry::State::Ready)
                     needAnalysis.push_back(e);
                 send(e);
@@ -264,11 +264,11 @@ void Library::work()
             dbError = e.what();
         }
     }
-    // Songs imported before beats or keys existed (or with older models) get them now.
+    // Songs imported before beats, keys or features existed (or with older models) get them now.
     for (auto& e : needAnalysis) {
         if (stop_) break;
         ensureAnalysis(*db, e, nullptr);
-        ensureLoudness(*db, e);
+        ensureStemMeasures(*db, e);
         e.state = SongEntry::State::Ready;
         send(e);
     }
@@ -327,7 +327,7 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
             e.stems = std::move(stems);
             e.fromCache = fromCache;
             ensureAnalysis(*db, e, audio);
-            ensureLoudness(*db, e);
+            ensureStemMeasures(*db, e);
             e.state = SongEntry::State::Ready;
             send(e);
         };
@@ -427,19 +427,35 @@ void Library::findSectionKeys(std::vector<SectionRecord>& sections, const AudioD
     }
 }
 
-void Library::ensureLoudness(LibraryDb& db, SongEntry& e)
+bool stemMeasured(const StemRecord& stem)
+{
+    return stem.loudness && stem.features && stem.features->version == analysis::kFeatureVersion;
+}
+
+void Library::ensureStemMeasures(LibraryDb& db, SongEntry& e)
 {
     for (auto& stem : e.stems) {
-        if (stem.loudness || stop_) continue;
+        if (stemMeasured(stem) || stop_) continue;
         DecodeResult decoded = decodeAudioFile(utf8(stemPath(stem)));
         if (!decoded.audio) continue;  // tried again next start
-        const auto lufs = dsp::integratedLoudness(decoded.audio->channels, decoded.audio->sampleRate);
-        // The file was saved quieter by `gain` if it would clip: measure what is played.
-        stem.loudness = lufs ? *lufs + 20.0 * std::log10(static_cast<double>(stem.gain)) : kSilentLoudness;
-        try {
-            db.setStemLoudness(e.songId, stem.type, *stem.loudness);
-        } catch (const std::exception&) {
-            // Kept in the entry for this session; measured again next start.
+        const AudioData& audio = *decoded.audio;
+        // Each result is saved and kept in the entry; if saving fails it is measured again next start.
+        if (!stem.loudness) {
+            const auto lufs = dsp::integratedLoudness(audio.channels, audio.sampleRate);
+            // The file was saved quieter by `gain` if it would clip: measure what is played.
+            stem.loudness = lufs ? *lufs + 20.0 * std::log10(static_cast<double>(stem.gain)) : kSilentLoudness;
+            try {
+                db.setStemLoudness(e.songId, stem.type, *stem.loudness);
+            } catch (const std::exception&) {
+            }
+        }
+        if (!stem.features || stem.features->version != analysis::kFeatureVersion) {
+            // Of the file as saved: summarize() applies the stem's gain.
+            stem.features = analysis::measureFeatures(audio.channels, audio.sampleRate);
+            try {
+                db.setStemFeatures(e.songId, stem.type, *stem.features);
+            } catch (const std::exception&) {
+            }
         }
     }
 }

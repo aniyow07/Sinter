@@ -14,5 +14,5 @@ sinter_configure_target(sinter_library)
 
 target_link_libraries(sinter_library
   PUBLIC  sinter_common sinter_audio sinter_separation
-  PRIVATE sinter_analysis
+  PUBLIC  sinter_analysis  # library_db.h: analysis::FeatureFrames
   PRIVATE SQLite::SQLite3 sinter_juce)  # juce_cryptography: SHA-256
