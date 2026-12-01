@@ -144,7 +144,8 @@ def song_logits(audio: np.ndarray, nets: Networks, s: Settings,
         counts[first:last] += 1
         length += last - first
         start_s += s.window_seconds
-    return boundary[:length] / counts[:length], function[:length] / counts[:length, None]
+    counts = np.maximum(counts[:length], 1)  # a frame no window reached stays 0 (infer.py: 0 / 0 = NaN)
+    return boundary[:length] / counts, function[:length] / counts[:, None]
 
 
 # --- post-processing ---------------------------------------------------------------------------

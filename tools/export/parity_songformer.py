@@ -9,6 +9,7 @@
 2. Sections: every song in data/songs/, whole, through songformer_host.py with ONNX on the GPU,
    against the Step 0 PyTorch results (data/reports/songformer-sections.json): the same labels,
    and every boundary within one head frame (0.12 s). Also time per song and peak GPU memory.
+   Writes golden data for the C++ tests to data/golden/sections/<song>/ (unless --no-golden).
 
 Report: data/reports/parity-songformer.md.
 """
@@ -37,6 +38,7 @@ MODELS = REPO / "models"
 SONGS = REPO / "data" / "songs"
 STEP0 = REPO / "data" / "reports" / "songformer-sections.json"
 REPORT = REPO / "data" / "reports" / "parity-songformer.md"
+GOLDEN = REPO / "data" / "golden" / "sections"
 FRAME = 1.0 / 8.333
 
 
@@ -167,7 +169,19 @@ def network_parity(audio: np.ndarray, meta: dict, s: host.Settings, lines: list[
     return ok
 
 
-def section_parity(meta: dict, s: host.Settings, lines: list[str]) -> bool:
+def save_golden(name: str, audio: np.ndarray, boundary: np.ndarray, function: np.ndarray,
+                sections: list[host.Section]) -> None:
+    """Golden data for the C++ tests (tests/analysis/test_section_finder.cpp): the song as the
+    networks get it, the head logits, and the sections."""
+    folder = GOLDEN / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for file, array in (("mono24k", audio), ("boundary_logits", boundary), ("label_logits", function)):
+        np.ascontiguousarray(array, dtype="<f4").tofile(folder / f"{file}.f32")
+    (folder / "sections.txt").write_text("".join(f"{x.start!r} {x.end!r} {x.label}
+" for x in sections))
+
+
+def section_parity(meta: dict, s: host.Settings, lines: list[str], golden: bool) -> bool:
     ok = True
     step0 = json.loads(STEP0.read_text(encoding="utf-8"))
     lines += ["## Sections", "", "Whole songs, ONNX on the GPU, against the Step 0 PyTorch run (GPU). "
@@ -183,8 +197,11 @@ def section_parity(meta: dict, s: host.Settings, lines: list[str]) -> bool:
         audio, _ = librosa.load(str(song), sr=s.sample_rate)  # as infer.py: mono, soxr_hq
         with GpuMemory() as mem:
             start = time.perf_counter()
-            got = host.find_sections(audio.astype(np.float32), nets, s)
+            boundary, function = host.song_logits(audio.astype(np.float32), nets, s)
+            got = host.sections_from_logits(boundary, function, s)
             seconds = time.perf_counter() - start
+        if golden:
+            save_golden(song.stem, audio, boundary, function, got)
         detail = ""
         if expected is None:
             verdict, shift = "no Step 0 result", float("nan")
@@ -214,6 +231,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=30.0)
     parser.add_argument("--skip-networks", action="store_true")
     parser.add_argument("--skip-sections", action="store_true")
+    parser.add_argument("--no-golden", action="store_true", help="do not write data/golden/sections/")
     args = parser.parse_args()
 
     ort.preload_dlls()  # CUDA / cuDNN DLLs that came with PyTorch
@@ -229,7 +247,7 @@ def main() -> int:
         lines.append("")
         ok &= network_parity(audio.astype(np.float32), meta, s, lines)
     if not args.skip_sections:
-        ok &= section_parity(meta, s, lines)
+        ok &= section_parity(meta, s, lines, golden=not args.no_golden)
     lines.append(f"**Result: {'PASS' if ok else 'FAIL'}**")
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -1,4 +1,4 @@
-# sinter_analysis: musical analysis of a song (beats and Beat 1, key and tuning; sections later).
+# sinter_analysis: musical analysis of a song (beats and Beat 1, key and tuning, sections).
 # Background threads only. Uses the ONNX model wrapper and STFT from sinter_separation.
 
 add_library(sinter_analysis STATIC
@@ -9,7 +9,11 @@ add_library(sinter_analysis STATIC
   key_detector.cpp
   key_detector.h
   key_model.cpp
-  key_model.h)
+  key_model.h
+  section_finder.cpp
+  section_finder.h
+  section_model.cpp
+  section_model.h)
 sinter_configure_target(sinter_analysis)
 
 target_link_libraries(sinter_analysis

@@ -2,7 +2,9 @@
 
 #include <onnxruntime_cxx_api.h>
 
+#include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace sinter::separation {
 
@@ -25,14 +27,25 @@ Ort::SessionOptions baseOptions()
     return options;
 }
 
-Ort::Session createSession(const std::filesystem::path& path, bool gpu)
+// TF32 off: full fp32 matmuls, so GPU stems match the CPU reference (-77..-88 dB).
+const std::unordered_map<std::string, std::string> kCudaOptions = {{"device_id", "0"}, {"use_tf32", "0"}};
+// Sessions on the shared pool: also cuDNN kernels by heuristic, no maximum-size scratch buffer.
+const std::unordered_map<std::string, std::string> kPooledCudaOptions = {
+    {"device_id", "0"}, {"use_tf32", "0"}, {"cudnn_conv_algo_search", "HEURISTIC"}, {"cudnn_conv_use_max_workspace", "0"}};
+
+Ort::MemoryInfo gpuMemoryInfo() { return Ort::MemoryInfo("Cuda", OrtArenaAllocator, 0, OrtMemTypeDefault); }
+
+std::mutex poolMutex;
+bool poolActive = false;
+
+Ort::Session createSession(const std::filesystem::path& path, bool gpu, bool pooled)
 {
     Ort::SessionOptions options = baseOptions();
     if (gpu) {
         Ort::CUDAProviderOptions cuda;
-        // TF32 off: full fp32 matmuls, so GPU stems match the CPU reference (-77..-88 dB).
-        cuda.Update({{"device_id", "0"}, {"use_tf32", "0"}});
+        cuda.Update(pooled ? kPooledCudaOptions : kCudaOptions);
         options.AppendExecutionProvider_CUDA_V2(*cuda);
+        if (pooled) options.AddConfigEntry("session.use_env_allocators", "1");
     }
     return Ort::Session(environment(), path.c_str(), options);
 }
@@ -52,6 +65,30 @@ std::vector<std::string> names(const Ort::Session& session, bool inputs)
 
 }  // namespace
 
+SharedGpuPool::SharedGpuPool()
+{
+    std::lock_guard lock(poolMutex);
+    if (poolActive) throw std::runtime_error("SharedGpuPool: one pool at a time");
+    try {
+        // kSameAsRequested (1): the pool grows by what is asked for, not in powers of two.
+        const Ort::ArenaCfg arena(std::unordered_map<std::string, size_t>{{"arena_extend_strategy", 1}});
+        environment().CreateAndRegisterAllocatorV2("CUDAExecutionProvider", gpuMemoryInfo(), kPooledCudaOptions, arena);
+    } catch (const Ort::Exception& e) {
+        throw std::runtime_error(std::string("SharedGpuPool: ") + e.what());
+    }
+    poolActive = true;
+}
+
+SharedGpuPool::~SharedGpuPool()
+{
+    std::lock_guard lock(poolMutex);
+    try {
+        environment().UnregisterAllocator(gpuMemoryInfo());
+    } catch (const Ort::Exception&) {
+    }
+    poolActive = false;
+}
+
 struct OnnxModel::Impl {
     Ort::Session session{nullptr};
     Device device = Device::Cpu;
@@ -61,7 +98,8 @@ struct OnnxModel::Impl {
 };
 
 std::unique_ptr<OnnxModel> OnnxModel::open(const std::filesystem::path& path,
-                                           DevicePreference preference, std::string& error)
+                                           DevicePreference preference, std::string& error,
+                                           const SharedGpuPool* pool)
 {
     error.clear();
     if (!std::filesystem::exists(path)) {
@@ -71,7 +109,7 @@ std::unique_ptr<OnnxModel> OnnxModel::open(const std::filesystem::path& path,
     auto impl = std::make_unique<Impl>();
     if (preference == DevicePreference::Auto) {
         try {
-            impl->session = createSession(path, true);
+            impl->session = createSession(path, true, pool != nullptr);
             impl->device = Device::Gpu;
         } catch (const Ort::Exception& e) {
             impl->gpuError = e.what();
@@ -79,7 +117,7 @@ std::unique_ptr<OnnxModel> OnnxModel::open(const std::filesystem::path& path,
     }
     if (impl->device != Device::Gpu) {
         try {
-            impl->session = createSession(path, false);
+            impl->session = createSession(path, false, false);
             impl->device = Device::Cpu;
         } catch (const Ort::Exception& e) {
             error = e.what();

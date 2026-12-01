@@ -5,6 +5,7 @@ add_executable(sinter_tests
   test_main.cpp
   analysis/test_beat_tracker.cpp
   analysis/test_key_detector.cpp
+  analysis/test_section_finder.cpp
   common/test_audio_ring.cpp
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
