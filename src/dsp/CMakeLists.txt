@@ -5,6 +5,9 @@ add_library(sinter_dsp STATIC
   beat_warp.cpp
   beat_warp.h
   key_shift.h
+  limiter.cpp
+  limiter.h
+  low_cut.h
   linear_ramp.h
   stretcher.cpp
   stretcher.h)

@@ -86,3 +86,14 @@ TEST_CASE("clean beats: jitter is smoothed, a slow tempo change is followed")
     CHECK(worstJump < 0.05);  // raw beats jump by ~25% from beat to beat
     CHECK(cleaned.beats[20] == doctest::Approx(beats[20]).epsilon(0.02));
 }
+
+TEST_CASE("stretch quality: clean within 20%, audible to 40%, heavy beyond")
+{
+    CHECK(stretchQuality(1.0) == StretchQuality::Clean);
+    CHECK(stretchQuality(1.2) == StretchQuality::Clean);
+    CHECK(stretchQuality(0.8) == StretchQuality::Clean);
+    CHECK(stretchQuality(1.38) == StretchQuality::Audible);
+    CHECK(stretchQuality(0.75) == StretchQuality::Audible);
+    CHECK(stretchQuality(1.5) == StretchQuality::Heavy);
+    CHECK(stretchQuality(0.55) == StretchQuality::Heavy);
+}

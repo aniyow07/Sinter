@@ -9,15 +9,17 @@ add_executable(sinter_tests
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
   dsp/test_beat_warp.cpp
+  dsp/test_limiter.cpp
   dsp/test_linear_ramp.cpp
   dsp/test_stretcher.cpp
   audio/test_audio_file.cpp
-  audio/test_locked_player.cpp
+  audio/test_mixer.cpp
   audio/test_part_renderer.cpp
   audio/test_player.cpp
   audio/test_device_playback.cpp
   library/test_library.cpp
   library/test_library_db.cpp
+  library/test_overrides.cpp
   library/test_stem_cache.cpp
   separation/test_onnx_model.cpp
   separation/test_stft.cpp

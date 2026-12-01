@@ -16,6 +16,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
+#include <cstdio>
+#include <optional>
 #include <utility>
 
 namespace sinter {
@@ -52,9 +55,9 @@ std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
 
 } // namespace
 
-DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, LockedPlayer& locked,
+DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
                    std::string audioError)
-    : window_(window), audio_(audio), tone_(tone), player_(player), locked_(locked), audioError_(std::move(audioError)),
+    : window_(window), audio_(audio), tone_(tone), player_(player), mixer_(mixer), audioError_(std::move(audioError)),
       library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), kRepo / "models"))
 {
     tone_.setVolume(toneVolume_);
@@ -80,7 +83,7 @@ void DevPanel::draw()
         ImGui::Separator();
         drawLibrary();
         ImGui::Separator();
-        drawLock();
+        drawMixer();
         ImGui::Separator();
         drawTone();
         ImGui::Separator();
@@ -178,11 +181,39 @@ void DevPanel::drawLibrary()
             break;
         }
         ImGui::TableNextColumn();
+        const ImVec4 fixedColor{0.5f, 0.8f, 1.0f, 1.0f};  // values changed by a manual fix
         if (song.beats) {
             const double bpm = analysis::medianBpm(song.beats->beats);
-            ImGui::Text("%.1f BPM", bpm);
-            ImGui::SetItemTooltip("%zu beats, %zu Beat 1s (%s)", song.beats->beats.size(), song.beats->downbeats.size(),
-                                  song.beats->modelVersion.c_str());
+            const bool fixed = song.overrides.beatOneShift != 0 || song.overrides.tempoScale != 0;
+            if (fixed) ImGui::TextColored(fixedColor, "%.1f BPM", bpm);
+            else ImGui::Text("%.1f BPM", bpm);
+            ImGui::SetItemTooltip("%zu beats, %zu Beat 1s (%s)%s", song.beats->beats.size(), song.beats->downbeats.size(),
+                                  song.beats->modelVersion.c_str(), fixed ? "\nfixed by hand (blue)" : "");
+            // Manual fixes: Beat 1 a beat earlier / later, double / half tempo, back to as detected.
+            library::Overrides o = song.overrides;
+            bool changed = false;
+            ImGui::SameLine();
+            if (ImGui::SmallButton("<1")) { --o.beatOneShift; changed = true; }
+            ImGui::SetItemTooltip("Beat 1 one beat earlier");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("1>")) { ++o.beatOneShift; changed = true; }
+            ImGui::SetItemTooltip("Beat 1 one beat later");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(o.tempoScale >= 1);
+            if (ImGui::SmallButton("x2")) { ++o.tempoScale; changed = true; }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Double tempo: a beat between every two beats");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(o.tempoScale <= -1);
+            if (ImGui::SmallButton("/2")) { --o.tempoScale; changed = true; }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Half tempo: every other beat, keeping Beat 1");
+            if (!song.overrides.empty()) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("reset")) { o = {}; changed = true; }
+                ImGui::SetItemTooltip("Undo all manual fixes (beats and key): back to what the analysis found");
+            }
+            if (changed) library_.setOverrides(song.ticket, o);
         } else if (!song.beatError.empty()) {
             ImGui::TextColored(kErrorColor, "failed");
             ImGui::SetItemTooltip("%s", song.beatError.c_str());
@@ -190,16 +221,38 @@ void DevPanel::drawLibrary()
         ImGui::TableNextColumn();
         if (song.key) {
             const auto& k = *song.key;
-            if (k.confidence < 0.3f) ImGui::TextDisabled("%s?", analysis::keyName(k.key).c_str());
-            else ImGui::TextUnformatted(analysis::keyName(k.key).c_str());
+            // The key is a drop-down: pick another key to fix a wrong guess.
+            const bool keyFixed = song.overrides.key.has_value();
+            const std::string keyLabel = analysis::keyName(k.key) + (!keyFixed && k.confidence < 0.3f ? "?" : "");
+            ImGui::PushStyleColor(ImGuiCol_Text, keyFixed ? fixedColor
+                                                 : k.confidence < 0.3f ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
+                                                                       : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            ImGui::SetNextItemWidth(120.0f * ImGui::GetStyle().FontScaleDpi);
+            const bool open = ImGui::BeginCombo("##key", keyLabel.c_str(), ImGuiComboFlags_HeightLarge);
+            ImGui::PopStyleColor();
+            if (open) {
+                library::Overrides o = song.overrides;
+                const int detected = song.detectedKey ? song.detectedKey->key : -1;
+                if (ImGui::Selectable(("as detected (" + analysis::keyName(detected) + ")").c_str(), !keyFixed)) {
+                    o.key.reset();
+                    library_.setOverrides(song.ticket, o);
+                }
+                for (int i = 0; i < 24; ++i)
+                    if (ImGui::Selectable(analysis::keyName(i).c_str(), keyFixed && k.key == i)) {
+                        o.key = i;
+                        library_.setOverrides(song.ticket, o);
+                    }
+                ImGui::EndCombo();
+            }
             // Runner-up keys
             std::array<int, 24> order{};
             for (int i = 0; i < 24; ++i) order[static_cast<size_t>(i)] = i;
             std::sort(order.begin(), order.end(), [&](int a, int b) {
                 return k.probabilities[static_cast<size_t>(a)] > k.probabilities[static_cast<size_t>(b)];
             });
-            ImGui::SetItemTooltip("%.0f%% sure (2nd: %s %.0f%%, 3rd: %s %.0f%%)\ntuning %+.0f cents from A440\n%s",
-                                  100.0 * k.confidence, analysis::keyName(order[1]).c_str(),
+            ImGui::SetItemTooltip("%s%.0f%% sure (2nd: %s %.0f%%, 3rd: %s %.0f%%)\ntuning %+.0f cents from A440\n%s",
+                                  keyFixed ? "fixed by hand (blue); the analysis was " : "",
+                                  100.0 * (song.detectedKey ? song.detectedKey->confidence : k.confidence), analysis::keyName(order[1]).c_str(),
                                   100.0 * k.probabilities[static_cast<size_t>(order[1])],
                                   analysis::keyName(order[2]).c_str(),
                                   100.0 * k.probabilities[static_cast<size_t>(order[2])], k.tuningCents,
@@ -263,6 +316,35 @@ LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& pa
 }
 
 // Decodes a file into a part locked to the master grid (background thread; throws on failure).
+// White, orange or red: how a part's stretch will sound.
+ImVec4 stretchColor(dsp::StretchQuality q)
+{
+    switch (q) {
+    case dsp::StretchQuality::Clean:   return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    case dsp::StretchQuality::Audible: return {1.0f, 0.7f, 0.25f, 1.0f};
+    case dsp::StretchQuality::Heavy:   break;
+    }
+    return {1.0f, 0.35f, 0.35f, 1.0f};
+}
+
+const char* stretchHint(dsp::StretchQuality q)
+{
+    switch (q) {
+    case dsp::StretchQuality::Clean:   return "clean";
+    case dsp::StretchQuality::Audible: return "audible: usually fine for drums and bass, vocals sound processed";
+    case dsp::StretchQuality::Heavy:   break;
+    }
+    return "heavy: likely to sound processed";
+}
+
+struct SlotRequest {  // what the loader needs for one slot
+    std::string path;
+    float gain = 1.0f;
+    library::BeatRecord beats;
+    double perMaster = 1.0;
+    double transpose = 0.0;
+};
+
 PartSource lockedPart(const std::string& path, float gain, const library::BeatRecord& beats, double perMaster,
                       double transpose)
 {
@@ -280,19 +362,22 @@ PartSource lockedPart(const std::string& path, float gain, const library::BeatRe
 
 } // namespace
 
-void DevPanel::drawLock()
+void DevPanel::drawMixer()
 {
     using State = library::SongEntry::State;
-    ImGui::TextDisabled("Lock test");
+    ImGui::TextDisabled("Mixer");
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
-    ImGui::SetItemTooltip("Plays a stem of one song at another song's tempo and key, with clicks on the master grid.\n"
-                          "Starts one bar early: four count-in clicks, then the loud click is Beat 1 of both songs.");
+    ImGui::SetItemTooltip("Three slots, each a stem from any song, locked to the master song's tempo and key.\n"
+                          "Starts one bar early: four count-in clicks, then the loud click is Beat 1 of every song.\n"
+                          "Colours show how much a song must stretch: white within 20%%, orange 20-40%%, red beyond.\n"
+                          "While playing, changing a slot swaps it in at the next bar line.");
 
     std::vector<const library::SongEntry*> ready;
     for (const auto& song : library_.songs())
-        if (song.state == State::Ready && song.beats && song.beats->beats.size() >= 2) ready.push_back(&song);
-    if (ready.size() < 1) {
+        if (song.state == State::Ready && song.beats && song.beats->beats.size() >= 2 && !song.stems.empty())
+            ready.push_back(&song);
+    if (ready.empty()) {
         ImGui::TextUnformatted("Import a song first (needs stems and beats).");
         return;
     }
@@ -301,77 +386,173 @@ void DevPanel::drawLock()
             if (song->ticket == ticket) return song;
         return nullptr;
     };
-    auto songCombo = [&](const char* label, std::int64_t& ticket) {
-        const auto* chosen = find(ticket);
-        ImGui::SetNextItemWidth(260.0f * ImGui::GetStyle().FontScaleDpi);
-        if (ImGui::BeginCombo(label, chosen ? chosen->title.c_str() : "choose...")) {
-            for (const auto* song : ready)
-                if (ImGui::Selectable(song->title.c_str(), song == chosen)) ticket = song->ticket;
+    const float comboWidth = 260.0f * ImGui::GetStyle().FontScaleDpi;
+
+    // Master song.
+    const auto* master = find(mixMaster_);
+    const bool playing = mixer_.playing();
+    ImGui::SetNextItemWidth(comboWidth);
+    ImGui::BeginDisabled(playing);
+    if (ImGui::BeginCombo("master song (tempo, key)", master ? master->title.c_str() : "choose...")) {
+        for (const auto* song : ready)
+            if (ImGui::Selectable(song->title.c_str(), song == master)) mixMaster_ = song->ticket;
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (playing) ImGui::SetItemTooltip("Stop to change the master song.");
+    master = find(mixMaster_);
+
+    // Slots.
+    bool anySlot = false;
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        auto& slot = mixSlots_[static_cast<size_t>(s)];
+        ImGui::PushID(s);
+        const auto* song = find(slot.ticket);
+        if (!song) slot.ticket = 0;
+        ImGui::Text("Slot %d", s + 1);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(comboWidth);
+        ImGui::BeginDisabled(!master);
+        if (ImGui::BeginCombo("##song", song ? song->title.c_str() : "(empty)")) {
+            if (ImGui::Selectable("(empty)", !song)) slot.ticket = 0;
+            for (const auto* candidate : ready) {
+                const double stretch = master ? lockPlan(*master, *candidate).stretch : 1.0;
+                const auto quality = dsp::stretchQuality(stretch);
+                ImGui::PushStyleColor(ImGuiCol_Text, stretchColor(quality));
+                if (ImGui::Selectable(candidate->title.c_str(), candidate == song)) slot.ticket = candidate->ticket;
+                ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("stretch x%.2f: %s", stretch, stretchHint(quality));
+            }
             ImGui::EndCombo();
         }
-    };
-    songCombo("master song (tempo, key)", lockMaster_);
-    songCombo("part song", lockPart_);
-    const auto* master = find(lockMaster_);
-    const auto* part = find(lockPart_);
-    if (part) {
-        lockStem_ = std::clamp(lockStem_, 0, std::max(0, static_cast<int>(part->stems.size()) - 1));
-        for (int i = 0; i < static_cast<int>(part->stems.size()); ++i) {
-            if (i > 0) ImGui::SameLine();
-            ImGui::RadioButton(part->stems[static_cast<size_t>(i)].type.c_str(), &lockStem_, i);
-        }
-    }
-    ImGui::Checkbox("with the master's mix", &lockWithMix_);
-    ImGui::SameLine();
-    ImGui::Checkbox("clicks", &lockClicks_);
-
-    if (master && part && !part->stems.empty()) {
-        const LockPlan plan = lockPlan(*master, *part);
-        ImGui::Text("%.1f BPM -> %.1f BPM%s (stretch x%.3f), key %s -> %s: %+d semitones (%+.2f with tuning)",
-                    plan.partBpm, plan.masterBpm,
-                    plan.perMaster == 0.5 ? " half time" : plan.perMaster == 2.0 ? " double time" : "", plan.stretch,
-                    part->key ? analysis::keyName(part->key->key).c_str() : "?",
-                    master->key ? analysis::keyName(master->key->key).c_str() : "?", plan.keyShift, plan.transpose);
-
-        const bool loading = lockLoading_.valid();
-        ImGui::BeginDisabled(loading);
-        if (ImGui::Button(loading ? "loading..." : "Play locked")) {
-            lockError_.clear();
-            const auto& stem = part->stems[static_cast<size_t>(lockStem_)];
-            lockLoading_ = std::async(std::launch::async,
-                [plan, clicks = lockClicks_, withMix = lockWithMix_, stemPath = utf8(library_.stemPath(stem)),
-                 stemGain = stem.gain, partBeats = *part->beats, masterPath = master->path, masterBeats = *master->beats] {
-                    LockedPlayer::Setup setup;
-                    setup.masterBpm = plan.masterBpm;
-                    setup.clicks = clicks;
-                    setup.parts.push_back(lockedPart(stemPath, stemGain, partBeats, plan.perMaster, plan.transpose));
-                    if (withMix) setup.parts.push_back(lockedPart(masterPath, 0.5f, masterBeats, 1.0, 0.0));
-                    return setup;
-                });
-        }
         ImGui::EndDisabled();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Stop##locked")) locked_.stop();
+        song = find(slot.ticket);
+        if (song) {
+            anySlot = true;
+            slot.stem = std::clamp(slot.stem, 0, static_cast<int>(song->stems.size()) - 1);
+            for (int i = 0; i < static_cast<int>(song->stems.size()); ++i) {
+                ImGui::SameLine();
+                ImGui::RadioButton(song->stems[static_cast<size_t>(i)].type.c_str(), &slot.stem, i);
+            }
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(120.0f * ImGui::GetStyle().FontScaleDpi);
+        if (ImGui::SliderFloat("##gain", &slot.gain, 0.0f, 1.5f, "gain %.2f")) mixer_.setGain(s, slot.gain);
+        ImGui::SameLine();
+        if (ImGui::Checkbox("mute", &slot.mute)) mixer_.setMute(s, slot.mute);
 
-    if (lockLoading_.valid() && lockLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        // Swap while playing: load the new choice, then hand it to the mixer for the next bar.
+        const std::int64_t wantTicket = song ? song->ticket : 0;
+        const int wantStem = song ? slot.stem : -1;
+        if (playing && master && !slot.swapLoading.valid() &&
+            (wantTicket != slot.playingTicket || wantStem != slot.playingStem)) {
+            slot.playingTicket = wantTicket;
+            slot.playingStem = wantStem;
+            std::optional<SlotRequest> request;
+            if (song) {
+                const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
+                const LockPlan plan = lockPlan(*master, *song);
+                request = SlotRequest{utf8(library_.stemPath(stem)), stem.gain, *song->beats, plan.perMaster, plan.transpose};
+            }
+            slot.swapLoading = std::async(std::launch::async, [request]() -> std::optional<PartSource> {
+                if (!request) return std::nullopt;
+                return lockedPart(request->path, request->gain, request->beats, request->perMaster, request->transpose);
+            });
+        }
+        if (slot.swapLoading.valid() && slot.swapLoading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                mixer_.swap(s, slot.swapLoading.get());
+            } catch (const std::exception& e) {
+                mixError_ = e.what();
+            }
+        }
+        const double swapBeat = mixer_.pendingSwapBeat(s);
+        if (slot.swapLoading.valid()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("loading swap...");
+        } else if (!std::isnan(swapBeat)) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "swap at bar %d", static_cast<int>(swapBeat) / 4 + 1);
+        }
+        if (song && master) {
+            const LockPlan plan = lockPlan(*master, *song);
+            ImGui::TextColored(stretchColor(dsp::stretchQuality(plan.stretch)),
+                               "        %.1f -> %.1f BPM%s (x%.3f), %s -> %s: %+d semitones (%+.2f with tuning)",
+                               plan.partBpm, plan.masterBpm,
+                               plan.perMaster == 0.5 ? " half time" : plan.perMaster == 2.0 ? " double time" : "",
+                                plan.stretch, song->key ? analysis::keyName(song->key->key).c_str() : "?",
+                                master->key ? analysis::keyName(master->key->key).c_str() : "?", plan.keyShift,
+                                plan.transpose);
+        }
+        ImGui::PopID();
+    }
+
+    // Transport.
+    const bool loading = mixLoading_.valid();
+    ImGui::BeginDisabled(loading || !master || !anySlot);
+    if (ImGui::Button(loading ? "loading...###mixerPlay" : "Play###mixerPlay")) {  // the song player has a "Play" too
+        mixError_.clear();
+        std::array<std::optional<SlotRequest>, Mixer::kSlots> requests;
+        for (int s = 0; s < Mixer::kSlots; ++s) {
+            const auto& slot = mixSlots_[static_cast<size_t>(s)];
+            const auto* song = find(slot.ticket);
+            if (!song) continue;
+            const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
+            const LockPlan plan = lockPlan(*master, *song);
+            requests[static_cast<size_t>(s)] =
+                SlotRequest{utf8(library_.stemPath(stem)), stem.gain, *song->beats, plan.perMaster, plan.transpose};
+        }
+        for (int s = 0; s < Mixer::kSlots; ++s) {  // what this start plays, so later changes become swaps
+            auto& slot = mixSlots_[static_cast<size_t>(s)];
+            const bool filled = requests[static_cast<size_t>(s)].has_value();
+            slot.playingTicket = filled ? slot.ticket : 0;
+            slot.playingStem = filled ? slot.stem : -1;
+        }
+        mixLoading_ = std::async(std::launch::async, [requests, bpm = analysis::medianBpm(master->beats->beats)] {
+            Mixer::Setup setup;
+            setup.masterBpm = bpm;
+            for (size_t s = 0; s < requests.size(); ++s)
+                if (const auto& r = requests[s])
+                    setup.slots[s] = lockedPart(r->path, r->gain, r->beats, r->perMaster, r->transpose);
+            return setup;
+        });
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Stop##mixer")) mixer_.stop();
+    ImGui::SameLine();
+    if (ImGui::Checkbox("clicks##mixer", &mixClicks_)) mixer_.setClicks(mixClicks_);
+
+    if (mixLoading_.valid() && mixLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             player_.pause();  // one thing at a time
-            locked_.start(lockLoading_.get());
+            mixer_.start(mixLoading_.get());
         } catch (const std::exception& e) {
-            lockError_ = e.what();
+            mixError_ = e.what();
         }
     }
-    const auto status = locked_.status();
+
+    // Position, meter, limiter.
+    const auto status = mixer_.status();
+    const float dt = ImGui::GetIO().DeltaTime;
+    meterPeak_ = std::max(status.peak, meterPeak_ * std::pow(0.05f, dt));  // falls 26 dB per second
+    const float reductionDb = -20.0f * std::log10(std::max(status.limiterGain, 1e-6f));
+    meterReduction_ = std::max(reductionDb, meterReduction_ - 10.0f * dt);  // the light fades out slowly
     if (status.playing) {
-        const double beat = status.masterBeat;
-        const auto whole = static_cast<long long>(std::floor(beat));
+        const auto whole = static_cast<long long>(std::floor(status.masterBeat));
         ImGui::SameLine();
         ImGui::Text("bar %lld beat %lld%s", whole >= 0 ? whole / 4 + 1 : 0LL, ((whole % 4) + 4) % 4 + 1,
                     whole < 0 ? " (count-in)" : "");
     }
+    const float peakDb = 20.0f * std::log10(std::max(meterPeak_, 1e-6f));
+    char label[32];
+    std::snprintf(label, sizeof(label), "%.1f dBFS", peakDb);
+    ImGui::ProgressBar(std::clamp((peakDb + 60.0f) / 60.0f, 0.0f, 1.0f), ImVec2(comboWidth, 0.0f), label);
+    ImGui::SameLine();
+    if (meterReduction_ > 0.1f) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "limiting %.1f dB", meterReduction_);
+    else ImGui::TextDisabled("limiter idle");
     if (status.underruns > 0) ImGui::TextColored(kErrorColor, "%d underruns (the worker fell behind)", status.underruns);
-    if (!lockError_.empty()) ImGui::TextColored(kErrorColor, "%s", lockError_.c_str());
+    if (!mixError_.empty()) ImGui::TextColored(kErrorColor, "%s", mixError_.c_str());
 }
 
 void DevPanel::openImportDialog()

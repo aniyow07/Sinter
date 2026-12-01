@@ -53,6 +53,10 @@ struct SongEntry {
     std::string beatError;            // why `beats` is missing
     std::optional<KeyRecord> key;     // when Ready (nullopt if key detection failed or is off)
     std::string keyError;             // why `key` is missing
+    // `beats` and `key` above have the manual fixes applied; these are what the analysis found.
+    Overrides overrides;
+    std::optional<BeatRecord> detectedBeats;
+    std::optional<KeyRecord> detectedKey;
 };
 
 class Library {
@@ -99,6 +103,8 @@ public:
     // Applies what the worker reported since the last call. Call once per UI frame.
     void update();
     const std::vector<SongEntry>& songs() const { return songs_; }
+    // Sets a song's manual fixes (by ticket): applied to its entry at once, saved in the background.
+    void setOverrides(std::int64_t ticket, const Overrides& overrides);
     // Absolute path of one of a song's stem files.
     std::filesystem::path stemPath(const StemRecord& stem) const;
     // True while the worker has queued or running imports.
@@ -107,7 +113,9 @@ public:
 private:
     struct Request {
         std::int64_t ticket = 0;
-        std::string path;
+        std::string path;                    // import this file, or:
+        std::int64_t songId = 0;             // save these fixes for this song
+        std::optional<Overrides> overrides;
     };
     struct Event {
         SongEntry entry;

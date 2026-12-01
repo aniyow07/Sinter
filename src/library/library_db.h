@@ -47,9 +47,19 @@ struct KeyRecord {
     std::string modelVersion;               // which key detector produced it
 };
 
+// Manual fixes to a song's analysis (see library/overrides.h for how they apply).
+struct Overrides {
+    std::int32_t beatOneShift = 0;    // Beat 1 moved this many beats later (earlier if negative)
+    std::int32_t tempoScale = 0;      // +1: twice the beats (x2), -1: half (/2), 0: as detected
+    std::optional<std::int32_t> key;  // replaces the detected key (class 0..23)
+
+    bool empty() const { return beatOneShift == 0 && tempoScale == 0 && !key; }
+    bool operator==(const Overrides&) const = default;
+};
+
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 3;
+    static constexpr int kSchemaVersion = 4;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -78,6 +88,10 @@ public:
     // Replaces a song's key; nullopt if it has none yet.
     void setKey(std::int64_t songId, const KeyRecord& key);
     std::optional<KeyRecord> key(std::int64_t songId) const;
+
+    // Replaces a song's manual fixes (empty: removes them). Kept when beats or key are found again.
+    void setOverrides(std::int64_t songId, const Overrides& overrides);
+    Overrides overrides(std::int64_t songId) const;  // empty if none
 
     // Throws std::runtime_error on database errors (methods above too).
 

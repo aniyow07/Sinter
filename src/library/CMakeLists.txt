@@ -6,6 +6,8 @@ add_library(sinter_library STATIC
   library.h
   library_db.cpp
   library_db.h
+  overrides.cpp
+  overrides.h
   stem_cache.cpp
   stem_cache.h)
 sinter_configure_target(sinter_library)

@@ -6,8 +6,8 @@ add_library(sinter_audio STATIC
   audio_file.h
   audio_output.cpp
   audio_output.h
-  locked_player.cpp
-  locked_player.h
+  mixer.cpp
+  mixer.h
   part_renderer.cpp
   part_renderer.h
   player.cpp
@@ -20,3 +20,6 @@ sinter_configure_target(sinter_audio)
 target_link_libraries(sinter_audio
   PUBLIC  sinter_common sinter_dsp
   PRIVATE sinter_juce)  # JUCE modules and their settings: cmake/Dependencies.cmake
+if(WIN32)
+  target_link_libraries(sinter_audio PRIVATE avrt)  # "Pro Audio" thread priority for the render worker
+endif()

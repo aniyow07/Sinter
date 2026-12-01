@@ -275,3 +275,55 @@ TEST_CASE("Library finds the key with the beats, and again only for a new key mo
         CHECK(splits == 1);
     }
 }
+
+TEST_CASE("Library keeps manual fixes across a restart and a new analysis")
+{
+    test::TempDir dir("library_overrides");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100 * 4)});
+    std::atomic<int> splits{0}, beatCalls{0}, keyCalls{0};
+    Overrides fixes;
+    fixes.beatOneShift = 1;
+    fixes.tempoScale = -1;
+    fixes.key = 0;
+
+    {
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1", fakeKey(keyCalls), "key/1"});
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE(e.beats);
+        CHECK(e.beats->beats.size() == 8);  // 4 s at a beat every 0.5 s
+        library.setOverrides(e.ticket, fixes);
+        // Applied at once: /2 keeps 0, 1, 2, 3 s; Beat 1 (0 s, 2 s) moves one beat later.
+        CHECK(e.beats->beats == std::vector<double>{0.0, 1.0, 2.0, 3.0});
+        CHECK(e.beats->downbeats == std::vector<std::int32_t>{1, 3});
+        CHECK(e.key->key == 0);
+        CHECK(e.detectedKey->key == 19);
+        waitIdle(library);  // saved
+    }
+    for (const char* beatModel : {"fake/1", "fake/2"}) {  // a restart, then a new beat model
+        INFO(beatModel);
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), beatModel, fakeKey(keyCalls), "key/1"});
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        CHECK(e.overrides == fixes);
+        REQUIRE(e.beats);
+        CHECK(e.beats->modelVersion == beatModel);
+        CHECK(e.beats->downbeats == std::vector<std::int32_t>{1, 3});
+        CHECK(e.key->key == 0);
+    }
+    CHECK(beatCalls == 2);  // found again for the new model, fixes kept
+    {  // Reset: back to what was detected.
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2", fakeKey(keyCalls), "key/1"});
+        waitIdle(library);
+        library.setOverrides(library.songs()[0].ticket, Overrides{});
+        waitIdle(library);
+    }
+    Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2", fakeKey(keyCalls), "key/1"});
+    waitIdle(library);
+    CHECK(library.songs()[0].overrides.empty());
+    CHECK(library.songs()[0].key->key == 19);
+    CHECK(library.songs()[0].beats->beats.size() == 8);
+}

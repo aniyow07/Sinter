@@ -3,9 +3,10 @@
 // DevPanel: the temporary test-bench panel used while building Step 1
 // (tone, song player, device info, debug buttons). The real UI replaces it later.
 
-#include "audio/locked_player.h"
+#include "audio/mixer.h"
 #include "library/library.h"
 
+#include <array>
 #include <future>
 
 #include <mutex>
@@ -22,7 +23,7 @@ class ToneGenerator;
 
 class DevPanel {
 public:
-    DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, LockedPlayer& locked,
+    DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
              std::string audioError);
 
     // Main thread, once per frame between ImGui::NewFrame() and ImGui::Render().
@@ -31,7 +32,7 @@ public:
 private:
     void drawPlayer();
     void drawLibrary();
-    void drawLock();
+    void drawMixer();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
     void drawTone();
@@ -43,21 +44,32 @@ private:
     AudioOutput& audio_;
     ToneGenerator& tone_;
     Player& player_;
-    LockedPlayer& locked_;
+    Mixer& mixer_;
     std::string audioError_;
 
     library::Library library_; // songs + cached stems; imports run on its worker thread
 
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
-    // Lock test: a stem of one song played at another song's tempo and key.
-    std::int64_t lockMaster_ = 0;  // song tickets (0 = none chosen)
-    std::int64_t lockPart_ = 0;
-    int lockStem_ = 0;             // index into the part song's stems
-    bool lockWithMix_ = true;      // also play the master song's mix (on the grid, unshifted)
-    bool lockClicks_ = true;
-    std::future<LockedPlayer::Setup> lockLoading_;  // decoding the stems
-    std::string lockError_;
+    // Mixer: three slots, each a stem of any song, locked to the master song's tempo and key.
+    struct MixSlot {
+        std::int64_t ticket = 0;  // song (0 = empty)
+        int stem = 0;             // index into the song's stems
+        float gain = 1.0f;
+        bool mute = false;
+        // What the mixer has (or is loading) for this slot; a different choice while playing
+        // loads it and swaps it in at the next bar line.
+        std::int64_t playingTicket = 0;
+        int playingStem = -1;
+        std::future<std::optional<PartSource>> swapLoading;
+    };
+    std::int64_t mixMaster_ = 0;  // song ticket (0 = none chosen)
+    std::array<MixSlot, Mixer::kSlots> mixSlots_{};
+    bool mixClicks_ = true;
+    std::future<Mixer::Setup> mixLoading_;  // decoding the stems
+    std::string mixError_;
+    float meterPeak_ = 0.0f;       // output peak, falling slowly
+    float meterReduction_ = 0.0f;  // limiter gain reduction (dB), held briefly
 
     bool toneOn_ = false;
     float toneVolume_ = 0.2f;

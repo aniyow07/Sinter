@@ -1,0 +1,53 @@
+#include "library/overrides.h"
+
+#include <algorithm>
+
+namespace sinter::library {
+
+BeatRecord applyBeatFixes(const BeatRecord& detected, const Overrides& fixes)
+{
+    BeatRecord r = detected;
+    const auto count = static_cast<std::int32_t>(r.beats.size());
+    if (fixes.tempoScale > 0 && count >= 2) {  // x2
+        std::vector<double> beats;
+        beats.reserve(r.beats.size() * 2);
+        for (std::int32_t i = 0; i < count; ++i) {
+            beats.push_back(r.beats[static_cast<size_t>(i)]);
+            if (i + 1 < count) beats.push_back(0.5 * (r.beats[static_cast<size_t>(i)] + r.beats[static_cast<size_t>(i) + 1]));
+        }
+        r.beats = std::move(beats);
+        for (auto& d : r.downbeats) d *= 2;
+    } else if (fixes.tempoScale < 0 && count >= 2) {  // /2
+        const std::int32_t parity = r.downbeats.empty() ? 0 : r.downbeats.front() % 2;
+        std::vector<double> beats;
+        for (std::int32_t i = parity; i < count; i += 2) beats.push_back(r.beats[static_cast<size_t>(i)]);
+        std::vector<std::int32_t> downbeats;
+        for (const auto d : r.downbeats)
+            if (d % 2 == parity) downbeats.push_back((d - parity) / 2);
+        r.beats = std::move(beats);
+        r.downbeats = std::move(downbeats);
+    }
+    if (fixes.beatOneShift != 0 && !r.beats.empty()) {
+        if (r.downbeats.empty()) r.downbeats.push_back(0);
+        const auto size = static_cast<std::int32_t>(r.beats.size());
+        std::vector<std::int32_t> moved;
+        for (const auto d : r.downbeats) {
+            const std::int32_t to = d + fixes.beatOneShift;
+            if (to >= 0 && to < size) moved.push_back(to);
+        }
+        r.downbeats = std::move(moved);
+    }
+    return r;
+}
+
+KeyRecord applyKeyFix(const KeyRecord& detected, const Overrides& fixes)
+{
+    KeyRecord r = detected;
+    if (fixes.key && *fixes.key >= 0 && *fixes.key < 24) {
+        r.key = *fixes.key;
+        r.confidence = 1.0f;
+    }
+    return r;
+}
+
+}  // namespace sinter::library

@@ -3,7 +3,7 @@
 
 #include "app/dev_panel.h"
 #include "audio/audio_output.h"
-#include "audio/locked_player.h"
+#include "audio/mixer.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
 
@@ -63,12 +63,12 @@ int main(int, char**)
     // Sources must outlive the AudioOutput that plays them, so they are declared first.
     sinter::ToneGenerator tone;
     sinter::Player player;
-    sinter::LockedPlayer locked;
+    sinter::Mixer mixer;
     sinter::AudioOutput audio;
     audio.addSource(tone);
     audio.addSource(player);
-    audio.addSource(locked);
-    sinter::DevPanel panel(window, audio, tone, player, locked, audio.open());
+    audio.addSource(mixer);
+    sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
 
     bool done = false;
     while (!done) {

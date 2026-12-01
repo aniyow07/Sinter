@@ -58,6 +58,15 @@ const char* const kMigrations[] = {
         model_version_id INTEGER NOT NULL REFERENCES model_versions (id)
     );
     )sql",
+    // 4: manual fixes, one row per song with any (role reassignments come with flexible slots)
+    R"sql(
+    CREATE TABLE user_overrides (
+        song_id        INTEGER PRIMARY KEY REFERENCES songs (id) ON DELETE CASCADE,
+        beat_one_shift INTEGER NOT NULL,
+        tempo_scale    INTEGER NOT NULL,
+        key            INTEGER
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -94,6 +103,8 @@ public:
         return false;
     }
 
+    Statement& bindNull(int i) { check(sqlite3_bind_null(stmt_, i)); return *this; }
+    bool isNull(int col) const { return sqlite3_column_type(stmt_, col) == SQLITE_NULL; }
     std::int64_t integer(int col) const { return sqlite3_column_int64(stmt_, col); }
     double real(int col) const { return sqlite3_column_double(stmt_, col); }
     std::string text(int col) const
@@ -391,6 +402,39 @@ std::optional<KeyRecord> LibraryDb::key(std::int64_t songId) const
     std::memcpy(r.probabilities.data(), probabilities.data(), sizeof r.probabilities);
     r.tuningCents = s.real(3);
     r.modelVersion = s.text(4);
+    return r;
+}
+
+void LibraryDb::setOverrides(std::int64_t songId, const Overrides& overrides)
+{
+    if (overrides.key && (*overrides.key < 0 || *overrides.key >= 24))
+        throw std::invalid_argument("library database: key out of range");
+    if (overrides.empty()) {
+        Statement s(impl_->db, "DELETE FROM user_overrides WHERE song_id = ?");
+        s.bind(1, songId);
+        s.step();
+        return;
+    }
+    Statement s(impl_->db, R"sql(
+        INSERT INTO user_overrides (song_id, beat_one_shift, tempo_scale, key) VALUES (?, ?, ?, ?)
+        ON CONFLICT (song_id) DO UPDATE SET beat_one_shift = excluded.beat_one_shift,
+            tempo_scale = excluded.tempo_scale, key = excluded.key)sql");
+    s.bind(1, songId).bind(2, static_cast<std::int64_t>(overrides.beatOneShift));
+    s.bind(3, static_cast<std::int64_t>(overrides.tempoScale));
+    if (overrides.key) s.bind(4, static_cast<std::int64_t>(*overrides.key));
+    else s.bindNull(4);
+    s.step();
+}
+
+Overrides LibraryDb::overrides(std::int64_t songId) const
+{
+    Statement s(impl_->db, "SELECT beat_one_shift, tempo_scale, key FROM user_overrides WHERE song_id = ?");
+    s.bind(1, songId);
+    Overrides r;
+    if (!s.step()) return r;
+    r.beatOneShift = static_cast<std::int32_t>(s.integer(0));
+    r.tempoScale = static_cast<std::int32_t>(s.integer(1));
+    if (!s.isNull(2)) r.key = static_cast<std::int32_t>(s.integer(2));
     return r;
 }
 

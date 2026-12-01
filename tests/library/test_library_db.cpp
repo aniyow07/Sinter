@@ -148,3 +148,30 @@ TEST_CASE("LibraryDb stores and replaces a song's key")
     k.key = 24;
     CHECK_THROWS(db->setKey(id, k));
 }
+
+TEST_CASE("LibraryDb stores, replaces and removes a song's manual fixes")
+{
+    sinter::test::TempDir dir("db_overrides");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    CHECK(db->overrides(id).empty());
+
+    Overrides o;
+    o.beatOneShift = -1;
+    o.tempoScale = 1;
+    o.key = 7;
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+
+    o.key.reset();  // NULL in the table
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+
+    db->setOverrides(id, Overrides{});  // reset: the row goes
+    CHECK(db->overrides(id).empty());
+
+    o.key = 24;
+    CHECK_THROWS(db->setOverrides(id, o));
+}

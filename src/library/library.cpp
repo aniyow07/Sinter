@@ -3,6 +3,7 @@
 #include "analysis/beat_model.h"
 #include "analysis/key_model.h"
 #include "audio/audio_file.h"
+#include "library/overrides.h"
 #include "library/stem_cache.h"
 #include "separation/stem_splitter.h"
 
@@ -16,6 +17,13 @@
 namespace sinter::library {
 
 namespace {
+
+// The entry's beats and key with its manual fixes applied.
+void applyFixes(SongEntry& e)
+{
+    e.beats = e.detectedBeats ? std::optional<BeatRecord>(applyBeatFixes(*e.detectedBeats, e.overrides)) : std::nullopt;
+    e.key = e.detectedKey ? std::optional<KeyRecord>(applyKeyFix(*e.detectedKey, e.overrides)) : std::nullopt;
+}
 
 std::filesystem::path fromUtf8(const std::string& s)
 {
@@ -127,6 +135,21 @@ bool Library::import(const std::string& utf8Path)
     return true;
 }
 
+void Library::setOverrides(std::int64_t ticket, const Overrides& overrides)
+{
+    auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == ticket; });
+    if (it == songs_.end() || it->songId == 0) return;
+    it->overrides = overrides;
+    applyFixes(*it);
+    Request request;
+    request.songId = it->songId;
+    request.overrides = overrides;
+    pending_.fetch_add(1);
+    while (!requests_.tryPush(std::move(request))) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    wake_.fetch_add(1);
+    wake_.notify_one();
+}
+
 void Library::update()
 {
     Event event;
@@ -214,7 +237,17 @@ void Library::work()
             wake_.wait(seen);
             continue;
         }
-        process(db.get(), dbError, request);
+        if (request.overrides) {
+            if (db) {
+                try {
+                    db->setOverrides(request.songId, *request.overrides);
+                } catch (const std::exception&) {
+                    // Kept for this session in the entry; lost on restart. Nothing else to do here.
+                }
+            }
+        } else {
+            process(db.get(), dbError, request);
+        }
         pending_.fetch_sub(1);
     }
 }
@@ -319,19 +352,21 @@ bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const
 {
     bool current = true;
     if (settings_.beats) {
-        e.beats = db.beats(e.songId);
-        if (!beatsCurrent(e.beats)) {
-            e.beats.reset();
+        e.detectedBeats = db.beats(e.songId);
+        if (!beatsCurrent(e.detectedBeats)) {
+            e.detectedBeats.reset();
             current = false;
         }
     }
     if (settings_.key) {
-        e.key = db.key(e.songId);
-        if (!keyCurrent(e.key)) {
-            e.key.reset();
+        e.detectedKey = db.key(e.songId);
+        if (!keyCurrent(e.detectedKey)) {
+            e.detectedKey.reset();
             current = false;
         }
     }
+    e.overrides = db.overrides(e.songId);
+    applyFixes(e);
     return current;
 }
 
@@ -371,31 +406,32 @@ void Library::ensureAnalysis(LibraryDb& db, SongEntry& e, const AudioData* audio
             audio = &loaded;
         }
     } catch (const std::exception& ex) {
-        if (settings_.beats && !e.beats) e.beatError = std::string("beats: ") + ex.what();
-        if (settings_.key && !e.key) e.keyError = std::string("key: ") + ex.what();
+        if (settings_.beats && !e.detectedBeats) e.beatError = std::string("beats: ") + ex.what();
+        if (settings_.key && !e.detectedKey) e.keyError = std::string("key: ") + ex.what();
         return;
     }
 
-    if (settings_.beats && !e.beats) {
+    if (settings_.beats && !e.detectedBeats) {
         try {
             BeatRecord found = settings_.beats(audio->channels, audio->sampleRate);
             found.modelVersion = settings_.beatModelVersion;
             db.setBeats(e.songId, found);
-            e.beats = std::move(found);
+            e.detectedBeats = std::move(found);
         } catch (const std::exception& ex) {
             e.beatError = std::string("beats: ") + ex.what();
         }
     }
-    if (settings_.key && !e.key) {
+    if (settings_.key && !e.detectedKey) {
         try {
             KeyRecord found = settings_.key(audio->channels, audio->sampleRate);
             found.modelVersion = settings_.keyModelVersion;
             db.setKey(e.songId, found);
-            e.key = std::move(found);
+            e.detectedKey = std::move(found);
         } catch (const std::exception& ex) {
             e.keyError = std::string("key: ") + ex.what();
         }
     }
+    applyFixes(e);
 }
 
 }  // namespace sinter::library

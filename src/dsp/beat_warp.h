@@ -59,4 +59,16 @@ double halfOrDoubleTime(double partBpm, double masterBpm);
 // How much the part is stretched: master BPM / (part BPM * sourceBeatsPerMasterBeat). 1 = none.
 double stretchRatio(double partBpm, double masterBpm, double sourceBeatsPerMasterBeat);
 
+// How a stretch will sound (docs/DESIGN.md, stretch limits). Nothing is blocked: the UI
+// colours parts by this so the user knows what to expect.
+//   Clean   - within 20% either way
+//   Audible - 20-40%: usually fine for drums and bass, vocals start to sound processed
+//   Heavy   - beyond 40%
+enum class StretchQuality { Clean, Audible, Heavy };
+inline StretchQuality stretchQuality(double ratio)
+{
+    const double off = ratio > 1.0 ? ratio - 1.0 : 1.0 - ratio;
+    return off <= 0.20 ? StretchQuality::Clean : off <= 0.40 ? StretchQuality::Audible : StretchQuality::Heavy;
+}
+
 }  // namespace sinter::dsp

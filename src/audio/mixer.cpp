@@ -1,0 +1,346 @@
+#include "audio/mixer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <stdexcept>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <avrt.h>
+#endif
+
+namespace sinter {
+
+namespace {
+
+constexpr int kBlock = 512;             // worker render block
+constexpr double kAheadSeconds = 0.10;  // how far the worker keeps ahead of playback
+constexpr double kFadeSeconds = 0.010;
+constexpr int kMaxDeviceBlock = 8192;
+
+// Raises the calling thread to the multimedia scheduler's "Pro Audio" class (Windows), so
+// other programs cannot starve the render worker. Undone when the object goes away.
+class ProAudioPriority {
+public:
+    ProAudioPriority()
+    {
+#ifdef _WIN32
+        DWORD task = 0;
+        handle_ = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+#endif
+    }
+    ~ProAudioPriority()
+    {
+#ifdef _WIN32
+        if (handle_) AvRevertMmThreadCharacteristics(handle_);
+#endif
+    }
+    ProAudioPriority(const ProAudioPriority&) = delete;
+    ProAudioPriority& operator=(const ProAudioPriority&) = delete;
+
+private:
+#ifdef _WIN32
+    HANDLE handle_ = nullptr;
+#endif
+};
+
+}  // namespace
+
+Mixer::Mixer()
+{
+    for (auto& ring : rings_) ring = std::make_unique<AudioRing>(1 << 15);  // 0.68 s at 48 kHz
+    for (auto& g : gains_) g.store(1.0f);
+    for (auto& m : mutes_) m.store(false);
+    for (auto* v : {&workLeft_, &workRight_, &swapLeft_, &swapRight_}) v->resize(kBlock);
+    for (auto& b : swapBeats_) b.store(std::nan(""));
+    for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_}) v->resize(kMaxDeviceBlock);
+}
+
+Mixer::~Mixer() { stop(); }
+
+void Mixer::start(Setup setup)
+{
+    stop();
+    const double rate = deviceRate_.load();
+    if (!(rate > 0.0)) throw std::logic_error("Mixer: prepare() first");
+    const double beatsPerFrame = setup.masterBpm / 60.0 / rate;
+    const double startBeat = -static_cast<double>(setup.beatsPerBar);  // one bar of count-in
+    for (int s = 0; s < kSlots; ++s) {
+        auto& slot = setup.slots[static_cast<size_t>(s)];
+        parts_[static_cast<size_t>(s)].reset();
+        if (!slot) continue;
+        parts_[static_cast<size_t>(s)] = std::make_unique<PartRenderer>(std::move(*slot), rate, kBlock);
+        parts_[static_cast<size_t>(s)]->start(startBeat, beatsPerFrame);
+    }
+    clicker_ = Clicker{setup.beatsPerBar, rate};
+    beatsPerBar_ = setup.beatsPerBar;
+    workerBeat_ = startBeat;
+    SwapRequest stale;
+    while (swaps_.tryPop(stale)) {}  // swaps sent after the last stop are dropped
+    for (int s = 0; s < kSlots; ++s) {
+        pending_[static_cast<size_t>(s)] = {};
+        swapBeats_[static_cast<size_t>(s)].store(std::nan(""));
+    }
+
+    // The worker is stopped and the audio thread only reads, so the write positions are stable.
+    for (int r = 0; r < kRings; ++r) startPositions_[static_cast<size_t>(r)].store(rings_[static_cast<size_t>(r)]->writePosition());
+    startBeat_.store(startBeat);
+    beatsPerFrame_.store(beatsPerFrame);
+    heardFrames_.store(0);
+    underruns_.store(0);
+    generation_.fetch_add(1, std::memory_order_release);
+    active_.store(true, std::memory_order_release);
+    quit_.store(false);
+    worker_ = std::thread([this] { workerLoop(); });
+}
+
+void Mixer::stop()
+{
+    active_.store(false, std::memory_order_release);
+    if (worker_.joinable()) {
+        quit_.store(true);
+        worker_.join();
+    }
+}
+
+void Mixer::setGain(int slot, float gain) noexcept
+{
+    if (slot >= 0 && slot < kSlots) gains_[static_cast<size_t>(slot)].store(std::max(0.0f, gain));
+}
+
+void Mixer::setMute(int slot, bool muted) noexcept
+{
+    if (slot >= 0 && slot < kSlots) mutes_[static_cast<size_t>(slot)].store(muted);
+}
+
+void Mixer::setClicks(bool on) noexcept { mutes_[kClickRing].store(!on); }
+
+void Mixer::setMasterGain(float gain) noexcept { masterGain_.store(std::max(0.0f, gain)); }
+
+bool Mixer::swap(int slot, std::optional<PartSource> part)
+{
+    if (slot < 0 || slot >= kSlots || !active_.load()) return false;
+    SwapRequest request{slot, nullptr};
+    if (part) request.part = std::make_unique<PartRenderer>(std::move(*part), deviceRate_.load(), kBlock);
+    return swaps_.tryPush(std::move(request));
+}
+
+double Mixer::pendingSwapBeat(int slot) const
+{
+    return slot >= 0 && slot < kSlots ? swapBeats_[static_cast<size_t>(slot)].load() : std::nan("");
+}
+
+double Mixer::masterBeat() const
+{
+    return startBeat_.load() + static_cast<double>(heardFrames_.load()) * beatsPerFrame_.load();
+}
+
+Mixer::Status Mixer::status()
+{
+    Status s;
+    s.playing = active_.load();
+    s.masterBeat = masterBeat();
+    s.underruns = underruns_.load();
+    s.peak = peak_.exchange(0.0f);
+    s.limiterGain = limiterGain_.exchange(1.0f);
+    return s;
+}
+
+void Mixer::workerLoop()
+{
+    const ProAudioPriority priority;
+    const double rate = deviceRate_.load();
+    const double beatsPerFrame = beatsPerFrame_.load();
+    const auto ahead = static_cast<int64_t>(kAheadSeconds * rate);
+    const double fadeBeats = kFadeSeconds * rate * beatsPerFrame;
+    // Every ring gets the same frames, so the click ring's fill stands for all of them.
+    AudioRing& lead = *rings_[kClickRing];
+    auto write = [&](AudioRing& ring) {
+        int written = 0;
+        while (written < kBlock && !quit_.load()) {  // the check below leaves room; this is a guard
+            written += ring.write(workLeft_.data() + written, workRight_.data() + written, kBlock - written);
+            if (written < kBlock) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    while (!quit_.load()) {
+        if (lead.available() >= ahead) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+        acceptSwaps(fadeBeats);
+        for (int s = 0; s < kSlots; ++s) {
+            renderSlot(s, fadeBeats);
+            write(*rings_[static_cast<size_t>(s)]);
+        }
+        std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
+        std::fill(workRight_.begin(), workRight_.end(), 0.0f);
+        clicker_.add(workLeft_.data(), workRight_.data(), kBlock, workerBeat_, beatsPerFrame);
+        workerBeat_ += kBlock * beatsPerFrame;
+        write(lead);  // last: once it has a block, every slot has it too
+    }
+}
+
+// Takes new swap requests: each lands on the first bar line the fade can still end on.
+void Mixer::acceptSwaps(double fadeBeats)
+{
+    SwapRequest request;
+    while (swaps_.tryPop(request)) {
+        auto& pending = pending_[static_cast<size_t>(request.slot)];
+        const double bar = std::ceil((workerBeat_ + fadeBeats) / beatsPerBar_) * beatsPerBar_;
+        pending.active = true;
+        pending.started = false;
+        pending.part = std::move(request.part);  // a swap still waiting is replaced (and freed here)
+        pending.fadeStart = bar - fadeBeats;
+        swapBeats_[static_cast<size_t>(request.slot)].store(bar);
+    }
+}
+
+// One block of a slot into workLeft_/workRight_, crossfading to a pending swap.
+void Mixer::renderSlot(int slot, double fadeBeats)
+{
+    const auto i = static_cast<size_t>(slot);
+    const double beatsPerFrame = beatsPerFrame_.load(std::memory_order_relaxed);
+    auto renderInto = [&](PartRenderer* part, std::vector<float>& left, std::vector<float>& right) {
+        if (part) {
+            float* out[] = {left.data(), right.data()};
+            part->render(out, kBlock);
+        } else {
+            std::fill(left.begin(), left.end(), 0.0f);
+            std::fill(right.begin(), right.end(), 0.0f);
+        }
+    };
+    renderInto(parts_[i].get(), workLeft_, workRight_);
+
+    auto& pending = pending_[i];
+    const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
+    if (!pending.active || blockEnd <= pending.fadeStart) return;
+    if (!pending.started) {  // the new part joins the grid at this block
+        if (pending.part) pending.part->start(workerBeat_, beatsPerFrame);
+        pending.started = true;
+    }
+    renderInto(pending.part.get(), swapLeft_, swapRight_);
+    for (size_t f = 0; f < kBlock; ++f) {
+        const double beat = workerBeat_ + static_cast<double>(f) * beatsPerFrame;
+        const auto w = static_cast<float>(std::clamp((beat - pending.fadeStart) / fadeBeats, 0.0, 1.0));
+        workLeft_[f] = workLeft_[f] * (1.0f - w) + swapLeft_[f] * w;
+        workRight_[f] = workRight_[f] * (1.0f - w) + swapRight_[f] * w;
+    }
+    if (blockEnd >= pending.fadeStart + fadeBeats) {  // done: the new part takes over
+        parts_[i] = std::move(pending.part);
+        pending = {};
+        swapBeats_[i].store(std::nan(""));
+    }
+}
+
+// The same sounds as Player's addClicks: Beat 1 a long loud 2 kHz beep, other beats a short 1 kHz tick.
+void Mixer::Clicker::add(float* left, float* right, int frames, double beatStart, double beatsPerFrame) noexcept
+{
+    constexpr double kTwoPi = 6.283185307179586;
+    const auto length = static_cast<int64_t>(0.12 * sampleRate);
+    double beat = std::ceil(beatStart - 1e-9);  // first whole beat at or after this block's first frame
+    auto nextClick = static_cast<int>(std::llround((beat - beatStart) / beatsPerFrame));
+    for (int i = 0; i < frames; ++i) {
+        if (i == nextClick) {
+            const auto whole = static_cast<int64_t>(beat);
+            beatOne = ((whole % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
+            age = 0;
+            beat += 1.0;
+            nextClick = static_cast<int>(std::llround((beat - beatStart) / beatsPerFrame));
+        }
+        if (age < 0) continue;
+        const double t = static_cast<double>(age) / sampleRate;
+        const double frequency = beatOne ? 2000.0 : 1000.0;
+        const double level = beatOne ? 0.8 : 0.2;
+        const double decay = beatOne ? 0.040 : 0.005;
+        const auto v = static_cast<float>(level * std::exp(-t / decay) * std::sin(kTwoPi * frequency * t));
+        left[i] += v;
+        right[i] += v;
+        if (++age >= length) age = -1;
+    }
+}
+
+void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
+{
+    deviceRate_.store(sampleRate);
+    for (auto& ramp : slotRamps_) {
+        ramp.prepare(sampleRate, kFadeSeconds);
+        ramp.reset(0.0f);
+    }
+    masterRamp_.prepare(sampleRate, kFadeSeconds);
+    masterRamp_.reset(0.0f);
+    lowCut_.prepare(sampleRate, 30.0);
+    limiter_.prepare(sampleRate);
+}
+
+void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
+{
+    const uint32_t generation = generation_.load(std::memory_order_acquire);
+    if (generation != seenGeneration_) {  // a new start(): drop what is left of the old one
+        seenGeneration_ = generation;
+        for (int r = 0; r < kRings; ++r)
+            rings_[static_cast<size_t>(r)]->skipTo(startPositions_[static_cast<size_t>(r)].load(std::memory_order_acquire));
+        primed_ = false;
+        masterRamp_.reset(0.0f);
+        for (int r = 0; r < kRings; ++r) {
+            const auto i = static_cast<size_t>(r);
+            slotRamps_[i].reset(mutes_[i].load() ? 0.0f : gains_[i].load());
+        }
+        lowCut_.reset();
+        limiter_.reset();
+    }
+    const bool active = active_.load(std::memory_order_acquire);
+    masterRamp_.setTarget(active ? masterGain_.load(std::memory_order_relaxed) : 0.0f);
+    if (!active && masterRamp_.isSettled() && masterRamp_.current() == 0.0f) {
+        for (auto& ring : rings_) ring->skipTo(ring->writePosition());  // discard what the stopped worker left
+        return;
+    }
+    // Read only what every ring has, so the slots never slip against each other.
+    int64_t available = rings_[0]->available();
+    for (const auto& ring : rings_) available = std::min(available, ring->available());
+    if (active && !primed_) {  // wait for the worker to get ahead before the first sound
+        if (available < static_cast<int64_t>(kAheadSeconds * 0.5 * deviceRate_.load(std::memory_order_relaxed))) return;
+        primed_ = true;
+    }
+    const int frames = static_cast<int>(std::min<int64_t>({available, numFrames, kMaxDeviceBlock}));
+    if (frames < numFrames && active) underruns_.fetch_add(1, std::memory_order_relaxed);
+    if (frames <= 0) return;
+
+    std::fill_n(busLeft_.begin(), frames, 0.0f);
+    std::fill_n(busRight_.begin(), frames, 0.0f);
+    for (int r = 0; r < kRings; ++r) {
+        const auto i = static_cast<size_t>(r);
+        rings_[i]->read(readLeft_.data(), readRight_.data(), frames);
+        auto& ramp = slotRamps_[i];
+        ramp.setTarget(mutes_[i].load(std::memory_order_relaxed) ? 0.0f : gains_[i].load(std::memory_order_relaxed));
+        for (int f = 0; f < frames; ++f) {
+            const float g = ramp.next();
+            busLeft_[static_cast<size_t>(f)] += readLeft_[static_cast<size_t>(f)] * g;
+            busRight_[static_cast<size_t>(f)] += readRight_[static_cast<size_t>(f)] * g;
+        }
+    }
+    for (int f = 0; f < frames; ++f) {
+        const float g = masterRamp_.next();
+        busLeft_[static_cast<size_t>(f)] *= g;
+        busRight_[static_cast<size_t>(f)] *= g;
+    }
+    float* bus[] = {busLeft_.data(), busRight_.data()};
+    lowCut_.process(bus, 2, frames);
+    limiter_.process(bus, 2, frames);
+
+    float peak = 0.0f;
+    for (int f = 0; f < frames; ++f) {
+        const auto i = static_cast<size_t>(f);
+        peak = std::max({peak, std::abs(busLeft_[i]), std::abs(busRight_[i])});
+        out[0][f] += busLeft_[i];
+        if (numChannels > 1) out[1][f] += busRight_[i];
+    }
+    heardFrames_.fetch_add(frames, std::memory_order_relaxed);
+    if (peak > peak_.load(std::memory_order_relaxed)) peak_.store(peak, std::memory_order_relaxed);
+    const float gain = limiter_.currentGain();
+    if (gain < limiterGain_.load(std::memory_order_relaxed)) limiterGain_.store(gain, std::memory_order_relaxed);
+}
+
+}  // namespace sinter
