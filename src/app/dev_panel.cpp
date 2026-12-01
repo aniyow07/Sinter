@@ -11,6 +11,7 @@
 #include "dsp/loudness.h"
 #include "library/fit_part.h"
 #include "library/overrides.h"
+#include "library/suggestions.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
 
@@ -599,6 +600,54 @@ void DevPanel::drawSlotFit(const library::SongEntry& master, int slotIndex)
                           100.0 * w.clash);
 }
 
+void DevPanel::drawSlotSuggestions(const library::SongEntry& master, int slotIndex)
+{
+    // The other unmuted, filled slots are the mix; their stems are not suggested again.
+    std::vector<library::PartRef> mix, playing;
+    std::string key = std::to_string(slotIndex) + "|" + std::to_string(master.ticket) + "|" +
+                      std::to_string(library_.songs().size());
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto& slot = mixSlots_[static_cast<size_t>(s)];
+        key += "|" + std::to_string(slot.ticket) + "," + std::to_string(slot.stem) + "," + std::to_string(slot.section) +
+               "," + (slot.mute ? "m" : "");
+        if (s == slotIndex || slot.ticket == 0) continue;
+        playing.push_back({slot.ticket, slot.stem, slot.section});
+        if (!slot.mute) mix.push_back(playing.back());
+    }
+    if (key != suggestionsFor_) {  // worked out again only when the mix changes
+        suggestions_ = library::suggest(library_.songs(), master, mix, playing, 5);
+        suggestionsFor_ = key;
+    }
+
+    ImGui::TextDisabled("Best parts for slot %d (fit with the master and the other unmuted slots)", slotIndex + 1);
+    if (suggestions_.empty()) ImGui::TextUnformatted("Nothing to suggest yet.");
+    for (size_t i = 0; i < suggestions_.size(); ++i) {
+        const auto& sug = suggestions_[i];
+        const library::SongEntry* song = nullptr;
+        for (const auto& e : library_.songs())
+            if (e.ticket == sug.part.ticket) song = &e;
+        if (!song || sug.part.stem >= static_cast<int>(song->stems.size())) continue;
+        std::string label = std::to_string(sug.score.total).substr(0, 4) + "  " + song->title + ": " +
+                            song->stems[static_cast<size_t>(sug.part.stem)].type;
+        if (sug.part.section >= 0 && sug.part.section < static_cast<int>(song->sections.size()))
+            label += ", " + sectionName(song->sections[static_cast<size_t>(sug.part.section)]);
+        else
+            label += ", whole song";
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Selectable(label.c_str())) {
+            auto& slot = mixSlots_[static_cast<size_t>(slotIndex)];
+            slot.ticket = sug.part.ticket;
+            slot.stem = sug.part.stem;
+            slot.section = sug.part.section;
+            ImGui::CloseCurrentPopup();
+        }
+        const auto& f = sug.score;
+        ImGui::SetItemTooltip("tempo %.2f  key %.2f  energy %.2f  clash %.2f\n(x%.2f stretch, %+d semitones)", f.tempo, f.key,
+                              f.energy, f.clash, f.stretch, f.keyShift);
+        ImGui::PopID();
+    }
+}
+
 void DevPanel::drawMixer()
 {
     using State = library::SongEntry::State;
@@ -694,6 +743,15 @@ void DevPanel::drawMixer()
         if (master && song) {
             ImGui::SameLine();
             drawSlotFit(*master, s);
+        }
+        if (master) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("suggest")) ImGui::OpenPopup("suggestions");
+            ImGui::SetItemTooltip("The library's best parts for this slot, by fit with the master and the other slots");
+            if (ImGui::BeginPopup("suggestions")) {
+                drawSlotSuggestions(*master, s);
+                ImGui::EndPopup();
+            }
         }
 
         // Swap while playing: load the new choice, then hand it to the mixer for the next bar.

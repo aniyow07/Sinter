@@ -5,6 +5,7 @@
 
 #include "audio/mixer.h"
 #include "library/library.h"
+#include "library/suggestions.h"
 #include "ui/library_map.h"
 
 #include <array>
@@ -36,6 +37,7 @@ private:
     void drawSectionEditor(const library::SongEntry& song);  // inside a popup
     void drawMixer();
     void drawSlotFit(const library::SongEntry& master, int slotIndex);  // "fit 0.82" + breakdown
+    void drawSlotSuggestions(const library::SongEntry& master, int slotIndex);  // inside a popup
     void drawRecorder();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
@@ -77,6 +79,8 @@ private:
     bool mixMatched_ = true;  // loudness matching (Mixer::setMatched)
     int mixPhraseBars_ = 4;   // section changes land every 4 or 8 bars (Mixer::setPhraseBars)
     std::future<Mixer::Setup> mixLoading_;  // decoding the stems
+    std::vector<library::Suggestion> suggestions_;  // for the open "suggest" popup
+    std::string suggestionsFor_;                    // the slot and mix they were worked out for
     std::string mixError_;
     float meterPeak_ = 0.0f;       // output peak, falling slowly
     float meterReduction_ = 0.0f;  // limiter gain reduction (dB), held briefly

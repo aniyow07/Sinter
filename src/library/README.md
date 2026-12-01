@@ -9,6 +9,7 @@ appear in this module's public headers.
 | `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections`, `section_sets` + `sections`, `stem_features`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
 | `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `stemsUsable`. |
 | `fit_part.h/.cpp` | `fitPart` / `fitMaster`: a song's stem and section (or whole song) as the fit score sees it: tempo and key with manual fixes, the stem's features over that range. |
+| `suggestions.h/.cpp` | `suggest`: the library's best parts for a mix by fit score, one per stem (its best section), stems already playing left out. |
 | `library.h/.cpp` | `Library`: import queue and worker. Known file -> ready without decoding; known audio -> ready; else split, save, record. Talks to the UI through SPSC queues and atomics. |
 
 Cache folder (default `%LOCALAPPDATA%\Sinter`): `library.db` and `stems/<hash>/{vocals,drums,bass,other}.flac`.

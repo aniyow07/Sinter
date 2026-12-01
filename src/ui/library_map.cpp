@@ -85,16 +85,18 @@ void LibraryMap::rebuild(const library::Library& library)
         dot.energyDb = songEnergy(song);
         if (grabbedPart && song.ticket != grabbed_) {
             const std::span<const analysis::FitPart> mix(&*grabbedPart, 1);
-            for (int stem = 0; stem < static_cast<int>(song.stems.size()); ++stem)
-                for (int section = -1; section < static_cast<int>(song.sections.size()); ++section) {
-                    const auto score = analysis::fitScore(library::fitPart(song, stem, section), master, mix);
+            for (int stem = 0; stem < static_cast<int>(song.stems.size()); ++stem) {
+                const auto parts = library::fitParts(song, stem);  // whole song, then each section
+                for (size_t i = 0; i < parts.size(); ++i) {
+                    const auto score = analysis::fitScore(parts[i], master, mix);
                     if (score.total > dot.bestFit) {
                         dot.bestFit = score.total;
                         dot.bestStem = stem;
-                        dot.bestSection = section;
+                        dot.bestSection = static_cast<int>(i) - 1;
                         dot.bestScore = score;
                     }
                 }
+            }
         }
         dots_[song.ticket] = dot;
     }

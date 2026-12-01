@@ -11,7 +11,9 @@ add_library(sinter_library STATIC
   overrides.cpp
   overrides.h
   stem_cache.cpp
-  stem_cache.h)
+  stem_cache.h
+  suggestions.cpp
+  suggestions.h)
 sinter_configure_target(sinter_library)
 
 target_link_libraries(sinter_library
