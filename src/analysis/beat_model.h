@@ -11,7 +11,7 @@
 namespace sinter::analysis {
 
 // Which model produced stored beats; change it when the model or the host code changes.
-inline constexpr const char* kBeatModelVersion = "beat_this_final0/1";
+inline constexpr const char* kBeatModelVersion = "beat_this_final0/2 + bar decoder";
 
 class BeatModel {
 public:

@@ -6,6 +6,8 @@
 //     logMel(x)                       STFT (1024, hop 441, /sqrt(1024)) -> |.| -> slaney mel 128 -> log1p(1000 x)
 //     1500-frame chunks               6-frame borders, last chunk aligned to the end
 //     network(chunk)                  ONNX: beat + downbeat logits per frame
+//     decodeBeats (beat_decoder.h)    sigmoid -> bar-pointer Viterbi, gaps, holes, sub-frame timing
+//   or, with decode = false (Beat This!'s own way, kept for the parity tests):
 //     pickPeaks                       local max within +-3 frames, logit > 0, adjacent peaks merged
 //     each Beat 1 moved to the nearest beat
 //
@@ -30,6 +32,7 @@ struct BeatConfig {
     double logMultiplier = 1000.0;
     int chunk = 1500;
     int border = 6;
+    bool decode = true;  // beats from the bar decoder (false: peak picking)
 
     double fps() const { return static_cast<double>(sampleRate) / hop; }  // 50
 };
@@ -60,6 +63,9 @@ void frameLogits(std::span<const float> spect, int frames, const BeatNetwork& ne
 std::vector<double> pickPeaks(std::span<const float> logits);
 
 Beats beatsFromLogits(std::span<const float> beat, std::span<const float> downbeat, const BeatConfig& config);
+
+// Logits -> probabilities -> the bar decoder (beat_decoder.h).
+Beats decodeFromLogits(std::span<const float> beat, std::span<const float> downbeat, const BeatConfig& config);
 
 // The whole chain on mono audio at config.sampleRate.
 Beats trackBeats(std::span<const float> mono, const BeatNetwork& network, const BeatConfig& config = {});

@@ -4,6 +4,7 @@
 add_library(sinter_analysis STATIC
   beat_model.cpp
   beat_model.h
+  beat_decoder.cpp
   beat_tracker.cpp
   beat_tracker.h
   key_detector.cpp

@@ -1,5 +1,7 @@
 #include "analysis/beat_tracker.h"
 
+#include "analysis/beat_decoder.h"
+
 #include "audio/audio_file.h"
 #include "separation/stft.h"
 
@@ -183,7 +185,20 @@ Beats trackBeats(std::span<const float> mono, const BeatNetwork& network, const 
     const int frames = static_cast<int>(spect.size() / static_cast<size_t>(c.mels));
     std::vector<float> beat, downbeat;
     frameLogits(spect, frames, network, c, beat, downbeat);
-    return beatsFromLogits(beat, downbeat, c);
+    return c.decode ? decodeFromLogits(beat, downbeat, c) : beatsFromLogits(beat, downbeat, c);
+}
+
+Beats decodeFromLogits(std::span<const float> beat, std::span<const float> downbeat, const BeatConfig& c)
+{
+    auto sigmoid = [](std::span<const float> x) {
+        std::vector<double> p(x.size());
+        for (size_t i = 0; i < x.size(); ++i) p[i] = 1.0 / (1.0 + std::exp(-static_cast<double>(x[i])));
+        return p;
+    };
+    DecoderConfig dc;
+    dc.fps = c.fps();
+    DecodedBeats d = decodeBeats(sigmoid(beat), sigmoid(downbeat), dc);
+    return Beats{std::move(d.beats), std::move(d.downbeats)};
 }
 
 std::vector<float> beatInput(const separation::Planar& channels, double sampleRate, const BeatConfig& c)

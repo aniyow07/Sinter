@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -26,6 +27,17 @@ std::vector<float> readF32(const fs::path& path)
     std::vector<float> data(fs::file_size(path) / sizeof(float));
     in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size() * sizeof(float)));
     return data;
+}
+
+std::vector<float> readF64AsF32(const fs::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE_MESSAGE(in.good(), "cannot read " << path.string());
+    std::vector<double> data(fs::file_size(path) / sizeof(double));
+    in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size() * sizeof(double)));
+    std::vector<float> out(data.size());
+    std::transform(data.begin(), data.end(), out.begin(), [](double x) { return static_cast<float>(x); });
+    return out;
 }
 
 double relativeDb(std::span<const float> got, std::span<const float> want)
@@ -146,7 +158,7 @@ TEST_CASE("golden: beats from the Python logits match")
     }
 }
 
-TEST_CASE("golden: whole chain with the ONNX network matches (GPU if possible)")
+TEST_CASE("golden: whole chain with the ONNX network and the bar decoder matches (GPU if possible)")
 {
     const fs::path models = repo() / "models";
     const auto songs = goldenSongs();
@@ -157,8 +169,13 @@ TEST_CASE("golden: whole chain with the ONNX network matches (GPU if possible)")
     BeatModel model(models);
     for (const auto& song : songs) {
         const auto mono = readF32(song / "mono22k.f32");
-        const auto wantBeats = readF32(song / "beats.f32");
-        const auto wantDowns = readF32(song / "downbeats.f32");
+        // Bar decoder output from tools/export/beat_decoder.py (float64).
+        if (!fs::exists(song / "decoded_beats.f64")) {
+            MESSAGE("skipped " << song.filename().string() << ": run tools/export/beat_decoder.py");
+            continue;
+        }
+        const auto wantBeats = readF64AsF32(song / "decoded_beats.f64");
+        const auto wantDowns = readF64AsF32(song / "decoded_downbeats.f64");
 
         const auto start = std::chrono::steady_clock::now();
         const Beats got = model.track(mono);
