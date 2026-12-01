@@ -13,6 +13,8 @@ add_library(sinter_audio STATIC
   player.cpp
   player.h
   realtime_source.h
+  recorder.cpp
+  recorder.h
   tone_generator.cpp
   tone_generator.h)
 sinter_configure_target(sinter_audio)

@@ -12,6 +12,7 @@ only, and never appears in this module's public headers.
 | `tone_generator.h/.cpp` | `ToneGenerator`: 440 Hz test tone. |
 | `part_renderer.h/.cpp` | `PartRenderer`: one stem on the master beat grid, stretched to the master tempo and shifted to the master key (Signalsmith Stretch, latency compensated). Render-ahead worker only. |
 | `mixer.h/.cpp` | `Mixer`: three slots (a stem from any song each) locked to the master tempo and key, plus a metronome. The render worker ("Pro Audio" priority) fills one `AudioRing` per slot about 100 ms ahead; the callback reads them in step, applies ramped faders and mutes, then low-cut and true-peak limiter. |
+| `recorder.h/.cpp` | `Recorder`: records what the mixer plays (the limited mix, metronome left out, optionally each slot) to WAV or FLAC. The callback only copies blocks into lock-free rings; a writer thread streams them to disk. Owned by `Mixer`. |
 
 To add a new sound source: implement `RealtimeSource`, then `AudioOutput::addSource()` it before `open()`.
 

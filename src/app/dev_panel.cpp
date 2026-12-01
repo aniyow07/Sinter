@@ -573,6 +573,60 @@ void DevPanel::drawMixer()
     else ImGui::TextDisabled("limiter idle");
     if (status.underruns > 0) ImGui::TextColored(kErrorColor, "%d underruns (the worker fell behind)", status.underruns);
     if (!mixError_.empty()) ImGui::TextColored(kErrorColor, "%s", mixError_.c_str());
+    drawRecorder();
+}
+
+void DevPanel::drawRecorder()
+{
+    Recorder& recorder = mixer_.recorder();
+    const auto status = recorder.status();
+    const auto folder = Recorder::defaultFolder();
+
+    if (status.recording) {
+        if (ImGui::Button("Stop recording")) recorder.stop();
+        ImGui::SameLine();
+        const bool blink = std::fmod(ImGui::GetTime(), 1.0) < 0.6;
+        ImGui::TextColored(blink ? kErrorColor : ImVec4(0.6f, 0.3f, 0.3f, 1.0f), "REC");
+        ImGui::SameLine();
+        ImGui::Text("%s%s", formatTime(status.seconds).c_str(),
+                    status.seconds == 0.0 ? (mixer_.playing() ? " (starts at the first sound)" : " (press Play)") : "");
+        if (status.droppedFrames > 0)
+            ImGui::TextColored(kErrorColor, "%lld frames lost: the disk fell behind", static_cast<long long>(status.droppedFrames));
+    } else {
+        ImGui::BeginDisabled(!(mixer_.sampleRate() > 0.0));
+        if (ImGui::Button("Record")) {
+            Recorder::Options options;
+            options.folder = folder;
+            options.format = recordFormat_ == 1 ? Recorder::Format::Flac : Recorder::Format::Wav;
+            options.stems = recordStems_;
+            recorder.start(options, mixer_.sampleRate());
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Records what the mixer plays, with every swap, fader and mute, until you press Stop recording.\n"
+                              "Clicks are left out, and so is the silence before the first sound.\n"
+                              "Stopping the mixer pauses the recording.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90.0f * ImGui::GetStyle().FontScaleDpi);
+        ImGui::Combo("##format", &recordFormat_, "WAV\0FLAC\0");
+        ImGui::SetItemTooltip("WAV: 32-bit float, exact.\nFLAC: 24-bit, lossless, about half the size.");
+        ImGui::SameLine();
+        ImGui::Checkbox("stems##record", &recordStems_);
+        ImGui::SetItemTooltip("Also one file per slot (32-bit float WAV), with its fader and mute moves,\n"
+                              "before the limiter. Line them up at 0 in any audio editor.");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open folder")) {
+        std::error_code ignored;
+        std::filesystem::create_directories(folder, ignored);
+        SDL_OpenURL(utf8(folder).c_str());
+    }
+    ImGui::SetItemTooltip("%s", utf8(folder).c_str());
+
+    if (!status.error.empty()) ImGui::TextColored(kErrorColor, "%s", status.error.c_str());
+    if (!status.recording && !status.lastFiles.empty()) {
+        ImGui::TextDisabled("Saved %s%s", utf8(status.lastFiles.front().filename()).c_str(),
+                            status.lastFiles.size() > 1 ? " + stems" : "");
+    }
 }
 
 void DevPanel::openImportDialog()

@@ -8,7 +8,8 @@
 //   render worker - stretches every slot (PartRenderer) about 100 ms ahead of playback into
 //                   one lock-free ring per slot (started by start(), "Pro Audio" priority)
 //   audio thread  - render(): reads the same frames from every ring, applies each slot's
-//                   fader and mute (ramped over 10 ms), sums, low-cut, limiter
+//                   fader and mute (ramped over 10 ms), sums, low-cut, limiter; the metronome
+//                   is added after the limiter (delayed to match it), so recordings leave it out
 //
 // Swaps: swap() hands a new part for a slot to the worker, which switches it at the next bar
 // line with a 10 ms crossfade that ends exactly on the bar (sample-accurate; the audio thread
@@ -19,6 +20,7 @@
 
 #include "audio/part_renderer.h"
 #include "audio/realtime_source.h"
+#include "audio/recorder.h"
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
 #include "dsp/limiter.h"
@@ -77,6 +79,9 @@ public:
     // Master beat where a requested swap of `slot` lands; NaN if none is pending.
     double pendingSwapBeat(int slot) const;
     Status status();             // resets the peak and limiter readings
+    // Records what the mixer plays (the limited mix without clicks, optionally each slot).
+    Recorder& recorder() noexcept { return recorder_; }
+    double sampleRate() const noexcept { return deviceRate_.load(); }
     double masterBeat() const;
     bool playing() const { return active_.load(); }   // the beat being heard now
 
@@ -148,7 +153,11 @@ private:
     dsp::LinearRamp masterRamp_;  // master gain times the start/stop fade
     dsp::LowCut lowCut_;
     dsp::Limiter limiter_;
-    std::vector<float> readLeft_, readRight_, busLeft_, busRight_;
+    std::vector<float> readLeft_, readRight_, busLeft_, busRight_, slotLeft_, slotRight_, masterGains_, clicks_;
+    std::vector<float> clickDelay_;  // the metronome, delayed by the limiter's latency
+    size_t clickDelayAt_ = 0;
+
+    Recorder recorder_{kSlots};
 };
 
 }  // namespace sinter

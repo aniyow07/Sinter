@@ -56,7 +56,8 @@ Mixer::Mixer()
     for (auto& m : mutes_) m.store(false);
     for (auto* v : {&workLeft_, &workRight_, &swapLeft_, &swapRight_}) v->resize(kBlock);
     for (auto& b : swapBeats_) b.store(std::nan(""));
-    for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_}) v->resize(kMaxDeviceBlock);
+    for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_, &slotLeft_, &slotRight_, &masterGains_, &clicks_})
+        v->resize(kMaxDeviceBlock);
 }
 
 Mixer::~Mixer() { stop(); }
@@ -296,6 +297,8 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
     masterRamp_.reset(0.0f);
     lowCut_.prepare(sampleRate, 30.0);
     limiter_.prepare(sampleRate);
+    clickDelay_.assign(static_cast<size_t>(std::max(1, limiter_.latency())), 0.0f);
+    clickDelayAt_ = 0;
 }
 
 void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
@@ -313,6 +316,8 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         }
         lowCut_.reset();
         limiter_.reset();
+        std::fill(clickDelay_.begin(), clickDelay_.end(), 0.0f);
+        clickDelayAt_ = 0;
     }
     const bool active = active_.load(std::memory_order_acquire);
     masterRamp_.setTarget(active ? masterGain_.load(std::memory_order_relaxed) : 0.0f);
@@ -331,6 +336,11 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     if (frames < numFrames && active) underruns_.fetch_add(1, std::memory_order_relaxed);
     if (frames <= 0) return;
 
+    // Master gain per frame (it carries the start/stop fade too), shared by the slots and clicks.
+    for (int f = 0; f < frames; ++f) masterGains_[static_cast<size_t>(f)] = masterRamp_.next();
+    const bool record = recorder_.beginBlock();
+    const bool recordStems = record && recorder_.wantsStems();
+
     std::fill_n(busLeft_.begin(), frames, 0.0f);
     std::fill_n(busRight_.begin(), frames, 0.0f);
     for (int r = 0; r < kRings; ++r) {
@@ -338,27 +348,40 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         rings_[i]->read(readLeft_.data(), readRight_.data(), frames);
         auto& ramp = slotRamps_[i];
         ramp.setTarget(mutes_[i].load(std::memory_order_relaxed) ? 0.0f : gains_[i].load(std::memory_order_relaxed));
-        for (int f = 0; f < frames; ++f) {
-            const float g = ramp.next();
-            busLeft_[static_cast<size_t>(f)] += readLeft_[static_cast<size_t>(f)] * g;
-            busRight_[static_cast<size_t>(f)] += readRight_[static_cast<size_t>(f)] * g;
+        if (r == kClickRing) {  // mono; goes around the limiter, see below
+            for (int f = 0; f < frames; ++f) {
+                const auto k = static_cast<size_t>(f);
+                clicks_[k] = readLeft_[k] * ramp.next() * masterGains_[k];
+            }
+            continue;
         }
-    }
-    for (int f = 0; f < frames; ++f) {
-        const float g = masterRamp_.next();
-        busLeft_[static_cast<size_t>(f)] *= g;
-        busRight_[static_cast<size_t>(f)] *= g;
+        for (int f = 0; f < frames; ++f) {
+            const auto k = static_cast<size_t>(f);
+            const float g = ramp.next() * masterGains_[k];
+            slotLeft_[k] = readLeft_[k] * g;
+            slotRight_[k] = readRight_[k] * g;
+            busLeft_[k] += slotLeft_[k];
+            busRight_[k] += slotRight_[k];
+        }
+        if (recordStems) recorder_.pushStem(r, slotLeft_.data(), slotRight_.data(), frames);
     }
     float* bus[] = {busLeft_.data(), busRight_.data()};
     lowCut_.process(bus, 2, frames);
     limiter_.process(bus, 2, frames);
+    if (record) recorder_.pushMix(busLeft_.data(), busRight_.data(), frames);
+    recorder_.endBlock();
 
+    // The metronome skips the limiter (so it is never recorded and never pumps the mix), delayed
+    // by the limiter's latency so it stays on the beat it marks.
     float peak = 0.0f;
     for (int f = 0; f < frames; ++f) {
         const auto i = static_cast<size_t>(f);
         peak = std::max({peak, std::abs(busLeft_[i]), std::abs(busRight_[i])});
-        out[0][f] += busLeft_[i];
-        if (numChannels > 1) out[1][f] += busRight_[i];
+        const float click = clickDelay_[clickDelayAt_];
+        clickDelay_[clickDelayAt_] = clicks_[i];
+        if (++clickDelayAt_ == clickDelay_.size()) clickDelayAt_ = 0;
+        out[0][f] += busLeft_[i] + click;
+        if (numChannels > 1) out[1][f] += busRight_[i] + click;
     }
     heardFrames_.fetch_add(frames, std::memory_order_relaxed);
     if (peak > peak_.load(std::memory_order_relaxed)) peak_.store(peak, std::memory_order_relaxed);

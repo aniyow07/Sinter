@@ -33,6 +33,7 @@ private:
     void drawPlayer();
     void drawLibrary();
     void drawMixer();
+    void drawRecorder();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
     void drawTone();
@@ -71,6 +72,10 @@ private:
     std::string mixError_;
     float meterPeak_ = 0.0f;       // output peak, falling slowly
     float meterReduction_ = 0.0f;  // limiter gain reduction (dB), held briefly
+
+    // Recording the mixer to files (Mixer::recorder()).
+    int recordFormat_ = 0;         // Recorder::Format: 0 WAV, 1 FLAC
+    bool recordStems_ = false;
 
     bool toneOn_ = false;
     float toneVolume_ = 0.2f;
