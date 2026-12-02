@@ -111,6 +111,27 @@ const char* const kMigrations[] = {
         FOREIGN KEY (song_id, type) REFERENCES stems (song_id, type) ON DELETE CASCADE
     );
     )sql",
+    // 9: each stem's suggested role (library/role.h: groove, low_end, lead, texture), with the
+    //    version of the rule that suggested it; goes with the stem
+    R"sql(
+    CREATE TABLE stem_roles (
+        song_id          INTEGER NOT NULL,
+        type             TEXT    NOT NULL,
+        role             TEXT    NOT NULL,
+        model_version_id INTEGER NOT NULL REFERENCES model_versions (id),
+        PRIMARY KEY (song_id, type),
+        FOREIGN KEY (song_id, type) REFERENCES stems (song_id, type) ON DELETE CASCADE
+    );
+    )sql",
+    // 10: role reassignments (part of the manual fixes): by stem type, so they outlive a new split
+    R"sql(
+    CREATE TABLE user_roles (
+        song_id INTEGER NOT NULL REFERENCES songs (id) ON DELETE CASCADE,
+        type    TEXT    NOT NULL,
+        role    TEXT    NOT NULL,
+        PRIMARY KEY (song_id, type)
+    );
+    )sql",
 };
 static_assert(std::size(kMigrations) == LibraryDb::kSchemaVersion);
 
@@ -268,6 +289,23 @@ void saveFeatures(sqlite3* db, std::int64_t songId, const std::string& type, con
     s.step();
 }
 
+// Inserts or replaces one stem's suggested role (inside the caller's transaction).
+void saveRole(sqlite3* db, std::int64_t songId, const std::string& type, const RoleSuggestion& role)
+{
+    const std::int64_t versionId = modelVersionId(db, role.version);
+    Statement s(db, R"sql(
+        INSERT INTO stem_roles (song_id, type, role, model_version_id) VALUES (?, ?, ?, ?)
+        ON CONFLICT (song_id, type) DO UPDATE SET role = excluded.role, model_version_id = excluded.model_version_id)sql");
+    s.bind(1, songId).bind(2, type).bind(3, std::string(roleKey(role.role))).bind(4, versionId);
+    s.step();
+}
+
+// A role stored as text; an unknown name (from a newer Sinter) reads as nullopt.
+std::optional<Role> readRole(const Statement& s, int col)
+{
+    return roleFromKey(s.text(col));
+}
+
 const char* const kSongColumns = "id, hash, path, file_size, file_time, title, duration";
 
 SongRecord readSong(const Statement& s)
@@ -395,6 +433,7 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
             else insert.bindNull(6);
             insert.step();
             if (stem.features) saveFeatures(impl_->db, songId, stem.type, *stem.features);
+            if (stem.suggestedRole) saveRole(impl_->db, songId, stem.type, *stem.suggestedRole);
         }
         exec(impl_->db, "COMMIT");
     } catch (...) {
@@ -406,10 +445,13 @@ void LibraryDb::setStems(std::int64_t songId, const std::vector<StemRecord>& ste
 std::vector<StemRecord> LibraryDb::stems(std::int64_t songId) const
 {
     Statement s(impl_->db, R"sql(
-        SELECT stems.type, stems.file, stems.gain, model_versions.name, stems.loudness, stem_features.data, fv.name
+        SELECT stems.type, stems.file, stems.gain, model_versions.name, stems.loudness, stem_features.data, fv.name,
+               stem_roles.role, rv.name
         FROM stems JOIN model_versions ON model_versions.id = stems.model_version_id
         LEFT JOIN stem_features ON stem_features.song_id = stems.song_id AND stem_features.type = stems.type
         LEFT JOIN model_versions AS fv ON fv.id = stem_features.model_version_id
+        LEFT JOIN stem_roles ON stem_roles.song_id = stems.song_id AND stem_roles.type = stems.type
+        LEFT JOIN model_versions AS rv ON rv.id = stem_roles.model_version_id
         WHERE stems.song_id = ? ORDER BY stems.rowid)sql");
     s.bind(1, songId);
     std::vector<StemRecord> result;
@@ -420,6 +462,8 @@ std::vector<StemRecord> LibraryDb::stems(std::int64_t songId) const
             result.back().features = unpackFeatures(s.blob(5));
             result.back().features->version = s.text(6);
         }
+        if (!s.isNull(7))
+            if (const auto role = readRole(s, 7)) result.back().suggestedRole = RoleSuggestion{*role, s.text(8)};
     }
     return result;
 }
@@ -436,6 +480,18 @@ void LibraryDb::setStemFeatures(std::int64_t songId, const std::string& type, co
     exec(impl_->db, "BEGIN");
     try {
         saveFeatures(impl_->db, songId, type, features);
+        exec(impl_->db, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
+}
+
+void LibraryDb::setStemRole(std::int64_t songId, const std::string& type, const RoleSuggestion& role)
+{
+    exec(impl_->db, "BEGIN");
+    try {
+        saveRole(impl_->db, songId, type, role);
         exec(impl_->db, "COMMIT");
     } catch (...) {
         sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
@@ -584,7 +640,8 @@ void LibraryDb::setOverrides(std::int64_t songId, const Overrides& overrides)
         throw std::invalid_argument("library database: key out of range");
     exec(impl_->db, "BEGIN");
     try {
-        for (const char* sql : {"DELETE FROM user_overrides WHERE song_id = ?", "DELETE FROM user_sections WHERE song_id = ?"}) {
+        for (const char* sql : {"DELETE FROM user_overrides WHERE song_id = ?", "DELETE FROM user_sections WHERE song_id = ?",
+                                "DELETE FROM user_roles WHERE song_id = ?"}) {
             Statement s(impl_->db, sql);
             s.bind(1, songId);
             s.step();
@@ -604,6 +661,11 @@ void LibraryDb::setOverrides(std::int64_t songId, const Overrides& overrides)
             s.bind(4, overrides.sections[i].label);
             s.step();
         }
+        for (const auto& fix : overrides.roles) {
+            Statement s(impl_->db, "INSERT INTO user_roles (song_id, type, role) VALUES (?, ?, ?)");
+            s.bind(1, songId).bind(2, fix.type).bind(3, std::string(roleKey(fix.role)));
+            s.step();
+        }
         exec(impl_->db, "COMMIT");
     } catch (...) {
         sqlite3_exec(impl_->db, "ROLLBACK", nullptr, nullptr, nullptr);
@@ -616,13 +678,17 @@ Overrides LibraryDb::overrides(std::int64_t songId) const
     Statement s(impl_->db, "SELECT beat_one_shift, tempo_scale, key FROM user_overrides WHERE song_id = ?");
     s.bind(1, songId);
     Overrides r;
-    if (!s.step()) return r;
+    if (!s.step()) return r;  // setOverrides() always writes this row when there is any fix
     r.beatOneShift = static_cast<std::int32_t>(s.integer(0));
     r.tempoScale = static_cast<std::int32_t>(s.integer(1));
     if (!s.isNull(2)) r.key = static_cast<std::int32_t>(s.integer(2));
     Statement sections(impl_->db, "SELECT start, label FROM user_sections WHERE song_id = ? ORDER BY idx");
     sections.bind(1, songId);
     while (sections.step()) r.sections.push_back({sections.real(0), sections.text(1)});
+    Statement roles(impl_->db, "SELECT type, role FROM user_roles WHERE song_id = ?");
+    roles.bind(1, songId);
+    while (roles.step())
+        if (const auto role = readRole(roles, 1)) r.setRole(roles.text(0), role);
     return r;
 }
 

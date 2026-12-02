@@ -10,6 +10,9 @@ add_library(sinter_library STATIC
   library_db.h
   overrides.cpp
   overrides.h
+  role.h
+  roles.cpp
+  roles.h
   stem_cache.cpp
   stem_cache.h
   suggestions.cpp

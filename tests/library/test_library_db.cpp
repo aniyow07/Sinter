@@ -273,3 +273,59 @@ TEST_CASE("LibraryDb stores each stem's features, and drops them with the stem")
     REQUIRE(got.size() == 1);
     CHECK_FALSE(got[0].features);
 }
+
+TEST_CASE("LibraryDb stores each stem's suggested role, and drops it with the stem")
+{
+    sinter::test::TempDir dir("db_roles");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    std::vector<StemRecord> stems{{"vocals", "v.flac", 1.0f, "m/1"}, {"other", "o.flac", 1.0f, "m/1"}};
+    stems[0].suggestedRole = RoleSuggestion{Role::Lead, "r/1"};
+    db->setStems(id, stems);
+    auto got = db->stems(id);
+    REQUIRE(got.size() == 2);
+    CHECK(got[0].suggestedRole == stems[0].suggestedRole);
+    CHECK_FALSE(got[1].suggestedRole);
+
+    db->setStemRole(id, "other", {Role::Texture, "r/1"});
+    db->setStemRole(id, "other", {Role::Lead, "r/2"});  // replaces
+    got = db->stems(id);
+    REQUIRE(got[1].suggestedRole);
+    CHECK(got[1].suggestedRole->role == Role::Lead);
+    CHECK(got[1].suggestedRole->version == "r/2");
+    CHECK_THROWS(db->setStemRole(id, "piano", {Role::Lead, "r/1"}));  // no such stem
+
+    db->setStems(id, {{"vocals", "v.flac", 1.0f, "m/2"}});  // new stems: old suggestions go
+    got = db->stems(id);
+    REQUIRE(got.size() == 1);
+    CHECK_FALSE(got[0].suggestedRole);
+}
+
+TEST_CASE("LibraryDb stores the user's roles with the manual fixes, and keeps them across a new split")
+{
+    sinter::test::TempDir dir("db_user_roles");
+    std::string error;
+    auto db = LibraryDb::open(dir.path() / "library.db", error);
+    REQUIRE_MESSAGE(db != nullptr, error);
+    const auto id = db->saveSong(song("aa", "a.mp3"));
+    db->setStems(id, {{"vocals", "v.flac", 1.0f, "m/1"}, {"other", "o.flac", 1.0f, "m/1"}});
+
+    Overrides o;  // roles alone are a fix too
+    o.setRole("other", Role::Lead);
+    o.setRole("vocals", Role::Texture);
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+
+    o.setRole("vocals", std::nullopt);  // fewer: no old rows left behind
+    o.key = 3;
+    db->setOverrides(id, o);
+    CHECK(db->overrides(id) == o);
+
+    db->setStems(id, {{"vocals", "v.flac", 1.0f, "m/2"}, {"other", "o.flac", 1.0f, "m/2"}});  // re-split
+    CHECK(db->overrides(id) == o);
+
+    db->setOverrides(id, Overrides{});  // reset
+    CHECK(db->overrides(id).empty());
+}

@@ -11,6 +11,7 @@
 #include "dsp/loudness.h"
 #include "library/fit_part.h"
 #include "library/overrides.h"
+#include "library/roles.h"
 #include "library/suggestions.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
@@ -152,6 +153,45 @@ void DevPanel::drawPlayer()
     ImGui::EndDisabled();
 }
 
+namespace {
+
+// One drop-down per stem with its role ("drums: Groove"): blue when the user chose it, "auto" puts
+// the suggestion back.
+void drawStemRoles(library::Library& library, const library::SongEntry& song, const ImVec4& fixedColor)
+{
+    for (size_t i = 0; i < song.stems.size() && i < song.roles.size(); ++i) {
+        const auto& stem = song.stems[i];
+        const library::Role role = song.roles[i];
+        const library::Role suggested = stem.suggestedRole ? stem.suggestedRole->role : library::typeRole(stem.type);
+        const bool fixed = song.overrides.role(stem.type).has_value();
+        if (i > 0) ImGui::SameLine();
+        ImGui::PushID(static_cast<int>(i));
+        const std::string label = stem.type + ": " + library::roleLabel(role);
+        if (fixed) ImGui::PushStyleColor(ImGuiCol_Text, fixedColor);
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize(label.c_str()).x + ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().FramePadding.x);
+        const bool open = ImGui::BeginCombo("##role", label.c_str());
+        if (fixed) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("What this stem does in a mix. %s\nThe suggestion: %s",
+                              fixed ? "Chosen by hand (blue)." : "Suggested by the app.", library::roleLabel(suggested));
+        if (open) {
+            library::Overrides o = song.overrides;
+            if (ImGui::Selectable((std::string("auto (") + library::roleLabel(suggested) + ")").c_str(), !fixed)) {
+                o.setRole(stem.type, std::nullopt);
+                library.setOverrides(song.ticket, o);
+            }
+            for (const library::Role r : library::kRoles)
+                if (ImGui::Selectable(library::roleLabel(r), fixed && role == r)) {
+                    o.setRole(stem.type, r);
+                    library.setOverrides(song.ticket, o);
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::PopID();
+    }
+}
+
+}  // namespace
+
 void DevPanel::drawLibrary()
 {
     library_.update();
@@ -170,13 +210,14 @@ void DevPanel::drawLibrary()
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("songs", 7, flags)) return;
+    if (!ImGui::BeginTable("songs", 8, flags)) return;
     ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Length");
     ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Beats");
     ImGui::TableSetupColumn("Key");
     ImGui::TableSetupColumn("Sections");
+    ImGui::TableSetupColumn("Roles");
     ImGui::TableSetupColumn("Play");
     ImGui::TableHeadersRow();
     for (const auto& song : songs) {
@@ -239,7 +280,7 @@ void DevPanel::drawLibrary()
             if (!song.overrides.empty()) {
                 ImGui::SameLine();
                 if (ImGui::SmallButton("reset")) { o = {}; changed = true; }
-                ImGui::SetItemTooltip("Undo all manual fixes (beats, key and sections): back to what the analysis found");
+                ImGui::SetItemTooltip("Undo all manual fixes (beats, key, sections and roles): back to what the analysis found");
             }
             if (changed) library_.setOverrides(song.ticket, o);
         } else if (!song.beatError.empty()) {
@@ -304,6 +345,8 @@ void DevPanel::drawLibrary()
             ImGui::TextColored(kErrorColor, "failed");
             ImGui::SetItemTooltip("%s", song.sectionError.c_str());
         }
+        ImGui::TableNextColumn();
+        if (song.state == State::Ready && song.songId != 0) drawStemRoles(library_, song, fixedColor);
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(player_.isLoading());
         if (ImGui::SmallButton("mix")) player_.load(song.path);

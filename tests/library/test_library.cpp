@@ -2,6 +2,7 @@
 
 #include "library/library.h"
 #include "library/overrides.h"
+#include "library/roles.h"
 #include "separation/stem_splitter.h"
 #include "support/wav_writer.h"
 
@@ -460,4 +461,58 @@ TEST_CASE("Library keeps hand-edited sections across a restart and a new section
         CHECK(e.detectedSections->sections[2].label == "chorus");
     }
     CHECK(sectionCalls == 2);  // found again for the new model, the hand edits kept
+}
+
+TEST_CASE("Library suggests each stem's role on import, and keeps the user's roles across a restart and a new analysis")
+{
+    test::TempDir dir("library_roles");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100 * 4)});
+    std::atomic<int> splits{0}, beatCalls{0}, keyCalls{0};
+    // The fake splitter puts the mix in every stem: vocals everywhere, so each stem gets its type's role.
+    const std::vector<Role> suggested{Role::Lead, Role::Groove, Role::LowEnd, Role::Texture};
+
+    auto typesOf = [](const SongEntry& e) {
+        std::vector<std::string> types;
+        for (const auto& s : e.stems) types.push_back(s.type);
+        return types;
+    };
+    {
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/1", fakeKey(keyCalls), "key/1"});
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        REQUIRE(typesOf(e) == std::vector<std::string>{"vocals", "drums", "bass", "other"});
+        CHECK(e.roles == suggested);
+        for (const auto& s : e.stems) CHECK((s.suggestedRole && s.suggestedRole->version == kRoleRuleVersion));
+
+        Overrides fixes;
+        fixes.setRole("other", Role::Lead);
+        library.setOverrides(e.ticket, fixes);
+        CHECK(e.roles == std::vector<Role>{Role::Lead, Role::Groove, Role::LowEnd, Role::Lead});  // at once
+        waitIdle(library);  // saved
+    }
+    for (const char* beatModel : {"fake/1", "fake/2"}) {  // a restart, then a re-analysis by a new beat model
+        INFO(beatModel);
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), beatModel, fakeKey(keyCalls), "key/1"});
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        CHECK(e.roles == std::vector<Role>{Role::Lead, Role::Groove, Role::LowEnd, Role::Lead});
+        REQUIRE(e.stems.size() == 4);
+        CHECK(e.stems[3].suggestedRole->role == Role::Texture);  // the suggestion is kept apart
+    }
+    {  // Back to the suggestion.
+        Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2", fakeKey(keyCalls), "key/1"});
+        waitIdle(library);
+        Overrides o = library.songs()[0].overrides;
+        o.setRole("other", std::nullopt);
+        library.setOverrides(library.songs()[0].ticket, o);
+        waitIdle(library);
+    }
+    Library library({cache, fakeSplitter(splits), fakeBeats(beatCalls), "fake/2", fakeKey(keyCalls), "key/1"});
+    waitIdle(library);
+    CHECK(library.songs()[0].roles == suggested);
+    CHECK(library.songs()[0].overrides.empty());
+    CHECK(splits == 1);
 }

@@ -5,9 +5,11 @@
 // SQLite stays private to this module: this header does not include it.
 
 #include "analysis/features.h"
+#include "library/role.h"
 
 #include <array>
 #include <cstdint>
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -26,6 +28,13 @@ struct SongRecord {
     double durationSeconds = 0.0;
 };
 
+// The role suggested for a stem (library/roles.h) and which version of the rule suggested it.
+struct RoleSuggestion {
+    Role role = Role::Texture;
+    std::string version;
+    bool operator==(const RoleSuggestion&) const = default;
+};
+
 struct StemRecord {
     std::string type;          // vocals, drums, bass, other
     std::string file;          // relative to the cache folder, e.g. stems/<hash>/vocals.flac
@@ -36,6 +45,9 @@ struct StemRecord {
     std::optional<double> loudness;
     // Energy in 8 bands every 0.5 s (analysis/features.h); nullopt until measured. Removed with the stem.
     std::optional<analysis::FeatureFrames> features;
+    // Its suggested role; nullopt until suggested. Removed with the stem (the user's choice is
+    // in Overrides::roles and stays).
+    std::optional<RoleSuggestion> suggestedRole;
 };
 
 inline constexpr double kSilentLoudness = -200.0;
@@ -80,20 +92,44 @@ struct SectionFix {
     bool operator==(const SectionFix&) const = default;
 };
 
+// A stem type the user gave another role.
+struct RoleFix {
+    std::string type;
+    Role role = Role::Texture;
+    bool operator==(const RoleFix&) const = default;
+};
+
 // Manual fixes to a song's analysis (see library/overrides.h for how they apply).
+// Kept nothrow-movable (no std::map): it travels through the library's SPSC queue.
 struct Overrides {
     std::int32_t beatOneShift = 0;    // Beat 1 moved this many beats later (earlier if negative)
     std::int32_t tempoScale = 0;      // +1: twice the beats (x2), -1: half (/2), 0: as detected
     std::optional<std::int32_t> key;  // replaces the detected key (class 0..23)
     std::vector<SectionFix> sections; // replaces the detected sections (empty: as detected)
+    std::vector<RoleFix> roles;       // by stem type, sorted: replace the suggested roles
 
-    bool empty() const { return beatOneShift == 0 && tempoScale == 0 && !key && sections.empty(); }
+    bool empty() const { return beatOneShift == 0 && tempoScale == 0 && !key && sections.empty() && roles.empty(); }
+
+    // The role the user gave stems of `type`, if any.
+    std::optional<Role> role(std::string_view type) const
+    {
+        const auto it = std::find_if(roles.begin(), roles.end(), [&](const RoleFix& f) { return f.type == type; });
+        return it == roles.end() ? std::nullopt : std::optional<Role>(it->role);
+    }
+    // Gives stems of `type` a role (nullopt: back to the suggestion).
+    void setRole(const std::string& type, std::optional<Role> r)
+    {
+        std::erase_if(roles, [&](const RoleFix& f) { return f.type == type; });
+        if (!r) return;
+        const auto at = std::find_if(roles.begin(), roles.end(), [&](const RoleFix& f) { return f.type > type; });
+        roles.insert(at, RoleFix{type, *r});
+    }
     bool operator==(const Overrides&) const = default;
 };
 
 class LibraryDb {
 public:
-    static constexpr int kSchemaVersion = 8;
+    static constexpr int kSchemaVersion = 10;
 
     // Opens or creates the database and brings its schema up to date. nullptr + error on failure.
     static std::unique_ptr<LibraryDb> open(const std::filesystem::path& file, std::string& error);
@@ -111,13 +147,15 @@ public:
     // title, duration). Returns its id.
     std::int64_t saveSong(const SongRecord& song);
 
-    // Replaces all stems of a song.
+    // Replaces all stems of a song (with their loudness, features and suggested roles if set).
     void setStems(std::int64_t songId, const std::vector<StemRecord>& stems);
     std::vector<StemRecord> stems(std::int64_t songId) const;
     // Sets one stem's measured loudness (LUFS, or kSilentLoudness).
     void setStemLoudness(std::int64_t songId, const std::string& type, double loudness);
     // Sets one stem's features (replacing older ones); the stem must exist.
     void setStemFeatures(std::int64_t songId, const std::string& type, const analysis::FeatureFrames& features);
+    // Sets one stem's suggested role (replacing an older one); the stem must exist.
+    void setStemRole(std::int64_t songId, const std::string& type, const RoleSuggestion& role);
 
     // Replaces a song's beats; nullopt if it has none yet.
     void setBeats(std::int64_t songId, const BeatRecord& beats);

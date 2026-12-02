@@ -10,6 +10,8 @@
 //                 or from its stems if the file is gone
 //                 measure: each stem's loudness and features (analysis/features.h), where missing
 //                 or from an older feature version
+//                 roles: each stem's suggested role (library/roles.h), where missing or from an
+//                 older rule
 //
 // Threads:
 //   UI thread      - import(), update(), songs(), stemPath()
@@ -65,6 +67,7 @@ struct SongEntry {
     bool fromCache = false;   // Ready without splitting
     std::string error;        // when Failed
     std::vector<StemRecord> stems;  // when Ready
+    std::vector<Role> roles;        // one per stem: its role with the user's choice applied
     std::optional<BeatRecord> beats;  // when Ready (nullopt if beat tracking failed or is off)
     std::string beatError;            // why `beats` is missing
     std::optional<KeyRecord> key;     // when Ready (nullopt if key detection failed or is off)
@@ -169,6 +172,9 @@ private:
     // Measures and saves the loudness and features of every stem of `e` that lacks them (or has
     // features of an older version); each stem file is decoded once for both.
     void ensureStemMeasures(LibraryDb& db, SongEntry& e);
+    // Suggests and saves the roles of `e`'s stems where they lack one from the current rule
+    // (after ensureStemMeasures: the rule reads the features).
+    void ensureStemRoles(LibraryDb& db, SongEntry& e);
 
     Settings settings_;
 

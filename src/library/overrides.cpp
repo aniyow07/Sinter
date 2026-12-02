@@ -1,8 +1,22 @@
 #include "library/overrides.h"
 
+#include "library/roles.h"
+
 #include <algorithm>
 
 namespace sinter::library {
+
+std::vector<Role> applyRoleFixes(std::span<const StemRecord> stems, const Overrides& fixes)
+{
+    std::vector<Role> roles;
+    roles.reserve(stems.size());
+    for (const auto& stem : stems) {
+        if (const auto fixed = fixes.role(stem.type)) roles.push_back(*fixed);
+        else if (stem.suggestedRole) roles.push_back(stem.suggestedRole->role);
+        else roles.push_back(typeRole(stem.type));
+    }
+    return roles;
+}
 
 BeatRecord applyBeatFixes(const BeatRecord& detected, const Overrides& fixes)
 {

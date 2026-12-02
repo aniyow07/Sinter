@@ -26,6 +26,7 @@ add_executable(sinter_tests
   library/test_library.cpp
   library/test_library_db.cpp
   library/test_overrides.cpp
+  library/test_roles.cpp
   library/test_stem_cache.cpp
   library/test_suggestions.cpp
   separation/test_onnx_model.cpp

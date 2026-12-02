@@ -6,7 +6,9 @@ appear in this module's public headers.
 
 | File | What it is |
 | --- | --- |
-| `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections`, `section_sets` + `sections`, `stem_features`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
+| `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections` + `user_roles`, `section_sets` + `sections`, `stem_features`, `stem_roles`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
+| `role.h` | `Role` (groove, low end, lead, texture): the job a stem does in a mix; `roleKey` (stored name), `roleLabel` (UI), `roleFromKey`. |
+| `roles.h/.cpp` | `suggestRoles`: a role per stem from its type, plus the lead of an instrumental (the melodic stem carrying the mids); `rolesSuggested`, `kRoleRuleVersion`. |
 | `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `stemsUsable`. |
 | `fit_part.h/.cpp` | `fitPart` / `fitMaster`: a song's stem and section (or whole song) as the fit score sees it: tempo and key with manual fixes, the stem's features over that range. |
 | `suggestions.h/.cpp` | `suggest`: the library's best parts for a mix by fit score, one per stem (its best section), stems already playing left out. |

@@ -7,6 +7,7 @@
 #include "audio/audio_file.h"
 #include "dsp/loudness.h"
 #include "library/overrides.h"
+#include "library/roles.h"
 #include "library/stem_cache.h"
 #include "separation/stem_splitter.h"
 
@@ -44,9 +45,10 @@ std::vector<SongSection> sectionsOnBars(const SectionsRecord& detected, const Be
     return out;
 }
 
-// The entry's beats, key and sections with its manual fixes applied.
+// The entry's beats, key, sections and stem roles with its manual fixes applied.
 void applyFixes(SongEntry& e)
 {
+    e.roles = applyRoleFixes(e.stems, e.overrides);
     e.beats = e.detectedBeats ? std::optional<BeatRecord>(applyBeatFixes(*e.detectedBeats, e.overrides)) : std::nullopt;
     e.key = e.detectedKey ? std::optional<KeyRecord>(applyKeyFix(*e.detectedKey, e.overrides)) : std::nullopt;
     e.sections = e.detectedSections && e.beats
@@ -255,7 +257,8 @@ void Library::work()
                 e.fromCache = true;
                 e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
                 if (e.state == SongEntry::State::Failed) e.error = "stems missing or outdated: import the song again";
-                const bool unmeasured = !std::all_of(e.stems.begin(), e.stems.end(), stemMeasured);
+                const bool unmeasured = !std::all_of(e.stems.begin(), e.stems.end(), stemMeasured) ||
+                                        !rolesSuggested(e.stems);
                 if ((!loadAnalysis(*db, e) || unmeasured) && e.state == SongEntry::State::Ready)
                     needAnalysis.push_back(e);
                 send(e);
@@ -269,6 +272,7 @@ void Library::work()
         if (stop_) break;
         ensureAnalysis(*db, e, nullptr);
         ensureStemMeasures(*db, e);
+        ensureStemRoles(*db, e);
         e.state = SongEntry::State::Ready;
         send(e);
     }
@@ -328,6 +332,7 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
             e.fromCache = fromCache;
             ensureAnalysis(*db, e, audio);
             ensureStemMeasures(*db, e);
+            ensureStemRoles(*db, e);
             e.state = SongEntry::State::Ready;
             send(e);
         };
@@ -458,6 +463,25 @@ void Library::ensureStemMeasures(LibraryDb& db, SongEntry& e)
             }
         }
     }
+}
+
+void Library::ensureStemRoles(LibraryDb& db, SongEntry& e)
+{
+    // Only once every stem is measured (else suggested again next start, when they are).
+    const bool measured = std::all_of(e.stems.begin(), e.stems.end(), stemMeasured);
+    if (measured && !rolesSuggested(e.stems)) {
+        // All at once: whether a melodic stem leads depends on the song's other stems.
+        const std::vector<Role> suggested = suggestRoles(e.stems);
+        for (size_t i = 0; i < e.stems.size(); ++i) {
+            e.stems[i].suggestedRole = RoleSuggestion{suggested[i], kRoleRuleVersion};
+            try {
+                db.setStemRole(e.songId, e.stems[i].type, *e.stems[i].suggestedRole);
+            } catch (const std::exception&) {
+                // Kept in the entry; suggested again next start.
+            }
+        }
+    }
+    e.roles = applyRoleFixes(e.stems, e.overrides);
 }
 
 bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const
