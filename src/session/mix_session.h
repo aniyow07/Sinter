@@ -1,0 +1,139 @@
+#pragma once
+
+// MixSession: the mix being made. Up to Mixer::kSlots slots, grouped by role (groove, low end,
+// lead, texture), each a stem of any song, locked to the master song's tempo and key. Screens
+// change the choices; update() makes the mixer follow: while playing, another song or stem is
+// loaded and swapped in at the next bar line, another section lands on the next phrase line.
+
+#include "analysis/fit_score.h"
+#include "audio/exporter.h"
+#include "audio/mixer.h"
+#include "library/library.h"
+#include "library/suggestions.h"
+#include "project/project.h"
+#include "session/part_lock.h"
+
+#include <array>
+#include <cstdint>
+#include <future>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sinter {
+class Player;
+}
+
+namespace sinter::session {
+
+class MixSession {
+public:
+    // A slot's index is its mixer slot; unused ones play silence.
+    struct Slot {
+        bool used = false;  // added, not removed
+        library::Role role = library::Role::Groove;
+        std::int64_t ticket = 0;  // song (0 = empty)
+        int stem = 0;             // index into the song's stems
+        int section = -1;         // index into its sections, -1 = the whole song
+        float gain = 1.0f;
+        bool mute = false;
+        // What a project names here: follows the choices above; kept while its song is missing.
+        project::Slot wanted;
+    };
+    struct SlotFit {
+        analysis::FitScore score;
+        bool pitched = true;  // false: key left out (drums)
+    };
+
+    // Starts with one empty slot per role. All must outlive it; `player` is paused when a mix starts.
+    MixSession(Mixer& mixer, Player& player, const library::Library& library);
+
+    void update();  // once per frame, after Library::update()
+
+    // --- what the mix can use ---
+    std::vector<const library::SongEntry*> songs() const;
+    const library::SongEntry* song(std::int64_t ticket) const;  // nullptr: none, or not usable
+    const library::SongEntry* songByHash(const std::string& hash) const;
+
+    // --- choices ---
+    const library::SongEntry* master() const { return song(masterTicket_); }
+    std::int64_t masterTicket() const { return masterTicket_; }
+    void setMaster(std::int64_t ticket) { masterTicket_ = ticket; }  // while stopped
+    const std::array<Slot, Mixer::kSlots>& slots() const { return slots_; }
+    const Slot& slot(int s) const { return slots_[static_cast<size_t>(s)]; }
+    int usedSlots() const;
+    bool anySlotFilled() const;
+    void addSlot(library::Role role);  // the first free slot, empty, at full gain
+    void removeSlot(int s);            // fades it out now if playing (Mixer::remove)
+    void clearSlot(int s);             // empty; nothing is missing here any more
+    void setSong(int s, std::int64_t ticket);  // with its first stem of the slot's role, if it has one
+    void setPart(int s, const library::PartRef& part);
+    void setStem(int s, int stem);
+    void setSection(int s, int section);
+    void setGain(int s, float gain);
+    void setMute(int s, bool mute);
+    void songRemoved(std::int64_t ticket);  // its slots become empty (silent at the next bar line)
+    std::vector<std::string> sectionLabels() const;  // of the songs in use
+    void allToSection(const std::string& label);     // where a song has one: its first
+    void allToWholeSongs();
+    bool clicks() const { return clicks_; }
+    void setClicks(bool on);
+    bool matched() const { return matched_; }
+    void setMatched(bool on);
+    int phraseBars() const { return phraseBars_; }
+    void setPhraseBars(int bars);
+
+    // --- playing ---
+    bool loading() const { return loading_.valid(); }  // play() is decoding
+    bool slotLoading(int s) const { return playing_[static_cast<size_t>(s)].swap.valid(); }
+    bool idle() const;  // silent, and nothing is being decoded
+    void play();        // ignored without a master and a filled slot, or while loading
+    void stop() { mixer_.stop(); }
+    const std::string& error() const { return error_; }
+
+    // --- help ---
+    std::optional<SlotFit> fit(int s) const;  // against the master and the other unmuted slots
+    const std::vector<library::Suggestion>& suggestions(int s);  // best parts; needs a master
+    // The mix as it is set up now; the caller sets fade, format, rate and folder. Needs a master.
+    ExportJob exportJob(int bars) const;
+
+    // --- projects ---
+    project::Project capture() const;       // without a name
+    void apply(const project::Project& p);  // only when idle()
+
+private:
+    // What the mixer has (or is loading) for a slot.
+    struct Playing {
+        std::int64_t ticket = 0;
+        int stem = -1;
+        int section = -1;
+        // A swap being decoded; kept after the slot is removed (a future's destructor waits),
+        // its result dropped when ready.
+        std::future<std::optional<PartSource>> swap;
+    };
+    Slot& at(int s) { return slots_[static_cast<size_t>(s)]; }
+    void normalize(Slot& slot) const;
+    void resolve();  // songs named by the project, once the library has them
+    void finishLoading();
+    void followChoices(int s);
+    SlotRequest request(const library::SongEntry& master, const library::SongEntry& song, const Slot& slot) const;
+    SlotRequests requests(const library::SongEntry& master) const;
+
+    Mixer& mixer_;
+    Player& player_;
+    const library::Library& library_;
+
+    std::int64_t masterTicket_ = 0;
+    project::SongRef masterWanted_;  // as Slot::wanted
+    std::array<Slot, Mixer::kSlots> slots_{};
+    std::array<Playing, Mixer::kSlots> playing_{};
+    bool clicks_ = true;
+    bool matched_ = true;
+    int phraseBars_ = 4;
+    std::future<Mixer::Setup> loading_;
+    std::string error_;
+    std::vector<library::Suggestion> suggestions_;
+    std::string suggestionsFor_;  // the slot and mix they were worked out for
+};
+
+}  // namespace sinter::session

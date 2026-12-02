@@ -32,6 +32,7 @@ add_subdirectory(src/separation) # sinter_separation: song -> stems with the ONN
 add_subdirectory(src/analysis) # sinter_analysis: beats and Beat 1 (Beat This!); later key, sections
 add_subdirectory(src/library)  # sinter_library: songs (SQLite) + stem cache + import worker
 add_subdirectory(src/project) # sinter_project: saved projects (one small file each)
+add_subdirectory(src/session) # sinter_session: the mix being made and the open project, without UI
 add_subdirectory(src/ui)       # sinter_ui:     ImGui panels: the library map
 add_subdirectory(src/tools)    # sinter_split:  command-line developer tools
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)

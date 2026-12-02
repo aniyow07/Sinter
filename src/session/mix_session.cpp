@@ -1,0 +1,477 @@
+#include "session/mix_session.h"
+
+#include "analysis/beat_tracker.h"
+#include "audio/player.h"
+#include "library/fit_part.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+namespace sinter::session {
+
+namespace {
+
+constexpr double kSectionSlack = 8.0;  // seconds a section's start may have moved since a project was saved
+
+bool usable(const library::SongEntry& song)
+{
+    return song.state == library::SongEntry::State::Ready && !song.removing && song.beats &&
+           song.beats->beats.size() >= 2 && !song.stems.empty();
+}
+
+int findSection(const library::SongEntry& song, const std::optional<project::SectionRef>& wanted)
+{
+    int best = -1;
+    double bestDistance = kSectionSlack;
+    if (!wanted) return best;
+    for (int i = 0; i < static_cast<int>(song.sections.size()); ++i) {
+        const auto& section = song.sections[static_cast<size_t>(i)];
+        const double distance = std::abs(section.start - wanted->start);
+        if (section.label == wanted->label && distance < bestDistance) {
+            best = i;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+std::string utf8(const std::filesystem::path& p)
+{
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+template <typename T>
+bool ready(const std::future<T>& f)
+{
+    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+}  // namespace
+
+MixSession::MixSession(Mixer& mixer, Player& player, const library::Library& library)
+    : mixer_(mixer), player_(player), library_(library)
+{
+    for (const library::Role role : library::kRoles) addSlot(role);
+}
+
+std::vector<const library::SongEntry*> MixSession::songs() const
+{
+    std::vector<const library::SongEntry*> list;
+    for (const auto& s : library_.songs())
+        if (usable(s)) list.push_back(&s);
+    return list;
+}
+
+const library::SongEntry* MixSession::song(std::int64_t ticket) const
+{
+    if (ticket == 0) return nullptr;
+    for (const auto& s : library_.songs())
+        if (s.ticket == ticket && usable(s)) return &s;
+    return nullptr;
+}
+
+const library::SongEntry* MixSession::songByHash(const std::string& hash) const
+{
+    if (hash.empty()) return nullptr;
+    for (const auto& s : library_.songs())
+        if (s.hash == hash && usable(s)) return &s;
+    return nullptr;
+}
+
+int MixSession::usedSlots() const
+{
+    return static_cast<int>(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) { return s.used; }));
+}
+
+bool MixSession::anySlotFilled() const
+{
+    return std::any_of(slots_.begin(), slots_.end(), [&](const Slot& s) { return s.used && song(s.ticket) != nullptr; });
+}
+
+void MixSession::addSlot(library::Role role)
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        if (slot(s).used || slotLoading(s)) continue;  // a removed slot still decoding stays out
+        Slot fresh;
+        fresh.used = true;
+        fresh.role = role;
+        at(s) = fresh;
+        playing_[static_cast<size_t>(s)] = {};
+        mixer_.setGain(s, fresh.gain);
+        mixer_.setMute(s, fresh.mute);
+        return;
+    }
+}
+
+void MixSession::removeSlot(int s)
+{
+    if (mixer_.playing()) mixer_.remove(s);  // fades out now and frees the part
+    at(s) = {};
+    auto& playing = playing_[static_cast<size_t>(s)];
+    playing.ticket = 0;
+    playing.stem = -1;
+    playing.section = -1;
+}
+
+void MixSession::clearSlot(int s)
+{
+    at(s).ticket = 0;
+    at(s).section = -1;
+    at(s).wanted = {};
+}
+
+void MixSession::setSong(int s, std::int64_t ticket)
+{
+    const auto* chosen = song(ticket);
+    if (!chosen) return;
+    auto& slot = at(s);
+    if (slot.ticket != ticket) {
+        slot.section = -1;  // another song's sections
+        for (int i = 0; i < static_cast<int>(chosen->stems.size()); ++i)
+            if (library::stemRole(*chosen, i) == slot.role) {
+                slot.stem = i;
+                break;
+            }
+    }
+    slot.ticket = ticket;
+    normalize(slot);
+}
+
+void MixSession::setPart(int s, const library::PartRef& part)
+{
+    auto& slot = at(s);
+    slot.ticket = part.ticket;
+    slot.stem = part.stem;
+    slot.section = part.section;
+    normalize(slot);
+}
+
+void MixSession::setStem(int s, int stem)
+{
+    at(s).stem = stem;
+    normalize(at(s));
+}
+
+void MixSession::setSection(int s, int section)
+{
+    at(s).section = section;
+    normalize(at(s));
+}
+
+void MixSession::setGain(int s, float gain)
+{
+    at(s).gain = gain;
+    mixer_.setGain(s, gain);
+}
+
+void MixSession::setMute(int s, bool mute)
+{
+    at(s).mute = mute;
+    mixer_.setMute(s, mute);
+}
+
+void MixSession::songRemoved(std::int64_t ticket)
+{
+    for (auto& slot : slots_)
+        if (slot.ticket == ticket) {
+            slot.ticket = 0;
+            slot.section = -1;
+        }
+    if (masterTicket_ == ticket) masterTicket_ = 0;
+}
+
+std::vector<std::string> MixSession::sectionLabels() const
+{
+    std::vector<std::string> labels;
+    for (const auto& slot : slots_)
+        if (const auto* s = song(slot.ticket))
+            for (const auto& section : s->sections)
+                if (std::find(labels.begin(), labels.end(), section.label) == labels.end()) labels.push_back(section.label);
+    return labels;
+}
+
+void MixSession::allToSection(const std::string& label)
+{
+    for (auto& slot : slots_) {
+        const auto* s = song(slot.ticket);
+        if (!s) continue;
+        const auto it = std::find_if(s->sections.begin(), s->sections.end(), [&](const auto& x) { return x.label == label; });
+        if (it != s->sections.end()) slot.section = static_cast<int>(it - s->sections.begin());
+    }
+}
+
+void MixSession::allToWholeSongs()
+{
+    for (auto& slot : slots_) slot.section = -1;
+}
+
+void MixSession::setClicks(bool on)
+{
+    clicks_ = on;
+    mixer_.setClicks(on);
+}
+
+void MixSession::setMatched(bool on)
+{
+    matched_ = on;
+    mixer_.setMatched(on);
+}
+
+void MixSession::setPhraseBars(int bars)
+{
+    phraseBars_ = bars;
+    mixer_.setPhraseBars(bars);
+}
+
+bool MixSession::idle() const
+{
+    if (mixer_.playing() || loading()) return false;
+    return std::none_of(playing_.begin(), playing_.end(), [](const Playing& p) { return p.swap.valid(); });
+}
+
+void MixSession::normalize(Slot& slot) const
+{
+    const auto* s = song(slot.ticket);
+    if (!s) return;
+    slot.stem = std::clamp(slot.stem, 0, static_cast<int>(s->stems.size()) - 1);
+    if (slot.section >= static_cast<int>(s->sections.size())) slot.section = -1;
+}
+
+void MixSession::update()
+{
+    resolve();
+    for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
+    finishLoading();
+}
+
+void MixSession::resolve()
+{
+    if (masterTicket_ == 0)
+        if (const auto* found = songByHash(masterWanted_.hash)) masterTicket_ = found->ticket;
+    if (const auto* found = master()) masterWanted_ = {found->hash, found->title};
+    for (auto& slot : slots_) {
+        if (!slot.used) continue;
+        if (!song(slot.ticket)) slot.ticket = 0;
+        if (slot.ticket == 0) {
+            if (const auto* found = songByHash(slot.wanted.song.hash)) {
+                const auto stem = std::find_if(found->stems.begin(), found->stems.end(),
+                                               [&](const auto& x) { return x.type == slot.wanted.stem; });
+                if (stem == found->stems.end()) continue;  // guitar or piano of a song no longer split in 6
+                slot.ticket = found->ticket;
+                slot.stem = static_cast<int>(stem - found->stems.begin());
+                slot.section = findSection(*found, slot.wanted.section);
+            }
+        }
+        if (const auto* found = song(slot.ticket)) {
+            normalize(slot);
+            slot.wanted.song = {found->hash, found->title};
+            slot.wanted.stem = found->stems[static_cast<size_t>(slot.stem)].type;
+            slot.wanted.section.reset();
+            if (slot.section >= 0) {
+                const auto& section = found->sections[static_cast<size_t>(slot.section)];
+                slot.wanted.section = project::SectionRef{section.label, section.start};
+            }
+        }
+    }
+}
+
+void MixSession::followChoices(int s)
+{
+    const auto& slot = this->slot(s);
+    auto& playing = playing_[static_cast<size_t>(s)];
+    if (!slot.used) {  // a swap still decoding for a removed slot: dropped when ready
+        if (ready(playing.swap)) {
+            try {
+                playing.swap.get();
+            } catch (const std::exception&) {
+            }
+        }
+        return;
+    }
+    const auto* lead = master();
+    const auto* chosen = song(slot.ticket);
+    const std::int64_t wantTicket = chosen ? chosen->ticket : 0;
+    const int wantStem = chosen ? slot.stem : -1;
+    const int wantSection = chosen ? slot.section : -1;
+    if (mixer_.playing() && lead && !playing.swap.valid()) {
+        if (wantTicket != playing.ticket || wantStem != playing.stem) {
+            // Load the new choice, then hand it to the mixer for the next bar.
+            playing.ticket = wantTicket;
+            playing.stem = wantStem;
+            playing.section = wantSection;
+            std::optional<SlotRequest> wanted;
+            if (chosen) wanted = request(*lead, *chosen, slot);
+            playing.swap = std::async(std::launch::async, [wanted]() -> std::optional<PartSource> {
+                if (!wanted) return std::nullopt;
+                return loadPart(*wanted);
+            });
+        } else if (chosen && wantSection != playing.section) {
+            // Same part, another section: moves there at the next phrase line.
+            if (mixer_.setSection(s, slotLoop(*chosen, slot.section, lockPlan(*lead, *chosen).perMaster)))
+                playing.section = wantSection;
+        }
+    }
+    if (ready(playing.swap)) {
+        try {
+            mixer_.swap(s, playing.swap.get());
+        } catch (const std::exception& e) {
+            error_ = e.what();
+        }
+    }
+}
+
+SlotRequest MixSession::request(const library::SongEntry& master, const library::SongEntry& song, const Slot& slot) const
+{
+    const auto& stem = song.stems[static_cast<size_t>(slot.stem)];
+    const LockPlan plan = lockPlan(master, song);
+    return {utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song.beats, plan.perMaster, plan.transpose,
+            slotLoop(song, slot.section, plan.perMaster)};
+}
+
+SlotRequests MixSession::requests(const library::SongEntry& master) const
+{
+    SlotRequests all;
+    for (size_t s = 0; s < slots_.size(); ++s)
+        if (const auto* chosen = slots_[s].used ? song(slots_[s].ticket) : nullptr)
+            all[s] = request(master, *chosen, slots_[s]);
+    return all;
+}
+
+void MixSession::play()
+{
+    const auto* lead = master();
+    if (loading() || !lead || !anySlotFilled()) return;
+    error_.clear();
+    SlotRequests wanted = requests(*lead);
+    for (size_t s = 0; s < slots_.size(); ++s) {  // what this start plays, so later changes become swaps
+        const bool filled = wanted[s].has_value();
+        playing_[s].ticket = filled ? slots_[s].ticket : 0;
+        playing_[s].stem = filled ? slots_[s].stem : -1;
+        playing_[s].section = filled ? slots_[s].section : -1;
+    }
+    mixer_.setPhraseBars(phraseBars_);
+    loading_ = std::async(std::launch::async, [wanted = std::move(wanted), bpm = analysis::medianBpm(lead->beats->beats)] {
+        return loadSetup(wanted, bpm);
+    });
+}
+
+void MixSession::finishLoading()
+{
+    if (!ready(loading_)) return;
+    try {
+        player_.pause();  // one thing at a time
+        Mixer::Setup setup = loading_.get();
+        for (size_t s = 0; s < slots_.size(); ++s)
+            if (!slots_[s].used) setup.slots[s].reset();  // removed while loading
+        mixer_.start(std::move(setup));
+    } catch (const std::exception& e) {
+        error_ = e.what();
+    }
+}
+
+std::optional<MixSession::SlotFit> MixSession::fit(int s) const
+{
+    const auto* lead = master();
+    if (!lead) return std::nullopt;
+    std::optional<analysis::FitPart> part;
+    std::vector<analysis::FitPart> others;
+    for (int i = 0; i < Mixer::kSlots; ++i) {
+        const auto* chosen = song(slot(i).ticket);
+        if (!chosen) continue;
+        auto p = library::fitPart(*chosen, slot(i).stem, slot(i).section);
+        if (i == s) part = std::move(p);
+        else if (!slot(i).mute) others.push_back(std::move(p));
+    }
+    if (!part) return std::nullopt;
+    return SlotFit{analysis::fitScore(*part, library::fitMaster(*lead), others), part->pitched};
+}
+
+const std::vector<library::Suggestion>& MixSession::suggestions(int s)
+{
+    const auto* lead = master();
+    if (!lead) {
+        suggestions_.clear();
+        suggestionsFor_.clear();
+        return suggestions_;
+    }
+    // The other unmuted, filled slots are the mix; their stems are not suggested again.
+    std::vector<library::PartRef> mix, playing;
+    const library::Role role = slot(s).role;
+    std::string key = std::to_string(s) + "|" + std::string(library::roleKey(role)) + "|" + std::to_string(lead->ticket) + "|" +
+                      std::to_string(library_.songs().size());
+    for (int i = 0; i < Mixer::kSlots; ++i) {
+        const auto& other = slot(i);
+        key += "|" + std::to_string(other.ticket) + "," + std::to_string(other.stem) + "," + std::to_string(other.section) +
+               "," + (other.mute ? "m" : "");
+        if (i == s || other.ticket == 0) continue;
+        playing.push_back({other.ticket, other.stem, other.section});
+        if (!other.mute) mix.push_back(playing.back());
+    }
+    if (key != suggestionsFor_) {  // worked out again only when the mix changes
+        suggestions_ = library::suggest(library_.songs(), *lead, mix, playing, 5, role);
+        suggestionsFor_ = key;
+    }
+    return suggestions_;
+}
+
+ExportJob MixSession::exportJob(int bars) const
+{
+    ExportJob job;
+    std::vector<std::string> titles;
+    for (size_t s = 0; s < slots_.size(); ++s) {
+        const auto& slot = slots_[s];
+        job.gains[s] = slot.gain;
+        job.mutes[s] = slot.mute;
+        const auto* chosen = slot.used ? song(slot.ticket) : nullptr;
+        if (chosen && !slot.mute && slot.gain > 0.0f) titles.push_back(chosen->title);
+    }
+    if (const auto* lead = master())
+        job.load = [wanted = requests(*lead), bpm = analysis::medianBpm(lead->beats->beats)] { return loadSetup(wanted, bpm); };
+    job.matched = matched_;
+    job.bars = bars;
+    job.name = exportName(titles, bars);
+    return job;
+}
+
+project::Project MixSession::capture() const
+{
+    project::Project p;
+    p.master = masterWanted_;
+    p.clicks = clicks_;
+    p.matched = matched_;
+    p.phraseBars = phraseBars_;
+    for (const auto& slot : slots_) {
+        if (!slot.used) continue;
+        project::Slot saved = slot.wanted;
+        saved.role = library::roleKey(slot.role);
+        saved.gain = slot.gain;
+        saved.mute = slot.mute;
+        p.slots.push_back(std::move(saved));
+    }
+    return p;
+}
+
+void MixSession::apply(const project::Project& p)
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) removeSlot(s);
+    masterTicket_ = 0;
+    masterWanted_ = p.master;
+    error_.clear();
+    setClicks(p.clicks);
+    setMatched(p.matched);
+    setPhraseBars(p.phraseBars);
+    for (int s = 0; s < Mixer::kSlots && s < static_cast<int>(p.slots.size()); ++s) {
+        const auto& saved = p.slots[static_cast<size_t>(s)];
+        addSlot(library::roleFromKey(saved.role).value_or(library::Role::Texture));  // the first free one: s
+        at(s).wanted = saved;
+        setGain(s, saved.gain);
+        setMute(s, saved.mute);
+    }
+    resolve();
+}
+
+}  // namespace sinter::session

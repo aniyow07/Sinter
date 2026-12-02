@@ -1,0 +1,10 @@
+# session
+
+What the user is working on, without any UI, so any screen can show and change it. UI thread only
+(stems are decoded on background threads).
+
+| File | What it is |
+| --- | --- |
+| `part_lock.h/.cpp` | How a song's stem follows the master song (`LockPlan`), and loading it as a mixer part. |
+| `mix_session.h/.cpp` | `MixSession`: the master song and the slots; play, live swaps and section changes, fit and suggestions, export job, project in and out. |
+| `project_session.h/.cpp` | `ProjectSession`: the open project: open, new, rename, delete, autosave. |

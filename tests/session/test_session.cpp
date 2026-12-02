@@ -1,0 +1,190 @@
+// The mix being made and the open project, with a fake splitter and beat tracker.
+
+#include "audio/mixer.h"
+#include "audio/player.h"
+#include "session/mix_session.h"
+#include "session/project_session.h"
+#include "separation/stem_splitter.h"
+#include "support/wav_writer.h"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <thread>
+
+using namespace sinter;
+using namespace sinter::session;
+using library::Library;
+
+namespace {
+
+Library::Settings fakeSettings(const std::filesystem::path& cache)
+{
+    Library::Settings s;
+    s.cacheDir = cache;
+    s.split = [](const separation::Planar& mix, const std::function<bool(double)>&) {
+        separation::Stems stems;
+        stems.vocals = stems.drums = stems.bass = stems.other = mix;
+        return std::optional<separation::Stems>(std::move(stems));
+    };
+    s.beats = [](const separation::Planar& channels, double rate) {
+        library::BeatRecord r;
+        const double seconds = static_cast<double>(channels.at(0).size()) / rate;
+        for (double t = 0.0; t < seconds; t += 0.5) {
+            if (r.beats.size() % 4 == 0) r.downbeats.push_back(static_cast<std::int32_t>(r.beats.size()));
+            r.beats.push_back(t);
+        }
+        return r;
+    };
+    s.beatModelVersion = "fake/1";
+    s.sections = [](const separation::Planar&, double) {
+        return std::vector<library::SectionRecord>{{0.0, 4.0, "verse", std::nullopt, 0.0f}, {4.0, 8.0, "chorus", std::nullopt, 0.0f}};
+    };
+    s.sectionModelVersion = "fake/1";
+    return s;
+}
+
+void waitIdle(Library& library)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (library.busy() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE_FALSE(library.busy());
+    library.update();
+}
+
+struct Fixture {
+    test::TempDir dir{"session"};
+    std::filesystem::path wav = dir.path() / "song.wav";
+    Mixer mixer;
+    Player player;
+    Library library{fakeSettings(dir.path() / "cache")};
+    MixSession mix{mixer, player, library};
+    ProjectSession projects{project::ProjectStore(dir.path() / "projects"), mix};
+
+    Fixture()
+    {
+        test::writeWav16(wav, 44100, {test::sine(440, 44100, 8 * 44100)});
+        import();
+    }
+    void import()
+    {
+        REQUIRE(library.import(wav.string()));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        REQUIRE(library.songs()[0].beats);
+    }
+    void frame(double now)
+    {
+        library.update();
+        projects.update(now);
+        mix.update();
+    }
+    void setUpMix()
+    {
+        mix.setMaster(library.songs()[0].ticket);
+        mix.setSong(0, library.songs()[0].ticket);
+        mix.setStem(0, 2);
+        mix.setSection(0, 1);
+        mix.setGain(0, 0.5f);
+        mix.setMute(1, true);
+        mix.setPhraseBars(8);
+        mix.setClicks(false);
+        frame(0.0);
+    }
+};
+
+}  // namespace
+
+TEST_CASE_FIXTURE(Fixture, "mix: a saved mix comes back, and so does the rest of its settings")
+{
+    setUpMix();
+    REQUIRE(library.songs()[0].sections.size() == 2);
+    const auto saved = mix.capture();
+    CHECK(saved.slots.size() == 4);
+    CHECK(saved.slots[0].song.hash.size() == 64);
+
+    MixSession again(mixer, player, library);
+    again.apply(saved);
+    CHECK(again.capture() == saved);
+    REQUIRE(again.master() != nullptr);
+    CHECK(again.slot(0).stem == 2);
+    CHECK(again.slot(0).section == 1);
+    CHECK(again.slot(0).gain == 0.5f);
+    CHECK(again.slot(1).mute);
+    CHECK(again.phraseBars() == 8);
+    CHECK_FALSE(again.clicks());
+}
+
+TEST_CASE_FIXTURE(Fixture, "mix: a deleted song is missing, and comes back when imported again")
+{
+    setUpMix();
+    const auto saved = mix.capture();
+    const auto ticket = library.songs()[0].ticket;
+    REQUIRE(library.remove(ticket));
+    mix.songRemoved(ticket);
+    waitIdle(library);
+    frame(1.0);
+    REQUIRE(library.songs().empty());
+    CHECK(mix.slot(0).ticket == 0);
+    CHECK(mix.master() == nullptr);
+    CHECK(mix.capture() == saved);  // still named, with stem and section
+
+    import();
+    frame(2.0);
+    CHECK(mix.master() != nullptr);
+    CHECK(mix.slot(0).ticket == library.songs()[0].ticket);
+    CHECK(mix.slot(0).stem == 2);
+    CHECK(mix.slot(0).section == 1);
+
+    mix.clearSlot(0);  // emptied by hand: not missing, does not come back
+    frame(3.0);
+    CHECK(mix.slot(0).ticket == 0);
+    CHECK(mix.capture().slots[0].song.hash.empty());
+}
+
+TEST_CASE_FIXTURE(Fixture, "mix: at most 8 slots, and a removed one is free again")
+{
+    for (int i = 0; i < 10; ++i) mix.addSlot(library::Role::Lead);
+    CHECK(mix.usedSlots() == Mixer::kSlots);
+    mix.setGain(3, 0.2f);
+    mix.removeSlot(3);
+    CHECK(mix.usedSlots() == Mixer::kSlots - 1);
+    mix.addSlot(library::Role::Groove);
+    CHECK(mix.slot(3).used);
+    CHECK(mix.slot(3).gain == 1.0f);
+}
+
+TEST_CASE_FIXTURE(Fixture, "project: autosaves after a second, switches, and keeps each mix")
+{
+    setUpMix();
+    projects.createFromMix();
+    REQUIRE_MESSAGE(projects.isOpen(), projects.error());
+    const auto first = projects.file();
+    projects.rename("First");
+    const auto file = projects.file();
+    CHECK(file != first);
+
+    frame(10.0);
+    mix.setGain(0, 0.25f);
+    frame(10.1);
+    frame(10.9);
+    CHECK_FALSE(projects.saved());  // still being changed
+    frame(11.2);
+    CHECK(projects.saved());
+
+    mix.setGain(0, 0.75f);  // not autosaved yet: opening another project saves it
+    projects.createEmpty();
+    CHECK(projects.opening());
+    frame(11.3);
+    CHECK_FALSE(projects.opening());
+    CHECK(mix.master() == nullptr);
+    CHECK_FALSE(mix.anySlotFilled());
+    CHECK(projects.list().size() == 2);
+
+    projects.open(file);
+    frame(11.4);
+    CHECK(projects.name() == "First");
+    CHECK(mix.slot(0).gain == 0.75f);
+    CHECK(mix.master() != nullptr);
+}

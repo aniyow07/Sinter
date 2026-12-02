@@ -34,6 +34,7 @@ add_executable(sinter_tests
   library/test_stem_cache.cpp
   library/test_suggestions.cpp
   project/test_project.cpp
+  session/test_session.cpp
   separation/test_onnx_model.cpp
   separation/test_stft.cpp
   separation/test_host.cpp
@@ -43,7 +44,7 @@ add_executable(sinter_tests
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 
-target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio sinter_separation sinter_analysis sinter_library sinter_project sinter_ui doctest::doctest)
+target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio sinter_separation sinter_analysis sinter_library sinter_project sinter_session sinter_ui doctest::doctest)
 target_include_directories(sinter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_test(NAME sinter_tests COMMAND sinter_tests)
