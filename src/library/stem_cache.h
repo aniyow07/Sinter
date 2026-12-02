@@ -9,6 +9,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,15 @@ std::string hashAudio(const AudioData& audio);
 
 // Folder of one song's stems, relative to the cache folder.
 std::filesystem::path stemFolder(const std::string& hash);
+
+// Deletes a song's stem folder in two steps, so a failure never leaves half a song: first it is
+// set aside (throws std::runtime_error if a file is in use; nothing has changed then), and only
+// after `commit` (which may throw: the folder is put back) it is deleted. A folder that does not
+// exist is fine. Throws std::invalid_argument if `hash` is not an audio hash.
+void deleteStemFolder(const std::filesystem::path& cacheDir, const std::string& hash, const std::function<void()>& commit);
+
+// Deletes folders an earlier deleteStemFolder() set aside but could not finish deleting.
+void sweepDeletedStems(const std::filesystem::path& cacheDir);
 
 // The largest sample value kept as is; louder stems are scaled down to it.
 inline constexpr float kStemPeak = 0.999f;

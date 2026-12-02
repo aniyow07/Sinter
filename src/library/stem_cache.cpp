@@ -48,6 +48,43 @@ std::filesystem::path stemFolder(const std::string& hash)
 }
 
 namespace {
+constexpr const char* kDeletedSuffix = ".deleted";
+}
+
+void deleteStemFolder(const std::filesystem::path& cacheDir, const std::string& hash, const std::function<void()>& commit)
+{
+    // The hash becomes a folder to delete: accept nothing but a SHA-256.
+    const bool isHash = hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == std::string::npos;
+    if (!isHash) throw std::invalid_argument("not an audio hash: " + hash);
+    const auto folder = cacheDir / stemFolder(hash);
+    auto aside = folder;
+    aside += kDeletedSuffix;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(folder);
+    if (exists) {
+        std::filesystem::remove_all(aside, ec);  // left over from before
+        std::filesystem::rename(folder, aside, ec);
+        if (ec) throw std::runtime_error("its stem files are in use (" + ec.message() + ")");
+    }
+    try {
+        commit();
+    } catch (...) {
+        if (exists) std::filesystem::rename(aside, folder, ec);
+        throw;
+    }
+    std::filesystem::remove_all(aside, ec);  // what fails here goes at the next start
+}
+
+void sweepDeletedStems(const std::filesystem::path& cacheDir)
+{
+    std::error_code ec;
+    std::vector<std::filesystem::path> found;
+    for (std::filesystem::directory_iterator it(cacheDir / "stems", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == kDeletedSuffix) found.push_back(it->path());
+    for (const auto& path : found) std::filesystem::remove_all(path, ec);
+}
+
+namespace {
 
 // One stem as 16-bit FLAC (scaled down with a stored gain if it would clip).
 StemRecord writeStem(const std::filesystem::path& cacheDir, const std::filesystem::path& relative, const char* type,

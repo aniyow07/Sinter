@@ -72,6 +72,8 @@ struct SongEntry {
     std::string error;        // when Failed
     std::vector<StemRecord> stems;  // when Ready: vocals, drums, bass, other (+ guitar, piano when split in 6)
     bool splittingSix = false;      // a "split in 6" is queued or running (the song stays Ready; see progress)
+    bool removing = false;          // remove() was asked: leaves the list when it is done
+    std::string removeError;        // why the last remove() failed (nothing was deleted)
     std::string sixError;           // why the last "split in 6" failed (the song stays in 4 stems)
     std::vector<Role> roles;        // one per stem: its role with the user's choice applied
     std::optional<BeatRecord> beats;  // when Ready (nullopt if beat tracking failed or is off)
@@ -154,6 +156,11 @@ public:
     // False if the song cannot be split in 6 (see canSplitInSix) or the queue is full.
     bool splitInSix(std::int64_t ticket);
     bool canSplitInSix(const SongEntry& song) const;
+    // Deletes a song from the library (by ticket): its stems, analysis and manual fixes. The
+    // original file is never touched. Runs in the background, after what is queued before it.
+    // False if it cannot be removed now (see canRemove) or the queue is full.
+    bool remove(std::int64_t ticket);
+    bool canRemove(const SongEntry& song) const;  // not while it is being imported or split
     // Sets a song's manual fixes (by ticket): applied to its entry at once, saved in the background.
     void setOverrides(std::int64_t ticket, const Overrides& overrides);
     // Absolute path of one of a song's stem files.
@@ -168,15 +175,20 @@ private:
         std::int64_t songId = 0;             // save these fixes for this song
         std::optional<Overrides> overrides;
         bool splitSix = false;               // split this song (songId) in 6
+        bool remove = false;                 // delete this song (songId)
     };
     struct Event {
         SongEntry entry;
+        bool removed = false;     // the song is gone, or:
+        std::string removeError;  // it could not be deleted
     };
 
     void work();
     void process(LibraryDb* db, const std::string& dbError, const Request& request);
     void processSix(LibraryDb& db, const Request& request);
+    void processRemove(LibraryDb* db, const std::string& dbError, const Request& request);
     void send(const SongEntry& entry);
+    void send(Event event);
     bool beatsCurrent(const std::optional<BeatRecord>& beats) const;
     bool keyCurrent(const std::optional<KeyRecord>& key) const;
     std::string sectionsVersion() const;

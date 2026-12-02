@@ -634,6 +634,13 @@ std::optional<KeyRecord> LibraryDb::key(std::int64_t songId) const
     return r;
 }
 
+void LibraryDb::removeSong(std::int64_t songId)
+{
+    Statement s(impl_->db, "DELETE FROM songs WHERE id = ?");  // every other table cascades
+    s.bind(1, songId);
+    s.step();
+}
+
 void LibraryDb::setOverrides(std::int64_t songId, const Overrides& overrides)
 {
     if (overrides.key && (*overrides.key < 0 || *overrides.key >= 24))

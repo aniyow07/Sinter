@@ -100,7 +100,13 @@ void DevPanel::draw()
         chosenImports_.clear();
     }
 
-    ImGui::Begin("Sinter", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    // As large as its content, but never past the app window's edges: the rest scrolls.
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    const float scale = ImGui::GetStyle().FontScaleDpi;
+    const ImVec2 room(view->WorkPos.x + view->WorkSize.x - panelPos_.x, view->WorkPos.y + view->WorkSize.y - panelPos_.y);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(std::max(room.x, 300.0f * scale), std::max(room.y, 200.0f * scale)));
+    ImGui::Begin("Sinter", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_HorizontalScrollbar);
+    panelPos_ = ImGui::GetWindowPos();
     if (!audioError_.empty()) {
         ImGui::TextColored(kErrorColor, "Audio device error: %s", audioError_.c_str());
     } else {
@@ -233,7 +239,14 @@ void DevPanel::drawLibrary()
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("songs", 8, flags)) return;
+    // The list scrolls on its own, both ways, so a long library leaves the rest of the panel in
+    // reach. It ends at the app window's right edge: its scrollbars are always in view.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    const float edge = view->WorkPos.x + view->WorkSize.x - panelPos_.x - 2.0f * style.WindowPadding.x - style.ScrollbarSize;
+    const ImVec2 listSize(std::max(edge, 250.0f * style.FontScaleDpi), std::max(view->WorkSize.y * 0.35f, 150.0f * style.FontScaleDpi));
+    if (!ImGui::BeginTable("songs", 9, flags | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, listSize)) return;
+    ImGui::TableSetupScrollFreeze(0, 1);  // the column names stay
     ImGui::TableSetupColumn("Song", ImGuiTableColumnFlags_WidthFixed, 260.0f * ImGui::GetStyle().FontScaleDpi);
     ImGui::TableSetupColumn("Length");
     ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 200.0f * ImGui::GetStyle().FontScaleDpi);
@@ -242,6 +255,7 @@ void DevPanel::drawLibrary()
     ImGui::TableSetupColumn("Sections");
     ImGui::TableSetupColumn("Roles");
     ImGui::TableSetupColumn("Play");
+    ImGui::TableSetupColumn("Delete");
     ImGui::TableHeadersRow();
     for (const auto& song : songs) {
         ImGui::PushID(static_cast<int>(song.ticket));
@@ -417,6 +431,8 @@ void DevPanel::drawLibrary()
                 if (ImGui::SmallButton(stem.type.c_str())) player_.load(utf8(library_.stemPath(stem)), stem.gain);
             }
         ImGui::EndDisabled();
+        ImGui::TableNextColumn();
+        drawDeleteSong(song);
         ImGui::PopID();
     }
     ImGui::EndTable();
@@ -560,6 +576,57 @@ void featureCell(const library::StemRecord& stem, double start, double end)
 }
 
 } // namespace
+
+void DevPanel::drawDeleteSong(const library::SongEntry& song)
+{
+    if (song.removing) {
+        ImGui::TextDisabled("deleting...");
+        return;
+    }
+    // The master song gives a playing mix its tempo and key; loads and exports read stem files.
+    const bool master = song.ticket == mixMaster_ && mixer_.playing();
+    const bool reading = mixLoading_.valid() || exporter_.status().state == Exporter::State::Running;
+    const bool busy = !library_.canRemove(song);
+    ImGui::BeginDisabled(master || reading || busy);
+    if (ImGui::SmallButton("delete")) ImGui::OpenPopup("Delete song?");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (busy) ImGui::SetTooltip("Wait until this song is done.");
+        else if (master) ImGui::SetTooltip("This is the master song: stop the mixer first.");
+        else if (reading) ImGui::SetTooltip("Wait until the mix has loaded or the export is done.");
+        else ImGui::SetTooltip("Delete this song from Sinter. Your original file stays.");
+    }
+    if (!song.removeError.empty()) {
+        ImGui::SameLine();
+        ImGui::TextColored(kErrorColor, "not deleted");
+        ImGui::SetItemTooltip("Nothing was deleted: %s", song.removeError.c_str());
+    }
+    if (!ImGui::BeginPopupModal("Delete song?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::Text("Delete \"%s\" from Sinter?", song.title.c_str());
+    ImGui::TextUnformatted("This deletes its stems, beats, key, sections and your fixes. It cannot be undone.");
+    ImGui::TextUnformatted("Your original music file stays. To use it again, import it again (a full split).");
+    for (const auto& slot : mixSlots_)
+        if (slot.used && slot.ticket == song.ticket) {
+            ImGui::TextUnformatted("Mixer slots that use it become empty.");
+            break;
+        }
+    if (ImGui::Button("Delete") && !(master || reading || busy)) {
+        // Emptied slots go silent at the next bar line, as with any change made while playing.
+        if (library_.remove(song.ticket)) {
+            for (auto& slot : mixSlots_)
+                if (slot.ticket == song.ticket) {
+                    slot.ticket = 0;
+                    slot.section = -1;
+                }
+            if (mixMaster_ == song.ticket) mixMaster_ = 0;
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();
+    ImGui::EndPopup();
+}
 
 void DevPanel::drawSectionEditor(const library::SongEntry& song)
 {

@@ -214,10 +214,40 @@ bool Library::splitInSix(std::int64_t ticket)
     return true;
 }
 
+bool Library::canRemove(const SongEntry& song) const
+{
+    return (song.state == SongEntry::State::Ready || song.state == SongEntry::State::Failed) && !song.splittingSix &&
+           !song.removing;
+}
+
+bool Library::remove(std::int64_t ticket)
+{
+    auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == ticket; });
+    if (it == songs_.end() || !canRemove(*it)) return false;
+    if (it->songId == 0) {  // a failed import: nothing is stored; update() takes it off the list
+        it->removing = true;
+        return true;
+    }
+    Request request;
+    request.ticket = ticket;
+    request.songId = it->songId;
+    request.remove = true;
+    pending_.fetch_add(1);
+    if (!requests_.tryPush(std::move(request))) {
+        pending_.fetch_sub(1);
+        return false;
+    }
+    it->removing = true;
+    it->removeError.clear();
+    wake_.fetch_add(1);
+    wake_.notify_one();
+    return true;
+}
+
 void Library::setOverrides(std::int64_t ticket, const Overrides& overrides)
 {
     auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == ticket; });
-    if (it == songs_.end() || it->songId == 0) return;
+    if (it == songs_.end() || it->songId == 0 || it->removing) return;
     it->overrides = overrides;
     applyFixes(*it);
     Request request;
@@ -231,10 +261,21 @@ void Library::setOverrides(std::int64_t ticket, const Overrides& overrides)
 
 void Library::update()
 {
+    std::erase_if(songs_, [](const SongEntry& e) { return e.removing && e.songId == 0; });
     Event event;
     while (events_.tryPop(event)) {
         SongEntry& in = event.entry;
         auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == in.ticket; });
+        if (event.removed || !event.removeError.empty()) {
+            if (it == songs_.end()) continue;
+            if (event.removed) {
+                songs_.erase(it);
+            } else {
+                it->removing = false;
+                it->removeError = std::move(event.removeError);
+            }
+            continue;
+        }
         // A song already in the list (same database id) is updated instead of listed twice.
         if (in.songId != 0) {
             auto same = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) {
@@ -242,11 +283,13 @@ void Library::update()
             });
             if (same != songs_.end()) {
                 in.ticket = same->ticket;
+                in.removing = same->removing;
                 *same = std::move(in);
                 if (it != songs_.end()) songs_.erase(it);
                 continue;
             }
         }
+        if (it != songs_.end()) in.removing = it->removing;  // a removal may still be queued behind this
         if (it != songs_.end()) *it = std::move(in);
         else songs_.push_back(std::move(in));
     }
@@ -265,7 +308,11 @@ bool Library::busy() const { return pending_.load() > 0; }
 
 void Library::send(const SongEntry& entry)
 {
-    Event event{entry};
+    send(Event{entry, false, {}});
+}
+
+void Library::send(Event event)
+{
     while (!events_.tryPush(std::move(event))) {
         if (stop_) return;  // the UI is gone
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -276,6 +323,7 @@ void Library::work()
 {
     std::string dbError;
     std::unique_ptr<LibraryDb> db = LibraryDb::open(settings_.cacheDir / "library.db", dbError);
+    sweepDeletedStems(settings_.cacheDir);
 
     // Saved songs first (tickets below zero, so they never clash with imports).
     std::vector<SongEntry> needAnalysis;
@@ -329,6 +377,8 @@ void Library::work()
                     // Kept for this session in the entry; lost on restart. Nothing else to do here.
                 }
             }
+        } else if (request.remove) {
+            processRemove(db.get(), dbError, request);
         } else if (request.splitSix) {
             if (db) processSix(*db, request);
         } else {
@@ -424,6 +474,22 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
         progressTicket_ = 0;
         fail(ex.what());
     }
+}
+
+void Library::processRemove(LibraryDb* db, const std::string& dbError, const Request& request)
+{
+    Event event;
+    event.entry.ticket = request.ticket;
+    try {
+        if (db == nullptr) throw std::runtime_error("library database unavailable: " + dbError);
+        for (const auto& song : db->allSongs())
+            if (song.id == request.songId)
+                deleteStemFolder(settings_.cacheDir, song.hash, [&] { db->removeSong(song.id); });
+        event.removed = true;
+    } catch (const std::exception& e) {
+        event.removeError = e.what();
+    }
+    send(std::move(event));
 }
 
 void Library::processSix(LibraryDb& db, const Request& request)

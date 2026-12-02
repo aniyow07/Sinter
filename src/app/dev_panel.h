@@ -10,6 +10,8 @@
 #include "ui/library_map.h"
 #include "ui/visual_state.h"
 
+#include <imgui.h>
+
 #include <array>
 #include <functional>
 #include <future>
@@ -42,6 +44,7 @@ public:
 private:
     void drawPlayer();
     void drawLibrary();
+    void drawDeleteSong(const library::SongEntry& song);  // the button and its "are you sure?"
     void drawSectionEditor(const library::SongEntry& song);  // inside a popup
     void drawMixer();
     void drawSlotFit(const library::SongEntry& master, int slotIndex);  // "fit 0.82" + breakdown
@@ -95,6 +98,7 @@ private:
         // its result dropped when ready.
         std::future<std::optional<PartSource>> swapLoading;
     };
+    ImVec2 panelPos_{0.0f, 0.0f};  // the panel's place in the last frame, for its largest size
     std::int64_t mixMaster_ = 0;  // song ticket (0 = none chosen)
     std::array<MixSlot, Mixer::kSlots> mixSlots_{};
     bool mixClicks_ = true;

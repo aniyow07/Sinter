@@ -13,6 +13,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
+#include <stdexcept>
 #include <thread>
 
 using namespace sinter;
@@ -624,4 +626,93 @@ TEST_CASE("Library: a failed 6-stem split leaves the song in 4 stems")
     CHECK(e.stems.size() == 4);
     CHECK(e.sixError == "no htdemucs_6s here");
     CHECK(library.canSplitInSix(e));  // can be tried again
+}
+
+TEST_CASE("Library deletes a song: stems and data gone, the original file and other songs untouched")
+{
+    test::TempDir dir("library_remove");
+    const auto cache = dir.path() / "cache";
+    const auto a = dir.path() / "a.wav", b = dir.path() / "b.wav";
+    test::writeWav16(a, 44100, {test::sine(440, 44100, 44100)});
+    test::writeWav16(b, 44100, {test::sine(330, 44100, 44100)});
+    const auto size = std::filesystem::file_size(a);
+    std::atomic<int> splits{0};
+    {
+        Library library({cache, fakeSplitter(splits)});
+        REQUIRE(library.import(utf8(a)));
+        REQUIRE(library.import(utf8(b)));
+        CHECK_FALSE(library.remove(library.songs()[0].ticket));  // still importing
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 2);
+        const SongEntry song = library.songs()[0];
+        const auto folder = library.stemPath(song.stems[0]).parent_path();
+        const auto otherStem = library.stemPath(library.songs()[1].stems[0]);
+        Overrides fixes;
+        fixes.beatOneShift = 1;
+        library.setOverrides(song.ticket, fixes);
+
+        // A stem file in use: nothing is deleted, and it can be tried again.
+        {
+            std::ifstream inUse(library.stemPath(song.stems[0]), std::ios::binary);
+            REQUIRE(inUse.good());
+            REQUIRE(library.remove(song.ticket));
+            CHECK(library.songs()[0].removing);
+            CHECK_FALSE(library.remove(song.ticket));  // already asked
+            waitIdle(library);
+            REQUIRE(library.songs().size() == 2);
+            CHECK_FALSE(library.songs()[0].removing);
+            CHECK_FALSE(library.songs()[0].removeError.empty());
+            CHECK(std::filesystem::exists(library.stemPath(song.stems[3])));
+        }
+        REQUIRE(library.remove(song.ticket));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        CHECK(library.songs()[0].title == "b");
+        CHECK_FALSE(std::filesystem::exists(folder));
+        CHECK(std::filesystem::exists(otherStem));
+        CHECK(std::filesystem::file_size(a) == size);  // the original
+    }
+    Library library({cache, fakeSplitter(splits)});  // still gone after a restart
+    waitIdle(library);
+    REQUIRE(library.songs().size() == 1);
+    CHECK(library.songs()[0].state == SongEntry::State::Ready);
+    REQUIRE(library.import(utf8(a)));  // a full import again, without the old fixes
+    waitIdle(library);
+    REQUIRE(library.songs().size() == 2);
+    CHECK(splits == 3);
+    CHECK(library.songs()[1].overrides.empty());
+}
+
+TEST_CASE("Library removes a failed import from the list")
+{
+    test::TempDir dir("library_remove_failed");
+    std::atomic<int> splits{0};
+    Library library({dir.path() / "cache", fakeSplitter(splits)});
+    REQUIRE(library.import(utf8(dir.path() / "missing.wav")));
+    waitIdle(library);
+    REQUIRE(library.songs().size() == 1);
+    CHECK(library.remove(library.songs()[0].ticket));
+    library.update();
+    CHECK(library.songs().empty());
+}
+
+TEST_CASE("Deleting a stem folder: only a real hash, put back if the database fails, leftovers swept")
+{
+    test::TempDir dir("library_delete_folder");
+    const auto stems = dir.path() / "stems";
+    const std::string hash(64, 'a');
+    std::filesystem::create_directories(stems / hash);
+    std::ofstream(stems / hash / "vocals.flac") << "x";
+    for (const std::string bad : {"", ".", "..", "abc", "../../something"})
+        CHECK_THROWS_AS(deleteStemFolder(dir.path(), bad, [] {}), std::invalid_argument);
+    CHECK_THROWS(deleteStemFolder(dir.path(), hash, [] { throw std::runtime_error("database"); }));
+    CHECK(std::filesystem::exists(stems / hash / "vocals.flac"));
+
+    bool committed = false;
+    deleteStemFolder(dir.path(), std::string(64, 'b'), [&] { committed = true; });  // no folder: fine
+    CHECK(committed);
+    std::filesystem::create_directories(stems / (hash + ".deleted"));
+    sweepDeletedStems(dir.path());
+    CHECK_FALSE(std::filesystem::exists(stems / (hash + ".deleted")));
+    CHECK(std::filesystem::exists(stems / hash));
 }

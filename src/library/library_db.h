@@ -147,6 +147,9 @@ public:
     // title, duration). Returns its id.
     std::int64_t saveSong(const SongRecord& song);
 
+    // Removes a song and everything stored about it (not its stem files).
+    void removeSong(std::int64_t songId);
+
     // Replaces all stems of a song (with their loudness, features and suggested roles if set).
     void setStems(std::int64_t songId, const std::vector<StemRecord>& stems);
     std::vector<StemRecord> stems(std::int64_t songId) const;
