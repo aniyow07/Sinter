@@ -1,7 +1,8 @@
 #pragma once
 
-// DevPanel: the temporary test-bench panel used while building Step 1
-// (tone, song player, device info, debug buttons). The real UI replaces it later.
+// DevPanel: owns the library, the mix and the open project, moves them on every frame, and draws
+// the hidden debug panel (F12): the old test bench, with what has no screen (section editor, map,
+// roles, tone, device).
 
 #include "audio/exporter.h"
 #include "audio/mixer.h"
@@ -42,6 +43,14 @@ public:
     // What the background visuals show this frame (updated by draw()).
     const ui::VisualInput& visualInput() const noexcept { return visualInput_; }
     bool visualsOn() const noexcept { return visualsOn_; }
+    library::Library& library() noexcept { return library_; }
+    Exporter& exporter() noexcept { return exporter_; }
+    void chooseImports() { openImportDialog(); }
+    void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1, 2, 3; off where numbers are typed
+    void setHeldOnScreen(int effect) noexcept { screenHold_ = effect; }  // each frame: 1..3, 0 none
+    void setSoundDelay(float ms) noexcept { syncCalibrationMs_ = ms; }
+    float soundDelay() const noexcept { return syncCalibrationMs_; }
+    session::MixSession& mix() noexcept { return mix_; }
     session::ProjectSession& projects() noexcept { return projects_; }
     void releaseHold();  // nothing is held any more (the window was minimized)
     void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
@@ -98,6 +107,8 @@ private:
     bool visualsOn_ = true;
     // Hold-to-play effects: the key held most recently wins (0 none, 1 stutter, 2 filter, 3 tape stop).
     int holdKey_ = 0;
+    bool holdKeys_ = true;
+    int screenHold_ = 0;  // held with the mouse
     std::string visualsStatus_;
 
     // Recording the mixer to files (Mixer::recorder()).

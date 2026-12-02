@@ -982,7 +982,7 @@ void DevPanel::updateHoldKeys()
 {
     static constexpr std::array<ImGuiKey, 3> kKeys = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3};
     const ImGuiIO& io = ImGui::GetIO();
-    const bool typing = io.WantTextInput;
+    const bool typing = io.WantTextInput || !holdKeys_;
     for (int k = 0; k < 3; ++k)  // a new press takes over
         if (!typing && ImGui::IsKeyPressed(kKeys[static_cast<size_t>(k)], false)) holdKey_ = k + 1;
     if (holdKey_ > 0 && (typing || !ImGui::IsKeyDown(kKeys[static_cast<size_t>(holdKey_ - 1)]))) {
@@ -991,14 +991,16 @@ void DevPanel::updateHoldKeys()
             if (ImGui::IsKeyDown(kKeys[static_cast<size_t>(k)])) holdKey_ = k + 1;
     }
     if (!mixer_.playing()) holdKey_ = 0;
-    if (holdKey_ == 1) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
-    mixer_.setHoldEffect(static_cast<dsp::HoldEffects::Effect>(holdKey_));
-    mixer_.holdChanges(holdKey_ != 0);  // picks made during a hold land together after it
+    const int held = holdKey_ != 0 ? holdKey_ : mixer_.playing() ? screenHold_ : 0;
+    if (held == 1) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
+    mixer_.setHoldEffect(static_cast<dsp::HoldEffects::Effect>(held));
+    mixer_.holdChanges(held != 0);  // picks made during a hold land together after it
 }
 
 void DevPanel::releaseHold()
 {
     holdKey_ = 0;
+    screenHold_ = 0;
     mixer_.setHoldEffect(dsp::HoldEffects::Effect::None);
     mixer_.holdChanges(false);
 }

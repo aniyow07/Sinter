@@ -32,6 +32,7 @@ public:
     void end();
 
     const Theme& theme() const { return theme_; }
+    Rgb litText() const;  // readable on the lit colour
     float scale() const { return scale_; }
     ImVec2 at(float x, float y) const { return {origin_.x + x * scale_, origin_.y + y * scale_}; }
 
@@ -45,7 +46,12 @@ public:
     bool key(const char* id, const Box& box, std::string_view label, float size = 20.0f, Key kind = Key::Plain);
     bool area(const char* id, const Box& box);  // an invisible button
     bool slider(const char* id, const Box& box, float& value, float low, float high);
-    bool input(const char* id, const Box& box, char* buffer, size_t size, float textSize, bool focus);  // true on Enter
+    bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim
+    enum class Pad { None, Off, Waiting, On, Hint };  // None: nothing to play here; Hint: a lit edge, fits well
+    bool pad(const char* id, const Box& box, Pad state, bool chosen);
+    void led(const Box& box, bool on);
+    bool input(const char* id, const Box& box, char* buffer, size_t size, float textSize, bool focus,
+               bool search = false);  // true on Enter; search: Esc empties it
     void swatch(const Box& box, const Theme& theme);  // a tiny faceplate
 
 private:

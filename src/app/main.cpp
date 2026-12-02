@@ -9,7 +9,11 @@
 #include "session/app_settings.h"
 #include "ui/fonts.h"
 #include "ui/hardware.h"
+#include "ui/jam_screen.h"
+#include "ui/library_screen.h"
+#include "ui/mix_screen.h"
 #include "ui/settings_screen.h"
+#include "ui/song_picker.h"
 #include "ui/start_screen.h"
 #include "ui/visual_state.h"
 #include "ui/visuals.h"
@@ -93,10 +97,18 @@ int main(int, char**)
     const sinter::ui::Fonts fonts(std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts");
     const auto settingsFile = sinter::library::Library::defaultCacheDir() / "settings.json";
     sinter::session::AppSettings settings = sinter::session::loadSettings(settingsFile);
-    enum class Screen { Start, Settings, Panel };  // Panel: the old one, until the jam and library screens exist
+    enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
+    Screen beforeLibrary = Screen::Start;  // where Back goes
+    Screen beforePanel = Screen::Start;
     bool settingsChanged = false;
     sinter::ui::StartScreen startScreen;
+    sinter::ui::JamScreen jamScreen;
+    sinter::ui::SongPicker songPicker;
+    sinter::ui::LibraryScreen libraryScreen;
+    sinter::ui::MixScreen mixScreen;
+    sinter::ui::SettingsScreen settingsScreen;
+    bool opened = false;  // a project was just opened: without songs, choose them first
 
     bool done = false;
     while (!done) {
@@ -118,37 +130,97 @@ int main(int, char**)
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
 
+        panel.mix().setGuitarAndPiano(settings.guitarAndPiano);
+        const sinter::session::AppSettings before = settings;
+        panel.setSoundDelay(settings.soundDelayMs);
+        panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Visuals || screen == Screen::Panel);
+        panel.setHeldOnScreen(screen == Screen::Mix ? mixScreen.heldEffect() : 0);
         panel.update();
+        if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) {
+            if (screen == Screen::Panel) {
+                screen = beforePanel;
+            } else {
+                beforePanel = screen;
+                screen = Screen::Panel;
+            }
+        }
         if (screen == Screen::Panel) {
             ImGui::SetNextWindowPos(ImVec2(20 * scale, 60 * scale), ImGuiCond_FirstUseEver);
             panel.draw();
+            settings.soundDelayMs = panel.soundDelay();
             ImGui::SetNextWindowPos(ImVec2(20 * scale, 10 * scale));
             ImGui::Begin("back", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
-            if (ImGui::Button("Start screen")) {
-                screen = Screen::Start;
-                startScreen.show();
-            }
+            if (ImGui::Button("Back (F12)")) screen = beforePanel;
+            ImGui::End();
+        } else if (screen == Screen::Visuals) {
+            ImGui::SetNextWindowPos(ImVec2(20 * scale, 20 * scale));
+            ImGui::Begin("back", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                              ImGuiWindowFlags_NoBackground);
+            if (!visuals->available()) ImGui::TextUnformatted("Visuals are not available here.");
+            if (ImGui::Button("Back (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape)) screen = Screen::Mix;
             ImGui::End();
         } else {
-            const sinter::session::AppSettings before = settings;
             sinter::ui::Hardware hw(fonts, sinter::ui::themeById(settings.theme), sinter::ui::fontSetById(settings.fonts),
                                     settings.textSize);
             hw.begin("screen");
             if (screen == Screen::Start) {
                 using Action = sinter::ui::StartScreen::Action;
                 const Action action = startScreen.draw(hw, panel.projects());
-                if (action == Action::OpenedProject || action == Action::Library) screen = Screen::Panel;
+                if (action == Action::OpenedProject) {
+                    screen = Screen::Jam;
+                    opened = true;
+                }
+                else if (action == Action::Library) {
+                    beforeLibrary = Screen::Start;
+                    screen = Screen::Library;
+                }
                 else if (action == Action::Settings) screen = Screen::Settings;
-            } else if (sinter::ui::drawSettingsScreen(hw, settings)) {
+            } else if (screen == Screen::Jam) {
+                using Action = sinter::ui::JamScreen::Action;
+                const auto& heard = panel.visualInput();
+                const Action action = jamScreen.draw(
+                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}});
+                if (action == Action::Projects) {
+                    screen = Screen::Start;
+                    startScreen.show();
+                } else if (action == Action::Mix) {
+                    screen = Screen::Mix;
+                } else if (action == Action::Songs || (opened && !panel.projects().opening() && panel.mix().projectSongs().empty())) {
+                    screen = Screen::Songs;
+                }
+                if (!panel.projects().opening()) opened = false;
+            } else if (screen == Screen::Songs) {
+                using Action = sinter::ui::SongPicker::Action;
+                const Action action = songPicker.draw(hw, panel.mix());
+                if (action == Action::Done) screen = Screen::Jam;
+                else if (action == Action::Library) {
+                    beforeLibrary = Screen::Songs;
+                    screen = Screen::Library;
+                }
+            } else if (screen == Screen::Library) {
+                using Action = sinter::ui::LibraryScreen::Action;
+                const bool exporting = panel.exporter().status().state == sinter::Exporter::State::Running;
+                const Action action = libraryScreen.draw(hw, {panel.library(), panel.mix(), player, mixer.playing(), exporting});
+                if (action == Action::Import) panel.chooseImports();
+                if (action == Action::Back) {
+                    screen = beforeLibrary;
+                    if (screen == Screen::Start) startScreen.show();
+                }
+            } else if (screen == Screen::Mix) {
+                using Action = sinter::ui::MixScreen::Action;
+                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings});
+                if (action == Action::Back) screen = Screen::Jam;
+                if (action == Action::Visuals) screen = Screen::Visuals;
+            } else if (settingsScreen.draw(hw, settings)) {
                 screen = Screen::Start;
                 startScreen.show();
             }
             hw.end();
-            settingsChanged = settingsChanged || settings != before;
-            if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
-                sinter::session::saveSettings(settingsFile, settings);
-                settingsChanged = false;
-            }
+        }
+        settingsChanged = settingsChanged || settings != before;
+        if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
+            sinter::session::saveSettings(settingsFile, settings);
+            settingsChanged = false;
         }
 
         ImGui::Render();
@@ -160,7 +232,7 @@ int main(int, char**)
         Uint32 width = 0, height = 0;
         SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &swapchain, &width, &height);
         if (swapchain != nullptr && !minimized) {
-            const bool showVisuals = panel.visualsOn() && visuals->available();
+            const bool showVisuals = visuals->available() && (screen == Screen::Visuals || (screen == Screen::Panel && panel.visualsOn()));
             if (showVisuals) {
                 visualState.update(panel.visualInput(), io.DeltaTime, static_cast<float>(SDL_GetTicks()) / 1000.0f);
                 visualState.setSize(static_cast<float>(width), static_cast<float>(height));

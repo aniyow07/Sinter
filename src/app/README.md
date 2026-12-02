@@ -7,4 +7,4 @@ this thin: it wires modules together and draws UI, but owns no engine logic.
 | --- | --- |
 | `main.cpp` | Creates the window, GPU device, audio modules; runs the main loop. |
 | `dev_panel_project.cpp` | `DevPanel`, the projects row. |
-| `dev_panel.h/.cpp` | Temporary Step 1 test bench (song player, tone, device info, debug buttons). Replaced by the real UI later. |
+| `dev_panel.h/.cpp` | `DevPanel`: owns the library, the mix and the open project; draws the hidden debug panel (F12). |

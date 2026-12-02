@@ -5,12 +5,22 @@ add_library(sinter_ui STATIC
   fonts.h
   hardware.cpp
   hardware.h
+  jam_screen.cpp
+  jam_screen.h
   library_map.cpp
   library_map.h
+  library_screen.cpp
+  library_screen.h
   map_layout.cpp
   map_layout.h
+  mix_screen.cpp
+  mix_screen.h
   settings_screen.cpp
   settings_screen.h
+  song_list_view.cpp
+  song_list_view.h
+  song_picker.cpp
+  song_picker.h
   start_screen.cpp
   start_screen.h
   theme.cpp

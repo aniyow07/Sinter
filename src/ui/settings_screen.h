@@ -1,13 +1,18 @@
 #pragma once
 
-// SettingsScreen: theme, fonts, text size and the guitar and piano columns.
+// SettingsScreen: theme, fonts, text size, guitar and piano columns, sound delay; and the credits.
 
 #include "session/app_settings.h"
 #include "ui/hardware.h"
 
 namespace sinter::ui {
 
-// Draws it and changes `settings`; true when Back was pressed.
-bool drawSettingsScreen(Hardware& hw, session::AppSettings& settings);
+class SettingsScreen {
+public:
+    bool draw(Hardware& hw, session::AppSettings& settings);  // changes them; true when Back was pressed
+
+private:
+    bool credits_ = false;
+};
 
 }  // namespace sinter::ui

@@ -26,6 +26,12 @@ ImU32 Hardware::colour(Rgb c, float alpha) const
     return IM_COL32((c >> 16) & 255u, (c >> 8) & 255u, c & 255u, static_cast<int>(alpha * 255.0f));
 }
 
+Rgb Hardware::litText() const
+{
+    const Rgb face = theme_.lit.face;
+    return ((face >> 16) & 255u) * 3 + ((face >> 8) & 255u) * 6 + (face & 255u) < 1000 ? 0xffffff : kShell;
+}
+
 void Hardware::rect(const Box& b, Rgb c, float round)
 {
     draw_->AddRectFilled(at(b.x, b.y), at(b.x + b.w, b.y + b.h), colour(c), round * scale_);
@@ -170,8 +176,7 @@ bool Hardware::key(const char* id, const Box& b, std::string_view label, float s
     if (kind == Key::Main) {
         face = theme_.lit.face;
         edge = theme_.lit.bottom;
-        ink = kShell;
-        if (((face >> 16) & 255u) * 3 + ((face >> 8) & 255u) * 6 + (face & 255u) < 1000) ink = 0xffffff;
+        ink = litText();
     } else if (kind == Key::Dark) {
         face = kShell;
         edge = 0x000000;
@@ -207,7 +212,55 @@ bool Hardware::slider(const char* id, const Box& b, float& value, float low, flo
     return changed;
 }
 
-bool Hardware::input(const char* id, const Box& b, char* buffer, size_t size, float textSize, bool focus)
+bool Hardware::fader(const char* id, const Box& b, float& value, float low, float high, bool live)
+{
+    area(id, b);
+    bool changed = false;
+    const float travel = b.h - 44.0f;
+    if (live && ImGui::IsItemActive()) {
+        const float t = std::clamp((ImGui::GetIO().MousePos.y - at(0.0f, b.y + 22.0f).y) / (travel * scale_), 0.0f, 1.0f);
+        const float now = std::round((high - t * (high - low)) * 100.0f) / 100.0f;
+        changed = now != value;
+        value = now;
+    }
+    const float x = b.x + b.w * 0.5f, y = b.y + travel * (high - value) / (high - low);
+    rect({x - 4.0f, b.y, 8.0f, b.h}, mix(theme_.text, theme_.body, 0.5f), 3.0f);
+    rect({x - 3.0f, b.y + 1.0f, 6.0f, b.h - 2.0f}, kShell, 3.0f);
+    rect({x - 14.0f, y + 3.0f, 28.0f, 44.0f}, 0x0c0d0d, 3.0f);
+    rect({x - 14.0f, y, 28.0f, 44.0f}, 0x2b2e2f, 3.0f);
+    rect({x - 14.0f, y + 20.0f, 28.0f, 4.0f}, live ? 0xffffff : 0x6a6e70, 0.0f);
+    return changed;
+}
+
+bool Hardware::pad(const char* id, const Box& b, Pad state, bool chosen)
+{
+    if (state == Pad::None) {
+        rect(b, theme_.none, 4.0f);
+        return false;
+    }
+    const bool clicked = area(id, b);
+    Bevel v = state == Pad::On ? theme_.lit : theme_.pad;
+    if (state == Pad::Waiting) v = {mix(theme_.waiting, 0xffffff, 0.2f), theme_.waiting, mix(theme_.waiting, 0x000000, 0.35f)};
+    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) v.face = mix(v.face, 0xffffff, 0.1f);
+    if (ImGui::IsItemActive()) v.top = v.face;
+    if (state == Pad::Hint) {
+        rect(b, theme_.lit.top, 4.0f);
+        bevel({b.x + 5.0f, b.y + 5.0f, b.w - 10.0f, b.h - 10.0f}, v, 3.0f);
+    } else {
+        bevel(b, v, 4.0f);
+    }
+    if (chosen)  // the part the section and mute keys are about
+        draw_->AddRect(at(b.x + 4.0f, b.y + 4.0f), at(b.x + b.w - 4.0f, b.y + b.h - 7.0f), colour(0xffffff, 0.85f), 3.0f * scale_, 0, 2.0f * scale_);
+    return clicked;
+}
+
+void Hardware::led(const Box& b, bool on)
+{
+    rect({b.x - 2.0f, b.y - 2.0f, b.w + 4.0f, b.h + 4.0f}, kShell, b.h * 0.5f + 2.0f);
+    rect(b, on ? 0xff3b1f : 0x5a1d14, b.h * 0.5f);
+}
+
+bool Hardware::input(const char* id, const Box& b, char* buffer, size_t size, float textSize, bool focus, bool search)
 {
     rect(b, kShell, 4.0f);
     rect({b.x + 6.0f, b.y + 6.0f, b.w - 12.0f, b.h - 12.0f}, theme_.lcd, 1.0f);
@@ -223,7 +276,8 @@ bool Hardware::input(const char* id, const Box& b, char* buffer, size_t size, fl
     ImGui::SetCursorScreenPos({at(b.x + 20.0f, 0.0f).x, at(0.0f, b.y + b.h * 0.5f).y - ImGui::GetFontSize() * 0.5f});
     ImGui::SetNextItemWidth((b.w - 40.0f) * scale_);
     if (focus) ImGui::SetKeyboardFocusHere();
-    const bool enter = ImGui::InputText(id, buffer, size, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    const bool enter = ImGui::InputText(id, buffer, size, ImGuiInputTextFlags_EnterReturnsTrue |
+                                                              (search ? ImGuiInputTextFlags_EscapeClearsAll : ImGuiInputTextFlags_AutoSelectAll));
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(5);
     ImGui::PopFont();
