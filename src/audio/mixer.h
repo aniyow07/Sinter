@@ -13,7 +13,7 @@
 //   render worker - stretches every slot (PartRenderer) about 100 ms ahead of playback into
 //                   one lock-free ring per slot (started by start(), "Pro Audio" priority)
 //   audio thread  - render(): reads the same frames from every ring, applies each slot's
-//                   fader and mute (ramped over 10 ms), sums, low-cut, limiter; the metronome
+//                   fader and mute (ramped over 10 ms), sums, hold effects, low-cut, limiter; the metronome
 //                   is added after the limiter (delayed to match it), so recordings leave it out
 //
 // Swaps: swap() hands a new part for a slot to the worker, which switches it at the next bar
@@ -37,6 +37,7 @@
 #include "common/audio_clock.h"
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
+#include "dsp/hold_effects.h"
 #include "dsp/limiter.h"
 #include "dsp/linear_ramp.h"
 #include "dsp/low_cut.h"
@@ -84,6 +85,10 @@ public:
     void setMute(int slot, bool muted) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
+    // Hold-to-play effect on the whole mix (before the limiter), from the next audio block:
+    // the effect whose key is held now, None on release. See dsp/hold_effects.h.
+    void setHoldEffect(dsp::HoldEffects::Effect effect) noexcept;
+    void setStutterBeats(double beats) noexcept;  // stutter slice: 0.125 or 0.25 beat (clamped 1/32..1)
     // Loudness matching on (each part's matchGain) or off (raw). Ramped; heard after the
     // ~100 ms the worker renders ahead.
     void setMatched(bool on) noexcept;
@@ -182,6 +187,8 @@ private:
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::atomic<float> masterGain_{1.0f};
+    std::atomic<int> holdEffect_{0};          // dsp::HoldEffects::Effect
+    std::atomic<double> stutterBeats_{0.125};
     std::atomic<bool> matched_{true};
     std::atomic<float> peak_{0.0f};         // audio -> main, reset by status()
     std::atomic<float> limiterGain_{1.0f};  // audio -> main, reset by status()
@@ -212,6 +219,7 @@ private:
     dsp::LinearRamp masterRamp_;  // master gain times the start/stop fade
     dsp::LowCut lowCut_;
     dsp::Limiter limiter_;
+    dsp::HoldEffects effects_;
     std::vector<float> readLeft_, readRight_, busLeft_, busRight_, slotLeft_, slotRight_, masterGains_, clicks_;
     std::vector<float> clickDelay_;  // the metronome, delayed by the limiter's latency
     size_t clickDelayAt_ = 0;

@@ -48,6 +48,8 @@ private:
     void drawRecorder();
     void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
     void drawSync();    // the heard beat flashing, slot levels, latency calibration
+    void updateHoldKeys();  // once per frame: keys 1/2/3 held -> Mixer::setHoldEffect
+    void drawHoldEffects();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
     void drawTone();
@@ -107,6 +109,8 @@ private:
     double syncBpm_ = 0.0;
     ui::VisualInput visualInput_;
     bool visualsOn_ = true;
+    // Hold-to-play effects: the key held most recently wins (0 none, 1 stutter, 2 filter, 3 tape stop).
+    int holdKey_ = 0;
     std::string visualsStatus_;
 
     // Recording the mixer to files (Mixer::recorder()).

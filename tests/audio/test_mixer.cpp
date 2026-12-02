@@ -380,3 +380,30 @@ TEST_CASE("mixer: the beat clock follows playback, and each slot's level is publ
     CHECK(levels[0] == 0.0f);
     CHECK(mixer.takeSlotLevels()[2] == 0.0f);  // reading resets them
 }
+
+TEST_CASE("mixer: a held effect plays on the mix, and the mix is back on release")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(220.0, 0.5, 10.0));
+    mixer.start(std::move(setup));
+    // 2 s count-in, then the part. Tape stop held from 3.0 s to 4.0 s of playback (1 beat = 0.5 s).
+    const auto left = play(mixer, 5.0, [&](size_t frame) {
+        const double t = static_cast<double>(frame) / kRate;
+        mixer.setHoldEffect(t >= 3.0 && t < 4.0 ? dsp::HoldEffects::Effect::TapeStop : dsp::HoldEffects::Effect::None);
+    });
+    const auto status = mixer.status();
+    mixer.stop();
+    auto rmsOf = [&](double from, double to) {
+        double sum = 0.0;
+        const auto a = static_cast<size_t>(from * kRate), b = static_cast<size_t>(to * kRate);
+        for (size_t i = a; i < b; ++i) sum += static_cast<double>(left[i]) * left[i];
+        return std::sqrt(sum / static_cast<double>(b - a));
+    };
+    CHECK(rmsOf(2.6, 2.9) > 0.3);    // playing
+    CHECK(rmsOf(3.6, 3.95) < 0.01);  // stopped (half a beat after the stop ended)
+    CHECK(rmsOf(4.2, 4.9) > 0.3);    // back
+    CHECK(status.underruns == 0);
+}

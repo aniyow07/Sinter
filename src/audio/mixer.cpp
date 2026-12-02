@@ -142,6 +142,10 @@ void Mixer::setClicks(bool on) noexcept { mutes_[kClickRing].store(!on); }
 
 void Mixer::setMasterGain(float gain) noexcept { masterGain_.store(std::max(0.0f, gain)); }
 
+void Mixer::setHoldEffect(dsp::HoldEffects::Effect effect) noexcept { holdEffect_.store(static_cast<int>(effect)); }
+
+void Mixer::setStutterBeats(double beats) noexcept { stutterBeats_.store(std::clamp(beats, 1.0 / 32.0, 1.0)); }
+
 bool Mixer::swap(int slot, std::optional<PartSource> part)
 {
     if (slot < 0 || slot >= kSlots || !active_.load()) return false;
@@ -442,6 +446,7 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
     limiter_.prepare(sampleRate);
     clickDelay_.assign(static_cast<size_t>(std::max(1, limiter_.latency())), 0.0f);
     limiterLatency_.store(limiter_.latency());
+    effects_.prepare(sampleRate);
     clickDelayAt_ = 0;
 }
 
@@ -460,6 +465,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         }
         lowCut_.reset();
         limiter_.reset();
+        effects_.reset();
         std::fill(clickDelay_.begin(), clickDelay_.end(), 0.0f);
         clickDelayAt_ = 0;
     }
@@ -516,6 +522,12 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         if (level > slotLevels_[i].load(std::memory_order_relaxed)) slotLevels_[i].store(level, std::memory_order_relaxed);
         if (recordStems) recorder_.pushStem(r, slotLeft_.data(), slotRight_.data(), frames);
     }
+    // Hold effects: the live mix keeps running underneath, so a release lands in time.
+    const auto held = active ? static_cast<dsp::HoldEffects::Effect>(holdEffect_.load(std::memory_order_relaxed))
+                             : dsp::HoldEffects::Effect::None;
+    const double bpf = beatsPerFrame_.load(std::memory_order_relaxed);
+    effects_.process(busLeft_.data(), busRight_.data(), frames, held, bpf > 0.0 ? 1.0 / bpf : deviceRate_.load(),
+                     stutterBeats_.load(std::memory_order_relaxed));  // always: it keeps the history for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};
     lowCut_.process(bus, 2, frames);
     limiter_.process(bus, 2, frames);

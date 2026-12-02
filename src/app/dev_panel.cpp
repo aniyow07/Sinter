@@ -89,6 +89,7 @@ DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, 
 void DevPanel::draw()
 {
     updateSync();
+    updateHoldKeys();
     {
         std::lock_guard lock(chosenMutex_);
         if (!chosenFile_.empty()) {
@@ -1112,7 +1113,42 @@ void DevPanel::drawMixer()
     if (status.underruns > 0) ImGui::TextColored(kErrorColor, "%d underruns (the worker fell behind)", status.underruns);
     if (!mixError_.empty()) ImGui::TextColored(kErrorColor, "%s", mixError_.c_str());
     drawSync();
+    drawHoldEffects();
     drawRecorder();
+}
+
+void DevPanel::updateHoldKeys()
+{
+    static constexpr std::array<ImGuiKey, 3> kKeys = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3};
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool typing = io.WantTextInput;
+    for (int k = 0; k < 3; ++k)  // a new press takes over
+        if (!typing && ImGui::IsKeyPressed(kKeys[static_cast<size_t>(k)], false)) holdKey_ = k + 1;
+    if (holdKey_ > 0 && (typing || !ImGui::IsKeyDown(kKeys[static_cast<size_t>(holdKey_ - 1)]))) {
+        holdKey_ = 0;  // released: fall back to another key still held
+        for (int k = 0; k < 3 && !typing; ++k)
+            if (ImGui::IsKeyDown(kKeys[static_cast<size_t>(k)])) holdKey_ = k + 1;
+    }
+    if (!mixer_.playing()) holdKey_ = 0;
+    if (holdKey_ == 1) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
+    mixer_.setHoldEffect(static_cast<dsp::HoldEffects::Effect>(holdKey_));
+}
+
+void DevPanel::drawHoldEffects()
+{
+    if (!mixer_.playing()) return;
+    static constexpr std::array<const char*, 3> kNames = {"1 stutter", "2 filter", "3 tape stop"};
+    ImGui::TextDisabled("Hold:");
+    for (int k = 0; k < 3; ++k) {
+        ImGui::SameLine();
+        if (holdKey_ == k + 1) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "[%s]", kNames[static_cast<size_t>(k)]);
+        else ImGui::TextDisabled(" %s ", kNames[static_cast<size_t>(k)]);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    ImGui::SetItemTooltip("Hold a key for an effect on the whole mix; let go and the music is back on the beat.\n"
+                          "1 repeats the last 1/8 beat (with Shift: 1/4), 2 sweeps a low-pass down over 2 beats,\n"
+                          "3 slows the mix to a stop over 1 beat.");
 }
 
 void DevPanel::updateSync()
