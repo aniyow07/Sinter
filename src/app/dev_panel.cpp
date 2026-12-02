@@ -84,7 +84,7 @@ DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, 
     tone_.setVolume(toneVolume_);
 }
 
-void DevPanel::draw()
+void DevPanel::update()
 {
     updateSync();
     updateHoldKeys();
@@ -97,6 +97,13 @@ void DevPanel::draw()
         for (const auto& path : chosenImports_) library_.import(path);
         chosenImports_.clear();
     }
+    library_.update();
+    projects_.update(ImGui::GetTime());
+    mix_.update();
+}
+
+void DevPanel::draw()
+{
 
     // As large as its content, but never past the app window's edges: the rest scrolls.
     const ImGuiViewport* view = ImGui::GetMainViewport();
@@ -223,10 +230,6 @@ void drawStemRoles(library::Library& library, const library::SongEntry& song, co
 
 void DevPanel::drawLibrary()
 {
-    library_.update();
-    projects_.update(ImGui::GetTime());
-    mix_.update();
-
     ImGui::TextDisabled("Library");
     if (ImGui::Button("Import songs...")) openImportDialog();
     ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft)\n"

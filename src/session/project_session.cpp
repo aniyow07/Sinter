@@ -53,6 +53,7 @@ bool ProjectSession::save()
 
 void ProjectSession::open(const std::filesystem::path& file)
 {
+    error_.clear();
     if (request_ || file == file_ || !save()) return;  // unsaved work is never dropped
     auto loaded = store_.load(file, error_);
     if (!loaded) return;
@@ -64,6 +65,7 @@ void ProjectSession::open(const std::filesystem::path& file)
 
 void ProjectSession::createEmpty()
 {
+    error_.clear();
     if (request_ || !save()) return;
     project::Project p;
     p.name = "Untitled";
@@ -77,6 +79,7 @@ void ProjectSession::createEmpty()
 
 void ProjectSession::createFromMix()
 {
+    error_.clear();
     if (request_ || !save()) return;
     project::Project p = mix_.capture();
     p.name = "Untitled";
@@ -87,22 +90,26 @@ void ProjectSession::createFromMix()
     project_ = std::move(p);
 }
 
-void ProjectSession::rename(const std::string& name)
+void ProjectSession::rename(const std::filesystem::path& file, const std::string& name)
 {
-    if (!isOpen() || request_ || name.empty() || !save()) return;
-    if (const auto file = store_.rename(file_, name, error_)) {
-        file_ = *file;
-        project_.name = name;
-        error_.clear();
-    }
+    const bool current = file == file_;
+    if (file.empty() || request_ || name.empty() || (current && !save())) return;
+    const auto renamed = store_.rename(file, name, error_);
+    if (!renamed) return;
+    error_.clear();
+    if (!current) return;
+    file_ = *renamed;
+    project_.name = name;
 }
 
-void ProjectSession::remove()
+void ProjectSession::remove(const std::filesystem::path& file)
 {
-    if (!isOpen() || request_ || !store_.remove(file_, error_)) return;
+    const bool current = file == file_;
+    if (file.empty() || request_ || !store_.remove(file, error_)) return;
+    error_.clear();
+    if (!current) return;
     file_.clear();
     project_ = {};
-    error_.clear();
 }
 
 }  // namespace sinter::session

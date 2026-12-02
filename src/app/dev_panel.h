@@ -34,11 +34,15 @@ public:
     DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
              std::string audioError);
 
-    // Main thread, once per frame between ImGui::NewFrame() and ImGui::Render().
+    // Main thread, once per frame after ImGui::NewFrame(), whatever screen is shown: the library,
+    // the mix and the open project move on.
+    void update();
+    // The old panel, between ImGui::NewFrame() and ImGui::Render().
     void draw();
     // What the background visuals show this frame (updated by draw()).
     const ui::VisualInput& visualInput() const noexcept { return visualInput_; }
     bool visualsOn() const noexcept { return visualsOn_; }
+    session::ProjectSession& projects() noexcept { return projects_; }
     void releaseHold();  // nothing is held any more (the window was minimized)
     void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 

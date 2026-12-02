@@ -4,6 +4,11 @@ ImGui panels (see `docs/DESIGN.md`, Features 3) and the beat visuals (Features 9
 
 | File | What it is |
 | --- | --- |
+| `theme.h/.cpp` | The 12 themes: colours of the same hardware sampler. Pure data. |
+| `fonts.h/.cpp` | The 4 font sets and loading them from `assets/fonts`. |
+| `hardware.h/.cpp` | `Hardware`: draws and clicks the sampler's parts (faceplate, keys, little screen, labels) on a 1280 x 800 faceplate scaled to the window. |
+| `start_screen.h/.cpp` | `StartScreen`: continue, new, open, rename, delete a project. |
+| `settings_screen.h/.cpp` | Theme, fonts, text size, guitar and piano columns. |
 | `map_layout.h/.cpp` | Where a song sits on the map and its colour: tempo folded into 80-160 BPM (log scale), key by its place on the circle of fifths (relative keys share a row), energy shade blue to red. Pure functions, unit tested. |
 | `library_map.h/.cpp` | `LibraryMap`: the "Map" window. Dots per song; click one to grab a stem (whole song or a section) and the others light up by their best part's fit score against it. Cached until the library or the grab changes. |
 | `visual_state.h/.cpp` | `VisualState`: heard beat + slot levels -> the numbers the shader draws from (beat flash, Beat 1 pulse, one band per used slot that jumps up and falls slowly). Pure, unit tested. |

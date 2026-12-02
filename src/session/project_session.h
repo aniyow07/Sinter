@@ -33,8 +33,12 @@ public:
     void open(const std::filesystem::path& file);  // stops the mix
     void createEmpty();                            // a new project, opened
     void createFromMix();                          // the mix plays on, now as a new project
-    void rename(const std::string& name);
-    void remove();                                 // to the recycle bin; the mix stays, unsaved
+    // The open project or any other. Deleting puts it in the recycle bin; if it was open, its mix
+    // stays, unsaved.
+    void rename(const std::filesystem::path& file, const std::string& name);
+    void rename(const std::string& name) { rename(file_, name); }
+    void remove(const std::filesystem::path& file);
+    void remove() { remove(file_); }
     bool save();                                   // if something changed; false + error()
 
 private:

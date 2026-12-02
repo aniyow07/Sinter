@@ -6,6 +6,11 @@
 #include "audio/mixer.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
+#include "session/app_settings.h"
+#include "ui/fonts.h"
+#include "ui/hardware.h"
+#include "ui/settings_screen.h"
+#include "ui/start_screen.h"
 #include "ui/visual_state.h"
 #include "ui/visuals.h"
 
@@ -16,6 +21,8 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlgpu3.h"
 
+#include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -34,9 +41,13 @@ int main(int, char**)
     if (!SDL_Init(SDL_INIT_VIDEO)) return fail("SDL_Init");
 
     const float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-    SDL_Window* window = SDL_CreateWindow("Sinter", static_cast<int>(960 * scale), static_cast<int>(600 * scale),
+    SDL_Window* window = SDL_CreateWindow("Sinter", static_cast<int>(1280 * scale), static_cast<int>(800 * scale),
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (window == nullptr) return fail("SDL_CreateWindow");
+    SDL_Rect usable;  // not larger than the screen
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
+        SDL_SetWindowSize(window, std::min(static_cast<int>(1280 * scale), usable.w * 9 / 10),
+                          std::min(static_cast<int>(800 * scale), usable.h * 9 / 10));
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     SDL_ShowWindow(window);
 
@@ -78,6 +89,15 @@ int main(int, char**)
     sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
     panel.setVisualsStatus(visuals->status());
 
+    // Development layout, as the models: the fonts are read from the source tree.
+    const sinter::ui::Fonts fonts(std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts");
+    const auto settingsFile = sinter::library::Library::defaultCacheDir() / "settings.json";
+    sinter::session::AppSettings settings = sinter::session::loadSettings(settingsFile);
+    enum class Screen { Start, Settings, Panel };  // Panel: the old one, until the jam and library screens exist
+    Screen screen = Screen::Start;
+    bool settingsChanged = false;
+    sinter::ui::StartScreen startScreen;
+
     bool done = false;
     while (!done) {
         SDL_Event event;
@@ -98,8 +118,38 @@ int main(int, char**)
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
 
-        ImGui::SetNextWindowPos(ImVec2(20 * scale, 20 * scale), ImGuiCond_FirstUseEver);
-        panel.draw();
+        panel.update();
+        if (screen == Screen::Panel) {
+            ImGui::SetNextWindowPos(ImVec2(20 * scale, 60 * scale), ImGuiCond_FirstUseEver);
+            panel.draw();
+            ImGui::SetNextWindowPos(ImVec2(20 * scale, 10 * scale));
+            ImGui::Begin("back", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+            if (ImGui::Button("Start screen")) {
+                screen = Screen::Start;
+                startScreen.show();
+            }
+            ImGui::End();
+        } else {
+            const sinter::session::AppSettings before = settings;
+            sinter::ui::Hardware hw(fonts, sinter::ui::themeById(settings.theme), sinter::ui::fontSetById(settings.fonts),
+                                    settings.textSize);
+            hw.begin("screen");
+            if (screen == Screen::Start) {
+                using Action = sinter::ui::StartScreen::Action;
+                const Action action = startScreen.draw(hw, panel.projects());
+                if (action == Action::OpenedProject || action == Action::Library) screen = Screen::Panel;
+                else if (action == Action::Settings) screen = Screen::Settings;
+            } else if (sinter::ui::drawSettingsScreen(hw, settings)) {
+                screen = Screen::Start;
+                startScreen.show();
+            }
+            hw.end();
+            settingsChanged = settingsChanged || settings != before;
+            if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
+                sinter::session::saveSettings(settingsFile, settings);
+                settingsChanged = false;
+            }
+        }
 
         ImGui::Render();
         ImDrawData* drawData = ImGui::GetDrawData();
