@@ -65,6 +65,22 @@ Mixer::~Mixer() { stop(); }
 
 void Mixer::start(Setup setup)
 {
+    begin(std::move(setup));
+    worker_ = std::thread([this] { workerLoop(); });
+}
+
+void Mixer::startOffline(Setup setup) { begin(std::move(setup)); }
+
+void Mixer::renderOffline(float* const* out, int numFrames)
+{
+    // Enough for this call, and for render() to see the worker's usual lead before the first sound.
+    const auto lead = static_cast<int64_t>(kAheadSeconds * deviceRate_.load());
+    while (rings_[kClickRing]->available() < std::max<int64_t>(numFrames, lead)) renderAhead();
+    render(out, 2, numFrames);
+}
+
+void Mixer::begin(Setup setup)
+{
     stop();
     const double rate = deviceRate_.load();
     if (!(rate > 0.0)) throw std::logic_error("Mixer: prepare() first");
@@ -112,7 +128,6 @@ void Mixer::start(Setup setup)
     generation_.fetch_add(1, std::memory_order_release);
     active_.store(true, std::memory_order_release);
     quit_.store(false);
-    worker_ = std::thread([this] { workerLoop(); });
 }
 
 void Mixer::stop()
@@ -240,36 +255,39 @@ Mixer::Status Mixer::status()
 void Mixer::workerLoop()
 {
     const ProAudioPriority priority;
-    const double rate = deviceRate_.load();
+    const auto ahead = static_cast<int64_t>(kAheadSeconds * deviceRate_.load());
+    while (!quit_.load()) {
+        // Every ring gets the same frames, so the click ring's fill stands for all of them.
+        if (rings_[kClickRing]->available() >= ahead) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+        renderAhead();
+    }
+}
+
+void Mixer::renderAhead()
+{
     const double beatsPerFrame = beatsPerFrame_.load();
-    const auto ahead = static_cast<int64_t>(kAheadSeconds * rate);
-    const double fadeBeats = kFadeSeconds * rate * beatsPerFrame;
-    // Every ring gets the same frames, so the click ring's fill stands for all of them.
-    AudioRing& lead = *rings_[kClickRing];
+    const double fadeBeats = kFadeSeconds * deviceRate_.load() * beatsPerFrame;
     auto write = [&](AudioRing& ring) {
         int written = 0;
-        while (written < kBlock && !quit_.load()) {  // the check below leaves room; this is a guard
+        while (written < kBlock && !quit_.load()) {  // callers leave room; this is a guard
             written += ring.write(workLeft_.data() + written, workRight_.data() + written, kBlock - written);
             if (written < kBlock) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     };
-    while (!quit_.load()) {
-        if (lead.available() >= ahead) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            continue;
-        }
-        acceptChanges(fadeBeats);
-        for (int s = 0; s < kSlots; ++s) {
-            scheduleSection(s, fadeBeats);
-            renderSlot(s, fadeBeats);
-            write(*rings_[static_cast<size_t>(s)]);
-        }
-        std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
-        std::fill(workRight_.begin(), workRight_.end(), 0.0f);
-        clicker_.add(workLeft_.data(), workRight_.data(), kBlock, workerBeat_, beatsPerFrame);
-        workerBeat_ += kBlock * beatsPerFrame;
-        write(lead);  // last: once it has a block, every slot has it too
+    acceptChanges(fadeBeats);
+    for (int s = 0; s < kSlots; ++s) {
+        scheduleSection(s, fadeBeats);
+        renderSlot(s, fadeBeats);
+        write(*rings_[static_cast<size_t>(s)]);
     }
+    std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
+    std::fill(workRight_.begin(), workRight_.end(), 0.0f);
+    clicker_.add(workLeft_.data(), workRight_.data(), kBlock, workerBeat_, beatsPerFrame);
+    workerBeat_ += kBlock * beatsPerFrame;
+    write(*rings_[kClickRing]);  // last: once it has a block, every slot has it too
 }
 
 // Empties the request queues into changes_, keeping each slot's latest wishes.

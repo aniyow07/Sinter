@@ -21,6 +21,7 @@ add_executable(sinter_tests
   dsp/test_stretcher.cpp
   audio/test_audio_file.cpp
   audio/test_beat_clock.cpp
+  audio/test_exporter.cpp
   audio/test_mixer.cpp
   audio/test_recorder.cpp
   audio/test_part_renderer.cpp

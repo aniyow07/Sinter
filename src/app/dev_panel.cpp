@@ -515,6 +515,19 @@ PartSource lockedPart(const std::string& path, float gain, float matchGain, cons
     return part;
 }
 
+using SlotRequests = std::array<std::optional<SlotRequest>, Mixer::kSlots>;
+
+// Decodes every slot's stem (background thread; throws on failure).
+Mixer::Setup loadSetup(const SlotRequests& requests, double masterBpm)
+{
+    Mixer::Setup setup;
+    setup.masterBpm = masterBpm;
+    for (size_t s = 0; s < requests.size(); ++s)
+        if (const auto& r = requests[s])
+            setup.slots[s] = lockedPart(r->path, r->gain, r->matchGain, r->beats, r->perMaster, r->transpose, r->loop);
+    return setup;
+}
+
 float stemMatchGain(const library::StemRecord& stem)
 {
     return stem.loudness ? dsp::matchGain(*stem.loudness) : 1.0f;  // unmeasured: as it is
@@ -1038,13 +1051,11 @@ void DevPanel::drawMixer()
 
     // Transport.
     const bool loading = mixLoading_.valid();
-    ImGui::BeginDisabled(loading || !master || !anySlot);
-    if (ImGui::Button(loading ? "loading...###mixerPlay" : "Play###mixerPlay")) {  // the song player has a "Play" too
-        mixError_.clear();
-        std::array<std::optional<SlotRequest>, Mixer::kSlots> requests;
+    auto makeRequests = [&] {  // the stem each slot has chosen now
+        SlotRequests requests;
         for (int s = 0; s < Mixer::kSlots; ++s) {
             const auto& slot = mixSlots_[static_cast<size_t>(s)];
-            const auto* song = find(slot.ticket);
+            const auto* song = slot.used ? find(slot.ticket) : nullptr;
             if (!song) continue;
             const auto& stem = song->stems[static_cast<size_t>(slot.stem)];
             const LockPlan plan = lockPlan(*master, *song);
@@ -1052,6 +1063,12 @@ void DevPanel::drawMixer()
                 SlotRequest{utf8(library_.stemPath(stem)), stem.gain, stemMatchGain(stem), *song->beats,
                             plan.perMaster, plan.transpose, slotLoop(*song, slot.section, plan.perMaster)};
         }
+        return requests;
+    };
+    ImGui::BeginDisabled(loading || !master || !anySlot);
+    if (ImGui::Button(loading ? "loading...###mixerPlay" : "Play###mixerPlay")) {  // the song player has a "Play" too
+        mixError_.clear();
+        const SlotRequests requests = makeRequests();
         for (int s = 0; s < Mixer::kSlots; ++s) {  // what this start plays, so later changes become swaps
             auto& slot = mixSlots_[static_cast<size_t>(s)];
             const bool filled = requests[static_cast<size_t>(s)].has_value();
@@ -1061,12 +1078,7 @@ void DevPanel::drawMixer()
         }
         mixer_.setPhraseBars(mixPhraseBars_);
         mixLoading_ = std::async(std::launch::async, [requests, bpm = analysis::medianBpm(master->beats->beats)] {
-            Mixer::Setup setup;
-            setup.masterBpm = bpm;
-            for (size_t s = 0; s < requests.size(); ++s)
-                if (const auto& r = requests[s])
-                    setup.slots[s] = lockedPart(r->path, r->gain, r->matchGain, r->beats, r->perMaster, r->transpose, r->loop);
-            return setup;
+            return loadSetup(requests, bpm);
         });
     }
     ImGui::EndDisabled();
@@ -1115,6 +1127,68 @@ void DevPanel::drawMixer()
     drawSync();
     drawHoldEffects();
     drawRecorder();
+    drawExport(master && anySlot, [&] {
+        ExportJob job;
+        std::vector<std::string> titles;
+        for (int s = 0; s < Mixer::kSlots; ++s) {
+            const auto& slot = mixSlots_[static_cast<size_t>(s)];
+            job.gains[static_cast<size_t>(s)] = slot.gain;
+            job.mutes[static_cast<size_t>(s)] = slot.mute;
+            const auto* song = slot.used ? find(slot.ticket) : nullptr;
+            if (song && !slot.mute && slot.gain > 0.0f) titles.push_back(song->title);
+        }
+        job.load = [requests = makeRequests(), bpm = analysis::medianBpm(master->beats->beats)] {
+            return loadSetup(requests, bpm);
+        };
+        job.name = exportName(titles, exportBars_) + " " + localTimestamp();
+        return job;
+    });
+}
+
+void DevPanel::drawExport(bool ready, const std::function<ExportJob()>& makeJob)
+{
+    const auto status = exporter_.status();
+    if (status.state == Exporter::State::Running) {
+        if (ImGui::Button("Cancel export")) exporter_.cancel();
+        ImGui::SameLine();
+        ImGui::ProgressBar(static_cast<float>(status.progress), ImVec2(260.0f * ImGui::GetStyle().FontScaleDpi, 0.0f));
+        return;
+    }
+    ImGui::BeginDisabled(!ready);
+    if (ImGui::Button("Export")) {
+        ExportJob job = makeJob();
+        job.matched = mixMatched_;
+        job.sampleRate = mixer_.sampleRate() > 0.0 ? mixer_.sampleRate() : 48000.0;
+        job.bars = exportBars_;
+        job.fadeBars = exportFade_ ? std::min(2, exportBars_) : 0;
+        job.format = recordFormat_ == 1 ? AudioFormat::Flac : AudioFormat::Wav;
+        job.folder = Recorder::defaultFolder();
+        exporter_.start(std::move(job));
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Saves the mix as it is set up now, from its first bar, without playing it.\n"
+                          "No count-in and no clicks. To save live moves (swaps, effects), use Record.\n"
+                          "WAV or FLAC: the choice next to Record.");
+    for (const int bars : {8, 16, 32, 64}) {
+        ImGui::SameLine();
+        ImGui::PushID(bars);
+        if (ImGui::SmallButton(std::to_string(bars).c_str())) exportBars_ = bars;
+        ImGui::PopID();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(110.0f * ImGui::GetStyle().FontScaleDpi);
+    if (ImGui::InputInt("bars##export", &exportBars_)) exportBars_ = std::clamp(exportBars_, 1, 999);
+    ImGui::SameLine();
+    ImGui::Checkbox("fade out##export", &exportFade_);
+    ImGui::SetItemTooltip("Over the last 2 bars.");
+
+    if (status.state == Exporter::State::Done)
+        ImGui::TextDisabled("Exported %s (%s in %.1f s)", utf8(status.file.filename()).c_str(),
+                            formatTime(status.seconds).c_str(), status.tookSeconds);
+    else if (status.state == Exporter::State::Failed)
+        ImGui::TextColored(kErrorColor, "Export failed: %s", status.error.c_str());
+    else if (status.state == Exporter::State::Cancelled)
+        ImGui::TextDisabled("Export cancelled");
 }
 
 void DevPanel::updateHoldKeys()

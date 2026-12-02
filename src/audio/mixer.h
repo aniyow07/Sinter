@@ -84,6 +84,10 @@ public:
     // prepare() first (the device rate). Building the parts allocates; it runs here.
     void start(Setup setup);
     void stop();  // fades out; the worker stops
+    // Without a device or a worker thread (exports): startOffline(), then renderOffline() as fast
+    // as the caller likes, on one thread. The audio is what start() and render() would give.
+    void startOffline(Setup setup);
+    void renderOffline(float* const* out, int numFrames);
     // Live controls (any time, ramped on the audio thread).
     void setGain(int slot, float gain) noexcept;
     void setMute(int slot, bool muted) noexcept;
@@ -181,7 +185,9 @@ private:
         double fadeStart = 0.0;  // master beats; the fade ends on the bar line
     };
 
+    void begin(Setup setup);  // start(), without the worker
     void workerLoop();
+    void renderAhead();       // one block of every slot and the clicks into the rings
     void collectChanges();
     void acceptChanges(double fadeBeats);
     void acceptSwap(SwapRequest request, double fadeBeats);

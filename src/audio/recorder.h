@@ -20,6 +20,7 @@
 // limiter, so it never exceeds -1 dBTP). Stems are always 32-bit float WAV: they come before
 // the limiter and may go above full scale.
 
+#include "audio/audio_writer.h"
 #include "common/audio_ring.h"
 
 #include <atomic>
@@ -35,7 +36,7 @@ namespace sinter {
 
 class Recorder {
 public:
-    enum class Format { Wav, Flac };
+    using Format = AudioFormat;
 
     struct Options {
         std::filesystem::path folder;  // created if missing

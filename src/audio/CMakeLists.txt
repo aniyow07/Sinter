@@ -6,8 +6,12 @@ add_library(sinter_audio STATIC
   audio_file.h
   audio_output.cpp
   audio_output.h
+  audio_writer.cpp
+  audio_writer.h
   beat_clock.cpp
   beat_clock.h
+  exporter.cpp
+  exporter.h
   mixer.cpp
   mixer.h
   part_renderer.cpp

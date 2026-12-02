@@ -3,6 +3,7 @@
 // DevPanel: the temporary test-bench panel used while building Step 1
 // (tone, song player, device info, debug buttons). The real UI replaces it later.
 
+#include "audio/exporter.h"
 #include "audio/mixer.h"
 #include "library/library.h"
 #include "library/suggestions.h"
@@ -10,6 +11,7 @@
 #include "ui/visual_state.h"
 
 #include <array>
+#include <functional>
 #include <future>
 
 #include <mutex>
@@ -47,6 +49,8 @@ private:
     void addSlot(library::Role role);  // the first free slot, empty, at full gain
     void removeSlot(int slotIndex);    // fades it out now if playing (Mixer::remove)
     void drawRecorder();
+    // `makeJob` (asked when the button is pressed): the mix as set up now; the rest is filled in.
+    void drawExport(bool ready, const std::function<ExportJob()>& makeJob);
     void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
     void drawSync();    // the heard beat flashing, slot levels, latency calibration
     void updateHoldKeys();  // once per frame: keys 1/2/3 held -> Mixer::setHoldEffect
@@ -117,6 +121,10 @@ private:
     // Recording the mixer to files (Mixer::recorder()).
     int recordFormat_ = 0;         // Recorder::Format: 0 WAV, 1 FLAC
     bool recordStems_ = false;
+
+    Exporter exporter_;
+    int exportBars_ = 16;
+    bool exportFade_ = true;       // over the last 2 bars
 
     bool toneOn_ = false;
     float toneVolume_ = 0.2f;

@@ -1,12 +1,10 @@
 #include "audio/recorder.h"
 
-#include <juce_audio_basics/juce_audio_basics.h>
-#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_core/juce_core.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <ctime>
 
 namespace sinter {
 
@@ -23,25 +21,12 @@ std::filesystem::path fromJuce(const juce::File& file)
     return std::filesystem::path(file.getFullPathName().toWideCharPointer());
 }
 
-// "Sinter 2026-12-01 07-30-12": local time, safe in file names, sorts by date.
-std::string baseName()
-{
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char text[64];
-    std::strftime(text, sizeof(text), "Sinter %Y-%m-%d %H-%M-%S", &local);
-    return text;
-}
+std::string baseName() { return "Sinter " + localTimestamp(); }
 
 }  // namespace
 
 struct Recorder::Files {
-    std::vector<std::unique_ptr<juce::AudioFormatWriter>> writers;  // [0] mix, then one per stem
+    std::vector<std::unique_ptr<AudioWriter>> writers;  // [0] mix, then one per stem
     std::vector<std::filesystem::path> paths;
     std::vector<bool> sounded;  // per file: something above kSilence was written (writer thread)
 };
@@ -91,22 +76,8 @@ bool Recorder::start(const Options& options, double sampleRate)
         const bool flac = mix && options.format == Format::Flac;
         const std::string name = mix ? base + mixExtension : base + " slot " + std::to_string(i) + ".wav";
         const juce::File file = folder.getChildFile(juce::String::fromUTF8(name.c_str()));
-        auto fileStream = std::make_unique<juce::FileOutputStream>(file);
-        if (!fileStream->openedOk()) return failAndClean("Cannot write " + name);
-        std::unique_ptr<juce::OutputStream> stream = std::move(fileStream);
-
-        auto writerOptions = juce::AudioFormatWriterOptions{}.withSampleRate(sampleRate).withNumChannels(2);
-        writerOptions = flac ? writerOptions.withBitsPerSample(24)
-                             : writerOptions.withBitsPerSample(32).withSampleFormat(
-                                   juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
-        juce::WavAudioFormat wav;
-        juce::FlacAudioFormat flacFormat;
-        juce::AudioFormat& format = flac ? static_cast<juce::AudioFormat&>(flacFormat) : wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer = format.createWriterFor(stream, writerOptions);
-        if (!writer) {
-            file.deleteFile();
-            return failAndClean("Cannot create a writer for " + name);
-        }
+        auto writer = AudioWriter::create(fromJuce(file), flac ? Format::Flac : Format::Wav, sampleRate);
+        if (!writer) return failAndClean("Cannot write " + name);
         files->writers.push_back(std::move(writer));
         files->paths.push_back(fromJuce(file));
         files->sounded.push_back(false);
@@ -229,7 +200,7 @@ bool Recorder::drain(int maxFrames)
         if (!files_->sounded[i])
             for (int f = 0; f < frames - from && !files_->sounded[i]; ++f)
                 files_->sounded[i] = std::abs(channels[0][f]) >= kSilence || std::abs(channels[1][f]) >= kSilence;
-        if (!files_->writers[i]->writeFromFloatArrays(channels, 2, frames - from)) {
+        if (!files_->writers[i]->write(channels[0], channels[1], frames - from)) {
             std::lock_guard lock(statusMutex_);
             if (error_.empty()) error_ = "Write failed (disk full?): " + toJuce(files_->paths[i]).getFullPathName().toStdString();
         }
