@@ -110,6 +110,8 @@ void DevPanel::draw()
     if (!audioError_.empty()) {
         ImGui::TextColored(kErrorColor, "Audio device error: %s", audioError_.c_str());
     } else {
+        drawProject();
+        ImGui::Separator();
         drawPlayer();
         ImGui::Separator();
         drawLibrary();
@@ -224,6 +226,7 @@ void drawStemRoles(library::Library& library, const library::SongEntry& song, co
 void DevPanel::drawLibrary()
 {
     library_.update();
+    updateProject();
 
     ImGui::TextDisabled("Library");
     if (ImGui::Button("Import songs...")) openImportDialog();
@@ -830,6 +833,7 @@ void DevPanel::addSlot(library::Role role)
         slot.used = true;
         slot.role = role;
         slot.ticket = 0;
+        slot.wanted = {};
         slot.stem = 0;
         slot.section = -1;
         slot.gain = 1.0f;
@@ -849,6 +853,7 @@ void DevPanel::removeSlot(int slotIndex)
     if (mixer_.playing()) mixer_.remove(slotIndex);  // fades out now and frees the part
     slot.used = false;
     slot.ticket = 0;
+    slot.wanted = {};
     slot.section = -1;
     slot.playingTicket = 0;
     slot.playingStem = -1;
@@ -909,6 +914,7 @@ void DevPanel::drawMixer()
         ImGui::PushID(s);
         const auto* song = find(slot.ticket);
         if (!song) slot.ticket = 0;
+        const std::string missing = slot.wanted.song.hash.empty() ? "(empty)" : "missing song: " + slot.wanted.song.title;
         if (ImGui::SmallButton("x")) removeAt = s;
         ImGui::SetItemTooltip("Remove this slot%s", playing ? " (fades out now)" : "");
         ImGui::SameLine();
@@ -916,8 +922,13 @@ void DevPanel::drawMixer()
         ImGui::SameLine();
         ImGui::SetNextItemWidth(comboWidth);
         ImGui::BeginDisabled(!master);
-        if (ImGui::BeginCombo("##song", song ? song->title.c_str() : "(empty)")) {
-            if (ImGui::Selectable("(empty)", !song)) slot.ticket = 0;
+        if (ImGui::BeginCombo("##song", song ? song->title.c_str() : missing.c_str())) {
+            if (ImGui::Selectable("(empty)", !song)) {
+                slot.ticket = 0;
+                slot.wanted.song = {};
+                slot.wanted.stem.clear();
+                slot.wanted.section.reset();
+            }
             for (const auto* candidate : ready) {
                 const double stretch = master ? lockPlan(*master, *candidate).stretch : 1.0;
                 const auto quality = dsp::stretchQuality(stretch);

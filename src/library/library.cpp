@@ -335,6 +335,7 @@ void Library::work()
                 e.ticket = ticket--;
                 e.songId = song.id;
                 e.path = song.path;
+                e.hash = song.hash;
                 e.title = song.title;
                 e.durationSeconds = song.durationSeconds;
                 e.stems = db->stems(song.id);
@@ -414,6 +415,7 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
         // `audio`: the decoded song if there is one (else ensureAnalysis decodes it when needed).
         auto ready = [&](const SongRecord& song, std::vector<StemRecord> stems, bool fromCache, const AudioData* audio) {
             e.songId = song.id;
+            e.hash = song.hash;
             e.title = song.title;
             e.durationSeconds = song.durationSeconds;
             e.stems = std::move(stems);
@@ -515,6 +517,7 @@ void Library::processSix(LibraryDb& db, const Request& request)
     try {
         for (const auto& song : db.allSongs())
             if (song.id == e.songId) {
+                e.hash = song.hash;
                 e.title = song.title;
                 e.durationSeconds = song.durationSeconds;
             }

@@ -7,6 +7,7 @@
 #include "audio/mixer.h"
 #include "library/library.h"
 #include "library/suggestions.h"
+#include "project/project_store.h"
 #include "ui/library_map.h"
 #include "ui/visual_state.h"
 
@@ -32,6 +33,7 @@ class DevPanel {
 public:
     DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
              std::string audioError);
+    ~DevPanel();  // saves the open project
 
     // Main thread, once per frame between ImGui::NewFrame() and ImGui::Render().
     void draw();
@@ -42,6 +44,17 @@ public:
     void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 
 private:
+    // The open project (dev_panel_project.cpp).
+    void drawProject();
+    void updateProject();  // once per frame: opens, finds songs, autosaves
+    void openProject(const std::filesystem::path& file);
+    void newProject(bool keepMix);
+    void applyProject(const project::Project& p);  // the mixer must be stopped, nothing loading
+    project::Project captureProject() const;       // the mix as it is now
+    bool saveProject();                            // if something changed; false + projectError_
+    const library::SongEntry* songByHash(const std::string& hash) const;  // if the mixer can use it
+    const library::SongEntry* songByTicket(std::int64_t ticket) const;
+
     void drawPlayer();
     void drawLibrary();
     void drawDeleteSong(const library::SongEntry& song);  // the button and its "are you sure?"
@@ -75,6 +88,18 @@ private:
     library::Library library_; // songs + cached stems; imports run on its worker thread
     ui::LibraryMap map_;       // the "Map" window
 
+    project::ProjectStore projects_{project::ProjectStore::defaultFolder()};
+    std::filesystem::path projectFile_;  // the open project (empty: none)
+    project::Project project_;           // as last saved
+    project::Project lastSeen_;          // the mix in the last frame, changed at changedAt_
+    double changedAt_ = 0.0;
+    std::optional<project::Project> openRequested_;  // put in place once the mixer is silent
+    std::filesystem::path openRequestedFile_;
+    project::SongRef masterWanted_;      // as MixSlot::wanted
+    std::vector<project::ProjectStore::Entry> projectList_;  // for the open list
+    std::array<char, 128> projectName_{};                    // while renaming
+    std::string projectError_;
+
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
     // Mixer: up to Mixer::kSlots slots, grouped by role (groove, low end, lead, texture), each a
@@ -87,6 +112,8 @@ private:
         int stem = 0;             // index into the song's stems
         float gain = 1.0f;
         bool mute = false;
+        // What the project names here: follows the choices above; kept while its song is missing.
+        project::Slot wanted;
         int section = -1;         // index into the song's sections, -1 = the whole song
         // What the mixer has (or is loading) for this slot; a different song or stem while
         // playing loads it and swaps it in at the next bar line, a different section moves

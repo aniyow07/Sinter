@@ -63,6 +63,7 @@ struct SongEntry {
 
     std::int64_t ticket = 0;  // identifies this entry in the list
     std::int64_t songId = 0;  // database id once known
+    std::string hash;         // SHA-256 of the decoded audio, once known: names the song in projects
     State state = State::Queued;
     std::string path;         // UTF-8 path of the original file
     std::string title;
