@@ -38,6 +38,8 @@ private:
     void drawMixer();
     void drawSlotFit(const library::SongEntry& master, int slotIndex);  // "fit 0.82" + breakdown
     void drawSlotSuggestions(const library::SongEntry& master, int slotIndex);  // inside a popup
+    void addSlot(library::Role role);  // the first free slot, empty, at full gain
+    void removeSlot(int slotIndex);    // fades it out now if playing (Mixer::remove)
     void drawRecorder();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
@@ -58,8 +60,12 @@ private:
 
     float seekDrag_ = -1.0f; // seconds while the position bar is being dragged, else -1
 
-    // Mixer: four slots, each a stem of any song, locked to the master song's tempo and key.
+    // Mixer: up to Mixer::kSlots slots, grouped by role (groove, low end, lead, texture), each a
+    // stem of any song, locked to the master song's tempo and key. A slot's index is its mixer
+    // slot; unused ones play silence. First open: one slot per role.
     struct MixSlot {
+        bool used = false;        // shown in the mixer (added, not removed)
+        library::Role role = library::Role::Groove;
         std::int64_t ticket = 0;  // song (0 = empty)
         int stem = 0;             // index into the song's stems
         float gain = 1.0f;
@@ -71,6 +77,8 @@ private:
         std::int64_t playingTicket = 0;
         int playingStem = -1;
         int playingSection = -1;
+        // A swap being decoded; kept after the slot is removed (a future's destructor waits),
+        // its result dropped when ready.
         std::future<std::optional<PartSource>> swapLoading;
     };
     std::int64_t mixMaster_ = 0;  // song ticket (0 = none chosen)

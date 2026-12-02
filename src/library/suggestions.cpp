@@ -1,6 +1,7 @@
 #include "library/suggestions.h"
 
 #include "library/fit_part.h"
+#include "library/roles.h"
 
 #include <algorithm>
 
@@ -11,8 +12,15 @@ bool mixable(const SongEntry& song)
     return song.state == SongEntry::State::Ready && song.beats && song.beats->beats.size() >= 2 && !song.stems.empty();
 }
 
+Role stemRole(const SongEntry& song, int stem)
+{
+    const auto i = static_cast<size_t>(stem);
+    if (i < song.roles.size()) return song.roles[i];
+    return i < song.stems.size() ? typeRole(song.stems[i].type) : Role::Texture;
+}
+
 std::vector<Suggestion> suggest(std::span<const SongEntry> songs, const SongEntry& master, std::span<const PartRef> mix,
-                                std::span<const PartRef> exclude, int count)
+                                std::span<const PartRef> exclude, int count, std::optional<Role> role)
 {
     std::vector<analysis::FitPart> mixParts;
     for (const auto& ref : mix)
@@ -36,12 +44,16 @@ std::vector<Suggestion> suggest(std::span<const SongEntry> songs, const SongEntr
                 const auto score = analysis::fitScore(parts[i], target, mixParts);
                 if (score.total > best.score.total) best = {{song.ticket, stem, static_cast<int>(i) - 1}, score};
             }
+            best.roleMatch = role && stemRole(song, stem) == *role;
             all.push_back(best);
         }
     }
     const auto keep = std::min(all.size(), static_cast<size_t>(std::max(count, 0)));
     std::partial_sort(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(keep), all.end(),
-                      [](const Suggestion& a, const Suggestion& b) { return a.score.total > b.score.total; });
+                      [](const Suggestion& a, const Suggestion& b) {
+                          if (a.roleMatch != b.roleMatch) return a.roleMatch;  // the role asked for first
+                          return a.score.total > b.score.total;
+                      });
     all.resize(keep);
     return all;
 }

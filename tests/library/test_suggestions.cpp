@@ -118,3 +118,26 @@ TEST_CASE("suggestions: 200 songs rank fast")
     CHECK(ms < 100.0);
 #endif
 }
+
+TEST_CASE("suggestions: parts of the slot's role come first, the others after them")
+{
+    std::vector<SongEntry> songs{song(1, 120.0, 0), song(2, 120.0, 0), song(3, 150.0, 12)};
+    songs[2].roles = {Role::Lead, Role::LowEnd, Role::Lead};  // song 3's drums made a lead by hand
+    const std::vector<PartRef> mix{{1, 1, -1}};
+    const auto list = suggest(songs, songs[0], mix, mix, 20, Role::Lead);
+    REQUIRE(list.size() == 8);
+    // Leads: the vocals of songs 1-3 (songs 1, 2 have no roles yet: by type) and song 3's drums.
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& p = list[i].part;
+        const bool lead = p.stem == 0 || (p.ticket == 3 && p.stem == 2);
+        INFO("rank " << i);
+        CHECK(list[i].roleMatch == lead);
+        CHECK(list[i].roleMatch == (i < 4));
+    }
+    for (size_t i = 1; i < list.size(); ++i)
+        if (list[i - 1].roleMatch == list[i].roleMatch) CHECK(list[i - 1].score.total >= list[i].score.total);
+    // Without a role nothing is marked and the order is by fit alone.
+    for (const auto& s : suggest(songs, songs[0], mix, mix, 20)) CHECK_FALSE(s.roleMatch);
+    CHECK(stemRole(songs[0], 2) == Role::Groove);
+    CHECK(stemRole(songs[2], 2) == Role::Lead);
+}

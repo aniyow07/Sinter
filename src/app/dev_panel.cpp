@@ -68,6 +68,7 @@ DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, 
       library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), kRepo / "models"))
 {
     tone_.setVolume(toneVolume_);
+    for (const library::Role role : library::kRoles) addSlot(role);  // one slot per role to start with
 }
 
 void DevPanel::draw()
@@ -647,7 +648,8 @@ void DevPanel::drawSlotSuggestions(const library::SongEntry& master, int slotInd
 {
     // The other unmuted, filled slots are the mix; their stems are not suggested again.
     std::vector<library::PartRef> mix, playing;
-    std::string key = std::to_string(slotIndex) + "|" + std::to_string(master.ticket) + "|" +
+    const library::Role role = mixSlots_[static_cast<size_t>(slotIndex)].role;
+    std::string key = std::to_string(slotIndex) + "|" + std::string(library::roleKey(role)) + "|" + std::to_string(master.ticket) + "|" +
                       std::to_string(library_.songs().size());
     for (int s = 0; s < Mixer::kSlots; ++s) {
         const auto& slot = mixSlots_[static_cast<size_t>(s)];
@@ -658,20 +660,24 @@ void DevPanel::drawSlotSuggestions(const library::SongEntry& master, int slotInd
         if (!slot.mute) mix.push_back(playing.back());
     }
     if (key != suggestionsFor_) {  // worked out again only when the mix changes
-        suggestions_ = library::suggest(library_.songs(), master, mix, playing, 5);
+        suggestions_ = library::suggest(library_.songs(), master, mix, playing, 5,
+                                        mixSlots_[static_cast<size_t>(slotIndex)].role);
         suggestionsFor_ = key;
     }
 
-    ImGui::TextDisabled("Best parts for slot %d (fit with the master and the other unmuted slots)", slotIndex + 1);
+    ImGui::TextDisabled("Best parts for slot %d: %s first, then the rest (fit with the master and the other unmuted slots)",
+                        slotIndex + 1, library::roleLabel(role));
     if (suggestions_.empty()) ImGui::TextUnformatted("Nothing to suggest yet.");
     for (size_t i = 0; i < suggestions_.size(); ++i) {
         const auto& sug = suggestions_[i];
+        if (!sug.roleMatch && (i == 0 || suggestions_[i - 1].roleMatch)) ImGui::SeparatorText("other roles");
         const library::SongEntry* song = nullptr;
         for (const auto& e : library_.songs())
             if (e.ticket == sug.part.ticket) song = &e;
         if (!song || sug.part.stem >= static_cast<int>(song->stems.size())) continue;
         std::string label = std::to_string(sug.score.total).substr(0, 4) + "  " + song->title + ": " +
                             song->stems[static_cast<size_t>(sug.part.stem)].type;
+        if (!sug.roleMatch) label += std::string(" (") + library::roleLabel(library::stemRole(*song, sug.part.stem)) + ")";
         if (sug.part.section >= 0 && sug.part.section < static_cast<int>(song->sections.size()))
             label += ", " + sectionName(song->sections[static_cast<size_t>(sug.part.section)]);
         else
@@ -691,18 +697,54 @@ void DevPanel::drawSlotSuggestions(const library::SongEntry& master, int slotInd
     }
 }
 
+void DevPanel::addSlot(library::Role role)
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        auto& slot = mixSlots_[static_cast<size_t>(s)];
+        if (slot.used || slot.swapLoading.valid()) continue;  // a removed slot still decoding stays out
+        slot.used = true;
+        slot.role = role;
+        slot.ticket = 0;
+        slot.stem = 0;
+        slot.section = -1;
+        slot.gain = 1.0f;
+        slot.mute = false;
+        slot.playingTicket = 0;
+        slot.playingStem = -1;
+        slot.playingSection = -1;
+        mixer_.setGain(s, slot.gain);
+        mixer_.setMute(s, slot.mute);
+        return;
+    }
+}
+
+void DevPanel::removeSlot(int slotIndex)
+{
+    auto& slot = mixSlots_[static_cast<size_t>(slotIndex)];
+    if (mixer_.playing()) mixer_.remove(slotIndex);  // fades out now and frees the part
+    slot.used = false;
+    slot.ticket = 0;
+    slot.section = -1;
+    slot.playingTicket = 0;
+    slot.playingStem = -1;
+    slot.playingSection = -1;
+}
+
 void DevPanel::drawMixer()
 {
     using State = library::SongEntry::State;
     ImGui::TextDisabled("Mixer");
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
-    ImGui::SetItemTooltip("Three slots, each a stem from any song, locked to the master song's tempo and key.\n"
+    ImGui::SetItemTooltip("Slots grouped by role (groove, low end, lead, texture), up to %d, each a stem from any\n"
+                          "song, locked to the master song's tempo and key. Stems of the slot's role are shown in\n"
+                          "colour and suggested first; any stem can still be picked.\n"
                           "Starts one bar early: four count-in clicks, then the loud click is Beat 1 of every song.\n"
                           "Colours show how much a song must stretch: white within 20%%, orange 20-40%%, red beyond.\n"
                           "While playing, changing a slot swaps it in at the next bar line.\n"
                           "A slot can play one section of its song over and over; changing sections\n"
-                          "lands on the next phrase line (every 4 or 8 bars).");
+                          "lands on the next phrase line (every 4 or 8 bars).\n"
+                          "x removes a slot (a playing one fades out at once).", Mixer::kSlots);
 
     std::vector<const library::SongEntry*> ready;
     for (const auto& song : library_.songs())
@@ -733,14 +775,19 @@ void DevPanel::drawMixer()
     if (playing) ImGui::SetItemTooltip("Stop to change the master song.");
     master = find(mixMaster_);
 
-    // Slots.
+    // Slots, grouped by role.
     bool anySlot = false;
-    for (int s = 0; s < Mixer::kSlots; ++s) {
+    int removeAt = -1;  // removed after the loop
+    const ImVec4 roleColor{0.55f, 0.85f, 1.0f, 1.0f};  // stems of the slot's role
+    auto drawSlot = [&](int s) {
         auto& slot = mixSlots_[static_cast<size_t>(s)];
         ImGui::PushID(s);
         const auto* song = find(slot.ticket);
         if (!song) slot.ticket = 0;
-        ImGui::Text("Slot %d", s + 1);
+        if (ImGui::SmallButton("x")) removeAt = s;
+        ImGui::SetItemTooltip("Remove this slot%s", playing ? " (fades out now)" : "");
+        ImGui::SameLine();
+        ImGui::Text("slot %d", s + 1);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(comboWidth);
         ImGui::BeginDisabled(!master);
@@ -751,7 +798,15 @@ void DevPanel::drawMixer()
                 const auto quality = dsp::stretchQuality(stretch);
                 ImGui::PushStyleColor(ImGuiCol_Text, stretchColor(quality));
                 if (ImGui::Selectable(candidate->title.c_str(), candidate == song)) {
-                    if (slot.ticket != candidate->ticket) slot.section = -1;  // another song's sections
+                    if (slot.ticket != candidate->ticket) {
+                        slot.section = -1;  // another song's sections
+                        // Its first stem of the slot's role, if it has one.
+                        for (int i = 0; i < static_cast<int>(candidate->stems.size()); ++i)
+                            if (library::stemRole(*candidate, i) == slot.role) {
+                                slot.stem = i;
+                                break;
+                            }
+                    }
                     slot.ticket = candidate->ticket;
                 }
                 ImGui::PopStyleColor();
@@ -767,7 +822,12 @@ void DevPanel::drawMixer()
             if (slot.section >= static_cast<int>(song->sections.size())) slot.section = -1;
             for (int i = 0; i < static_cast<int>(song->stems.size()); ++i) {
                 ImGui::SameLine();
+                const library::Role role = library::stemRole(*song, i);
+                const bool match = role == slot.role;
+                if (match) ImGui::PushStyleColor(ImGuiCol_Text, roleColor);
                 ImGui::RadioButton(song->stems[static_cast<size_t>(i)].type.c_str(), &slot.stem, i);
+                if (match) ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s%s", library::roleLabel(role), match ? ": this slot's role" : "");
             }
         }
         ImGui::SameLine();
@@ -790,7 +850,8 @@ void DevPanel::drawMixer()
         if (master) {
             ImGui::SameLine();
             if (ImGui::SmallButton("suggest")) ImGui::OpenPopup("suggestions");
-            ImGui::SetItemTooltip("The library's best parts for this slot, by fit with the master and the other slots");
+            ImGui::SetItemTooltip("The library's best parts for this slot: %s parts first, then the others,\n"
+                                  "each by fit with the master and the other slots", library::roleLabel(slot.role));
             if (ImGui::BeginPopup("suggestions")) {
                 drawSlotSuggestions(*master, s);
                 ImGui::EndPopup();
@@ -870,7 +931,33 @@ void DevPanel::drawMixer()
                                 plan.transpose);
         }
         ImGui::PopID();
+    };
+    int used = 0;
+    for (const auto& slot : mixSlots_) used += slot.used ? 1 : 0;
+    for (const library::Role role : library::kRoles) {
+        ImGui::PushID(static_cast<int>(role) + 1000);
+        ImGui::SeparatorText(library::roleLabel(role));
+        for (int s = 0; s < Mixer::kSlots; ++s) {
+            const auto& slot = mixSlots_[static_cast<size_t>(s)];
+            if (slot.used && slot.role == role) drawSlot(s);
+        }
+        ImGui::BeginDisabled(used >= Mixer::kSlots);
+        if (ImGui::SmallButton("+ slot")) addSlot(role);
+        ImGui::EndDisabled();
+        if (used >= Mixer::kSlots) ImGui::SetItemTooltip("All %d slots are in use: remove one first.", Mixer::kSlots);
+        else ImGui::SetItemTooltip("Add a %s slot", library::roleLabel(role));
+        ImGui::PopID();
     }
+    if (removeAt >= 0) removeSlot(removeAt);
+    // Swaps still decoding for removed slots: dropped when ready.
+    for (auto& slot : mixSlots_)
+        if (!slot.used && slot.swapLoading.valid() &&
+            slot.swapLoading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                slot.swapLoading.get();
+            } catch (const std::exception&) {
+            }
+        }
 
     // The whole mix to one kind of section: every slot whose song has one moves to its first.
     {
@@ -950,7 +1037,10 @@ void DevPanel::drawMixer()
     if (mixLoading_.valid() && mixLoading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             player_.pause();  // one thing at a time
-            mixer_.start(mixLoading_.get());
+            Mixer::Setup setup = mixLoading_.get();
+            for (int s = 0; s < Mixer::kSlots; ++s)  // removed while loading
+                if (!mixSlots_[static_cast<size_t>(s)].used) setup.slots[static_cast<size_t>(s)].reset();
+            mixer_.start(std::move(setup));
         } catch (const std::exception& e) {
             mixError_ = e.what();
         }
@@ -1016,7 +1106,8 @@ void DevPanel::drawRecorder()
         ImGui::SameLine();
         ImGui::Checkbox("stems##record", &recordStems_);
         ImGui::SetItemTooltip("Also one file per slot (32-bit float WAV), with its fader and mute moves,\n"
-                              "before the limiter. Line them up at 0 in any audio editor.");
+                              "before the limiter. Line them up at 0 in any audio editor.\n"
+                              "Slots that stayed silent (empty, removed or muted) leave no file.");
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Open folder")) {
