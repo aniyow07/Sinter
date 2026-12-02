@@ -1,5 +1,6 @@
 # sinter_separation: splits a song into stems with the exported ONNX networks
-# (BS-RoFormer viperx -> vocals, htdemucs_ft -> drums, bass, other). Background threads only.
+# (BS-RoFormer viperx -> vocals, htdemucs_ft -> drums, bass, other; opt-in htdemucs_6s -> guitar,
+# piano). Background threads only.
 # ONNX Runtime stays private to this module: public headers must not include it.
 
 add_library(sinter_separation STATIC
@@ -15,7 +16,9 @@ add_library(sinter_separation STATIC
   stem_splitter.cpp
   stem_splitter.h
   stft.cpp
-  stft.h)
+  stft.h
+  wiener_share.cpp
+  wiener_share.h)
 sinter_configure_target(sinter_separation)
 
 target_link_libraries(sinter_separation

@@ -1,6 +1,7 @@
 #include "separation/stem_splitter.h"
 
 #include "separation/model_config.h"
+#include "separation/wiener_share.h"
 
 #include <chrono>
 #include <stdexcept>
@@ -13,7 +14,8 @@ namespace {
 // each htdemucs_ft network ~0.2 s per 5.85 s step).
 constexpr double kRoformerShare = 0.85;
 
-std::unique_ptr<OnnxModel> openModel(const std::filesystem::path& path, DevicePreference device, Stems& stems)
+template <typename Result>
+std::unique_ptr<OnnxModel> openModel(const std::filesystem::path& path, DevicePreference device, Result& stems)
 {
     std::string error;
     auto model = OnnxModel::open(path, device, error);
@@ -21,6 +23,73 @@ std::unique_ptr<OnnxModel> openModel(const std::filesystem::path& path, DevicePr
     stems.device = model->device();
     if (stems.gpuError.empty()) stems.gpuError = model->gpuError();
     return model;
+}
+
+// Runs every network of a htdemucs bag on `input` (one at a time) and averages them per source
+// by the bag's weights: one Planar per source (an empty one if no network makes it).
+// `report(network, fraction 0..1 of the bag)` returns false to stop (then nullopt).
+template <typename Result>
+std::optional<std::vector<Planar>> runDemucsBag(const Planar& input, const DemucsBagModel& bag, DevicePreference device,
+                                                Result& stems, const std::function<bool(int, double)>& report)
+{
+    const DemucsConfig& config = bag.config;
+    const size_t S = config.sources.size();
+    std::vector<Planar> sum(S, Planar(input.size(), std::vector<float>(input[0].size(), 0.0f)));
+    std::vector<float> weightTotal(S, 0.0f);
+    const double share = 1.0 / static_cast<double>(bag.networks.size());
+    for (size_t k = 0; k < bag.networks.size(); ++k) {
+        const auto& entry = bag.networks[k];
+        bool used = false;
+        for (float w : entry.weights) used = used || w != 0.0f;
+        if (!used) continue;
+
+        auto model = openModel(entry.onnx, device, stems);
+        const int64_t mixShape[] = {1, config.channels, config.segmentSamples};
+        const int64_t magShape[] = {1, 2 * config.channels, config.bins(), config.frames()};
+        const DemucsNetwork network = [&](std::span<const float> chunk, std::span<const float> mag,
+                                          std::vector<float>& freqOut, std::vector<float>& timeOut) {
+            const TensorView inputs[] = {{mixShape, chunk}, {magShape, mag}};
+            const auto t0 = std::chrono::steady_clock::now();
+            auto outputs = model->run(inputs);
+            stems.demucsSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            freqOut = std::move(outputs.at(0).data);
+            timeOut = std::move(outputs.at(1).data);
+        };
+        const int step = static_cast<int>(k);
+        const double base = share * static_cast<double>(k);
+        std::vector<Planar> out;
+        const bool finished = separateDemucs(input, network, config, out, [&](int done, int total) {
+            return report(step, base + share * done / total);
+        });
+        if (!finished) return std::nullopt;
+        for (size_t s = 0; s < S; ++s) {
+            const float w = entry.weights[s];
+            if (w == 0.0f) continue;
+            weightTotal[s] += w;
+            for (size_t c = 0; c < input.size(); ++c)
+                for (size_t i = 0; i < input[c].size(); ++i) sum[s][c][i] += w * out[s][c][i];
+        }
+    }
+    for (size_t s = 0; s < S; ++s) {
+        if (weightTotal[s] == 0.0f) {
+            sum[s].clear();
+            continue;
+        }
+        for (auto& channel : sum[s])
+            for (float& v : channel) v /= weightTotal[s];
+    }
+    return sum;
+}
+
+// The source called `name` of a bag's output; throws if the bag has none.
+Planar takeSource(std::vector<Planar>& out, const DemucsConfig& config, const std::string& name, const std::string& model)
+{
+    for (size_t s = 0; s < config.sources.size(); ++s)
+        if (config.sources[s] == name) {
+            if (out[s].empty()) throw std::runtime_error("no network of " + model + " makes the " + name + " stem");
+            return std::move(out[s]);
+        }
+    throw std::runtime_error(model + " has no " + name + " stem");
 }
 
 }  // namespace
@@ -58,61 +127,17 @@ std::optional<Stems> StemSplitter::split(const Planar& mix, const std::filesyste
         for (size_t i = 0; i < mix[c].size(); ++i) instrumental[c][i] -= stems.vocals[c][i];
 
     const DemucsBagModel bag = loadDemucsBagModel(modelsDir / "htdemucs_ft.json");
-    const DemucsConfig& config = bag.config;
-    const size_t S = config.sources.size();
-    std::vector<Planar> sum(S, Planar(mix.size(), std::vector<float>(mix[0].size(), 0.0f)));
-    std::vector<float> weightTotal(S, 0.0f);
-    const double share = (1.0 - kRoformerShare) / static_cast<double>(bag.networks.size());
-    for (size_t k = 0; k < bag.networks.size(); ++k) {
-        const auto& entry = bag.networks[k];
-        bool used = false;
-        for (float w : entry.weights) used = used || w != 0.0f;
-        if (!used) continue;
+    const double share = 1.0 - kRoformerShare;
+    auto out = runDemucsBag(instrumental, bag, device, stems, [&](int network, double fraction) {
+        return report(network + 1, kRoformerShare + share * fraction);
+    });
+    if (!out) return std::nullopt;
 
-        auto model = openModel(entry.onnx, device, stems);
-        const int64_t mixShape[] = {1, config.channels, config.segmentSamples};
-        const int64_t magShape[] = {1, 2 * config.channels, config.bins(), config.frames()};
-        const DemucsNetwork network = [&](std::span<const float> chunk, std::span<const float> mag,
-                                          std::vector<float>& freqOut, std::vector<float>& timeOut) {
-            const TensorView inputs[] = {{mixShape, chunk}, {magShape, mag}};
-            const auto t0 = std::chrono::steady_clock::now();
-            auto outputs = model->run(inputs);
-            stems.demucsSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            freqOut = std::move(outputs.at(0).data);
-            timeOut = std::move(outputs.at(1).data);
-        };
-        const int step = static_cast<int>(k) + 1;
-        const double base = kRoformerShare + share * static_cast<double>(k);
-        std::vector<Planar> out;
-        const bool finished = separateDemucs(instrumental, network, config, out, [&](int done, int total) {
-            return report(step, base + share * done / total);
-        });
-        if (!finished) return std::nullopt;
-        for (size_t s = 0; s < S; ++s) {
-            const float w = entry.weights[s];
-            if (w == 0.0f) continue;
-            weightTotal[s] += w;
-            for (size_t c = 0; c < mix.size(); ++c)
-                for (size_t i = 0; i < mix[c].size(); ++i) sum[s][c][i] += w * out[s][c][i];
-        }
-    }
-
-    // 3. Average the bag and add htdemucs_ft's leftover voice back to the vocals.
-    auto stem = [&](const std::string& name) -> Planar {
-        for (size_t s = 0; s < S; ++s)
-            if (config.sources[s] == name) {
-                if (weightTotal[s] == 0.0f) throw std::runtime_error("no network makes the " + name + " stem");
-                Planar p = std::move(sum[s]);
-                for (auto& channel : p)
-                    for (float& v : channel) v /= weightTotal[s];
-                return p;
-            }
-        throw std::runtime_error("htdemucs_ft has no " + name + " stem");
-    };
-    stems.drums = stem("drums");
-    stems.bass = stem("bass");
-    stems.other = stem("other");
-    const Planar leftover = stem("vocals");
+    // 3. Add htdemucs_ft's leftover voice back to the vocals.
+    stems.drums = takeSource(*out, bag.config, "drums", "htdemucs_ft");
+    stems.bass = takeSource(*out, bag.config, "bass", "htdemucs_ft");
+    stems.other = takeSource(*out, bag.config, "other", "htdemucs_ft");
+    const Planar leftover = takeSource(*out, bag.config, "vocals", "htdemucs_ft");
     for (size_t c = 0; c < mix.size(); ++c)
         for (size_t i = 0; i < mix[c].size(); ++i) stems.vocals[c][i] += leftover[c][i];
 
@@ -130,6 +155,39 @@ StemSplitter::~StemSplitter()
 {
     cancel();
     if (thread_.joinable()) thread_.join();
+}
+
+std::optional<SixStems> StemSplitter::splitSix(const Planar& instrumental, const Planar& other,
+                                               const std::filesystem::path& modelsDir, DevicePreference device,
+                                               const std::function<bool(double)>& report)
+{
+    const auto started = std::chrono::steady_clock::now();
+    if (instrumental.empty() || other.size() != instrumental.size() || other[0].size() != instrumental[0].size())
+        throw std::runtime_error("splitSix: the instrumental and other stem must have the same shape");
+    SixStems stems;
+    const DemucsBagModel bag = loadDemucsBagModel(modelsDir / "htdemucs_6s.json");
+    if (static_cast<int>(instrumental.size()) != bag.config.channels) throw std::runtime_error("the song must be stereo");
+    constexpr double kNetworkShare = 0.9;  // the rest is the Wiener step
+    auto out = runDemucsBag(instrumental, bag, device, stems, [&](int, double fraction) {
+        return report(kNetworkShare * fraction);
+    });
+    if (!out) return std::nullopt;
+    const Planar estimates[] = {takeSource(*out, bag.config, "other", "htdemucs_6s"),
+                                takeSource(*out, bag.config, "guitar", "htdemucs_6s"),
+                                takeSource(*out, bag.config, "piano", "htdemucs_6s")};
+    out.reset();  // the 6s drums, bass and vocals are not used
+    const Planar* pointers[] = {&estimates[0], &estimates[1], &estimates[2]};
+    std::vector<Planar> parts;
+    const bool finished = wienerShare(other, pointers, parts, [&](int done, int total) {
+        return report(kNetworkShare + (1.0 - kNetworkShare) * done / total);
+    });
+    if (!finished) return std::nullopt;
+    stems.other = std::move(parts[0]);
+    stems.guitar = std::move(parts[1]);
+    stems.piano = std::move(parts[2]);
+    stems.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    report(1.0);
+    return stems;
 }
 
 std::string StemSplitter::stepName(int step)

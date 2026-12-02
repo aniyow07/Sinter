@@ -32,6 +32,7 @@ add_executable(sinter_tests
   separation/test_onnx_model.cpp
   separation/test_stft.cpp
   separation/test_host.cpp
+  separation/test_six_stems.cpp
   ui/test_map_layout.cpp
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
