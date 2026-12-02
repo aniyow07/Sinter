@@ -30,9 +30,11 @@
 // Master beat 0 is the first Beat 1 of every part. Playback starts one bar early, so the first
 // Beat 1 comes after a bar of count-in clicks.
 
+#include "audio/beat_clock.h"
 #include "audio/part_renderer.h"
 #include "audio/realtime_source.h"
 #include "audio/recorder.h"
+#include "common/audio_clock.h"
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
 #include "dsp/limiter.h"
@@ -108,6 +110,11 @@ public:
     Recorder& recorder() noexcept { return recorder_; }
     double sampleRate() const noexcept { return deviceRate_.load(); }
     double masterBeat() const;
+    // The playback clock, for following the beat being heard between callbacks (visuals).
+    BeatClock beatClock() const;
+    // Each slot's peak level (after its fader and mute, before the limiter) since the last call.
+    // One reader only (the visuals): reading resets them.
+    std::array<float, kSlots> takeSlotLevels() noexcept;
     bool playing() const { return active_.load(); }   // the beat being heard now
 
     // --- audio thread --------------------------------------------------------
@@ -178,6 +185,11 @@ private:
     std::atomic<bool> matched_{true};
     std::atomic<float> peak_{0.0f};         // audio -> main, reset by status()
     std::atomic<float> limiterGain_{1.0f};  // audio -> main, reset by status()
+    std::array<std::atomic<float>, kSlots> slotLevels_{};  // audio -> main, reset by takeSlotLevels()
+    AudioClock clock_;                                     // audio -> any: frames heard, when
+    std::atomic<uint32_t> clockGeneration_{0};             // the start() the clock belongs to
+    std::atomic<int> beatsPerBarShared_{4};
+    std::atomic<int> limiterLatency_{0};
 
     // Worker (set up by start() while the worker is stopped)
     std::thread worker_;

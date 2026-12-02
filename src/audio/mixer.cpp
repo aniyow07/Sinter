@@ -88,6 +88,7 @@ void Mixer::start(Setup setup)
     for (int s = 0; s < kSlots; ++s) trims_[static_cast<size_t>(s)] = trimTarget(parts_[static_cast<size_t>(s)].get());
     clicker_ = Clicker{setup.beatsPerBar, rate};
     beatsPerBar_ = setup.beatsPerBar;
+    beatsPerBarShared_.store(setup.beatsPerBar);
     workerBeat_ = startBeat;
     SwapRequest stale;
     while (swaps_.tryPop(stale)) {}  // swaps sent after the last stop are dropped
@@ -182,6 +183,34 @@ double Mixer::pendingSwapBeat(int slot) const
 double Mixer::masterBeat() const
 {
     return startBeat_.load() + static_cast<double>(heardFrames_.load()) * beatsPerFrame_.load();
+}
+
+BeatClock Mixer::beatClock() const
+{
+    BeatClock c;
+    const uint32_t generation = generation_.load(std::memory_order_acquire);
+    c.playing = active_.load();
+    c.sampleRate = deviceRate_.load();
+    c.startBeat = startBeat_.load();
+    c.beatsPerFrame = beatsPerFrame_.load();
+    c.beatsPerBar = beatsPerBarShared_.load();
+    c.latencyFrames = limiterLatency_.load();
+    const bool sameStart = clockGeneration_.load(std::memory_order_acquire) == generation;
+    const AudioClock::Reading reading = clock_.read();
+    c.clockValid = sameStart && reading.valid;
+    if (c.clockValid) {
+        c.frames = reading.frames;
+        c.nanos = reading.nanos;
+    }
+    return c;
+}
+
+std::array<float, Mixer::kSlots> Mixer::takeSlotLevels() noexcept
+{
+    std::array<float, kSlots> levels{};
+    for (int s = 0; s < kSlots; ++s)
+        levels[static_cast<size_t>(s)] = slotLevels_[static_cast<size_t>(s)].exchange(0.0f, std::memory_order_relaxed);
+    return levels;
 }
 
 Mixer::Status Mixer::status()
@@ -412,6 +441,7 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
     lowCut_.prepare(sampleRate, 30.0);
     limiter_.prepare(sampleRate);
     clickDelay_.assign(static_cast<size_t>(std::max(1, limiter_.latency())), 0.0f);
+    limiterLatency_.store(limiter_.latency());
     clickDelayAt_ = 0;
 }
 
@@ -450,6 +480,10 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     if (frames < numFrames && active) underruns_.fetch_add(1, std::memory_order_relaxed);
     if (frames <= 0) return;
 
+    // The clock: the first frame of this block goes to the device now.
+    clock_.publish(heardFrames_.load(std::memory_order_relaxed), AudioClock::nowNanos());
+    clockGeneration_.store(seenGeneration_, std::memory_order_release);
+
     // Master gain per frame (it carries the start/stop fade too), shared by the slots and clicks.
     for (int f = 0; f < frames; ++f) masterGains_[static_cast<size_t>(f)] = masterRamp_.next();
     const bool record = recorder_.beginBlock();
@@ -469,6 +503,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
             }
             continue;
         }
+        float level = 0.0f;
         for (int f = 0; f < frames; ++f) {
             const auto k = static_cast<size_t>(f);
             const float g = ramp.next() * masterGains_[k];
@@ -476,7 +511,9 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
             slotRight_[k] = readRight_[k] * g;
             busLeft_[k] += slotLeft_[k];
             busRight_[k] += slotRight_[k];
+            level = std::max({level, std::abs(slotLeft_[k]), std::abs(slotRight_[k])});
         }
+        if (level > slotLevels_[i].load(std::memory_order_relaxed)) slotLevels_[i].store(level, std::memory_order_relaxed);
         if (recordStems) recorder_.pushStem(r, slotLeft_.data(), slotRight_.data(), frames);
     }
     float* bus[] = {busLeft_.data(), busRight_.data()};

@@ -7,6 +7,7 @@
 #include "library/library.h"
 #include "library/suggestions.h"
 #include "ui/library_map.h"
+#include "ui/visual_state.h"
 
 #include <array>
 #include <future>
@@ -30,6 +31,10 @@ public:
 
     // Main thread, once per frame between ImGui::NewFrame() and ImGui::Render().
     void draw();
+    // What the background visuals show this frame (updated by draw()).
+    const ui::VisualInput& visualInput() const noexcept { return visualInput_; }
+    bool visualsOn() const noexcept { return visualsOn_; }
+    void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 
 private:
     void drawPlayer();
@@ -41,6 +46,8 @@ private:
     void addSlot(library::Role role);  // the first free slot, empty, at full gain
     void removeSlot(int slotIndex);    // fades it out now if playing (Mixer::remove)
     void drawRecorder();
+    void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
+    void drawSync();    // the heard beat flashing, slot levels, latency calibration
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
     void drawTone();
@@ -92,6 +99,15 @@ private:
     std::string mixError_;
     float meterPeak_ = 0.0f;       // output peak, falling slowly
     float meterReduction_ = 0.0f;  // limiter gain reduction (dB), held briefly
+
+    // Latency calibration (Bluetooth headphones): added to the device's reported latency.
+    float syncCalibrationMs_ = 0.0f;
+    std::array<float, Mixer::kSlots> slotMeters_{};  // slot levels, falling slowly
+    double deviceLatencyMs_ = 0.0;
+    double syncBpm_ = 0.0;
+    ui::VisualInput visualInput_;
+    bool visualsOn_ = true;
+    std::string visualsStatus_;
 
     // Recording the mixer to files (Mixer::recorder()).
     int recordFormat_ = 0;         // Recorder::Format: 0 WAV, 1 FLAC

@@ -6,6 +6,8 @@
 #include "audio/mixer.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
+#include "ui/visual_state.h"
+#include "ui/visuals.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -14,6 +16,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlgpu3.h"
 
+#include <memory>
 #include <string>
 
 namespace {
@@ -60,6 +63,10 @@ int main(int, char**)
     initInfo.PresentMode = SDL_GPU_PRESENTMODE_VSYNC;
     ImGui_ImplSDLGPU3_Init(&initInfo);
 
+    // Beat-reactive background, drawn before the panels (released before the GPU device).
+    auto visuals = std::make_unique<sinter::ui::Visuals>(gpu, static_cast<int>(initInfo.ColorTargetFormat));
+    sinter::ui::VisualState visualState;
+
     // Sources must outlive the AudioOutput that plays them, so they are declared first.
     sinter::ToneGenerator tone;
     sinter::Player player;
@@ -69,6 +76,7 @@ int main(int, char**)
     audio.addSource(player);
     audio.addSource(mixer);
     sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
+    panel.setVisualsStatus(visuals->status());
 
     bool done = false;
     while (!done) {
@@ -98,8 +106,14 @@ int main(int, char**)
 
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu);
         SDL_GPUTexture* swapchain = nullptr;
-        SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &swapchain, nullptr, nullptr);
+        Uint32 width = 0, height = 0;
+        SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &swapchain, &width, &height);
         if (swapchain != nullptr && !minimized) {
+            const bool showVisuals = panel.visualsOn() && visuals->available();
+            if (showVisuals) {
+                visualState.update(panel.visualInput(), io.DeltaTime, static_cast<float>(SDL_GetTicks()) / 1000.0f);
+                visualState.setSize(static_cast<float>(width), static_cast<float>(height));
+            }
             ImGui_ImplSDLGPU3_PrepareDrawData(drawData, cmd);
             SDL_GPUColorTargetInfo target = {};
             target.texture = swapchain;
@@ -107,6 +121,7 @@ int main(int, char**)
             target.load_op = SDL_GPU_LOADOP_CLEAR;
             target.store_op = SDL_GPU_STOREOP_STORE;
             SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+            if (showVisuals) visuals->draw(cmd, pass, visualState.params());
             ImGui_ImplSDLGPU3_RenderDrawData(drawData, cmd, pass);
             SDL_EndGPURenderPass(pass);
         }
@@ -116,6 +131,7 @@ int main(int, char**)
     audio.close(); // stop the audio thread before the sources are destroyed
 
     SDL_WaitForGPUIdle(gpu);
+    visuals.reset();
     ImGui_ImplSDL3_Shutdown();
     ImGui_ImplSDLGPU3_Shutdown();
     ImGui::DestroyContext();

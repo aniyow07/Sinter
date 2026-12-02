@@ -9,6 +9,7 @@ add_executable(sinter_tests
   analysis/test_fit_score.cpp
   analysis/test_key_detector.cpp
   analysis/test_section_finder.cpp
+  common/test_audio_clock.cpp
   common/test_audio_ring.cpp
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
@@ -18,6 +19,7 @@ add_executable(sinter_tests
   dsp/test_loudness.cpp
   dsp/test_stretcher.cpp
   audio/test_audio_file.cpp
+  audio/test_beat_clock.cpp
   audio/test_mixer.cpp
   audio/test_recorder.cpp
   audio/test_part_renderer.cpp
@@ -34,6 +36,7 @@ add_executable(sinter_tests
   separation/test_host.cpp
   separation/test_six_stems.cpp
   ui/test_map_layout.cpp
+  ui/test_visual_state.cpp
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 

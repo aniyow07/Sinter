@@ -61,6 +61,20 @@ std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
     return clicks;
 }
 
+static_assert(ui::kVisualSlots == Mixer::kSlots, "one visual band per mixer slot");
+
+// The visuals' colour for a slot's role.
+std::array<float, 3> roleColour(library::Role role)
+{
+    switch (role) {
+    case library::Role::Groove: return {1.0f, 0.42f, 0.22f};   // orange
+    case library::Role::LowEnd: return {0.62f, 0.32f, 1.0f};   // violet
+    case library::Role::Lead: return {0.25f, 0.85f, 1.0f};     // cyan
+    case library::Role::Texture: return {0.35f, 1.0f, 0.55f};  // green
+    }
+    return {1.0f, 1.0f, 1.0f};
+}
+
 } // namespace
 
 DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
@@ -74,6 +88,7 @@ DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, 
 
 void DevPanel::draw()
 {
+    updateSync();
     {
         std::lock_guard lock(chosenMutex_);
         if (!chosenFile_.empty()) {
@@ -110,6 +125,11 @@ void DevPanel::draw()
     }
     ImGui::Separator();
     ImGui::Text("UI: %.1f FPS", ImGui::GetIO().Framerate);
+    ImGui::SameLine();
+    ImGui::Checkbox("Visuals", &visualsOn_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(%s)", visualsStatus_.c_str());
+    ImGui::SetItemTooltip("The background pulses on every beat (a ring on Beat 1); one band per slot rises with its level.");
     ImGui::End();
 
     map_.draw(library_);
@@ -1091,7 +1111,71 @@ void DevPanel::drawMixer()
     else ImGui::TextDisabled("limiter idle");
     if (status.underruns > 0) ImGui::TextColored(kErrorColor, "%d underruns (the worker fell behind)", status.underruns);
     if (!mixError_.empty()) ImGui::TextColored(kErrorColor, "%s", mixError_.c_str());
+    drawSync();
     drawRecorder();
+}
+
+void DevPanel::updateSync()
+{
+    const BeatClock clock = mixer_.beatClock();
+    const auto levels = mixer_.takeSlotLevels();  // the only reader
+    const float dt = ImGui::GetIO().DeltaTime;
+    for (size_t s = 0; s < levels.size(); ++s) slotMeters_[s] = std::max(levels[s], slotMeters_[s] * std::pow(0.05f, dt));
+
+    deviceLatencyMs_ = audio_.deviceInfo().outputLatencyMs;
+    const double latency = (deviceLatencyMs_ + syncCalibrationMs_) / 1000.0;
+    syncBpm_ = clock.bpm();
+    visualInput_.playing = clock.playing;
+    visualInput_.beat = clock.heardBeat(AudioClock::nowNanos(), latency);
+    visualInput_.beatsPerBar = clock.beatsPerBar;
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto i = static_cast<size_t>(s);
+        visualInput_.levels[i] = levels[i];
+        visualInput_.used[i] = mixSlots_[i].used;
+        visualInput_.colours[i] = roleColour(mixSlots_[i].role);
+    }
+}
+
+void DevPanel::drawSync()
+{
+    if (!visualInput_.playing) return;
+    const double beat = visualInput_.beat;
+    const double whole = std::floor(beat);
+    const double phase = beat - whole;  // 0 on the beat
+    const auto bar = visualInput_.beatsPerBar > 0 ? visualInput_.beatsPerBar : 4;
+    const bool beatOne = (static_cast<long long>(whole) % bar + bar) % bar == 0;
+
+    // A square that flashes on every beat (brighter on Beat 1) and fades over the beat: watch
+    // it against the clicks to set the calibration.
+    const float flash = static_cast<float>(std::pow(1.0 - phase, 4.0));
+    const float size = ImGui::GetFrameHeight() * 1.5f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec4 colour = beatOne ? ImVec4(1.0f, 0.45f, 0.2f, flash) : ImVec4(0.4f, 0.7f, 1.0f, flash * 0.8f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(at, ImVec2(at.x + size, at.y + size), ImGui::GetColorU32(colour), 4.0f);
+    draw->AddRect(at, ImVec2(at.x + size, at.y + size), ImGui::GetColorU32(ImGuiCol_Border), 4.0f);
+    ImGui::Dummy(ImVec2(size, size));
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::Text("heard: beat %.2f  (%.1f BPM)", beat, syncBpm_);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    ImGui::SliderFloat("sync calibration", &syncCalibrationMs_, -100.0f, 300.0f, "%+.0f ms");
+    ImGui::SetItemTooltip("Added to the device's reported latency (%.1f ms). Raise it if the square flashes before\n"
+                          "you hear the click (Bluetooth headphones need 150-250 ms). Ctrl+click to type.",
+                          deviceLatencyMs_);
+    ImGui::EndGroup();
+
+    // Slot levels (after fader and mute, before the limiter): what the visuals will react to.
+    const float width = ImGui::GetFontSize() * 2.2f;
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        if (!mixSlots_[static_cast<size_t>(s)].used) continue;
+        const float db = 20.0f * std::log10(std::max(slotMeters_[static_cast<size_t>(s)], 1e-6f));
+        char label[8];
+        std::snprintf(label, sizeof(label), "%d", s + 1);
+        ImGui::ProgressBar(std::clamp((db + 48.0f) / 48.0f, 0.0f, 1.0f), ImVec2(width, 0.0f), label);
+        ImGui::SameLine();
+    }
+    ImGui::NewLine();
 }
 
 void DevPanel::drawRecorder()

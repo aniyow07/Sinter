@@ -347,3 +347,36 @@ TEST_CASE("mixer: a slot added and one removed mid-play, without clicks or alloc
     CHECK(level(left, gone, left.size()) == doctest::Approx(0.1f).epsilon(0.05)); // slot 7 alone
     CHECK(largestJump(left) < 0.01f);  // a 100 Hz sine at 0.3 moves at most 0.004 per sample
 }
+
+TEST_CASE("mixer: the beat clock follows playback, and each slot's level is published")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[2] = part(sine(220.0, 0.5, 10.0));
+    setup.slots[5] = part(sine(330.0, 0.1, 10.0));
+    mixer.start(std::move(setup));
+    mixer.setMute(5, true);  // a muted slot reads as silent
+
+    const BeatClock before = mixer.beatClock();
+    CHECK(before.playing);
+    CHECK_FALSE(before.clockValid);  // nothing played yet
+    CHECK(before.bpm() == doctest::Approx(120.0));
+    CHECK(before.beatsPerBar == 4);
+
+    play(mixer, 3.0);  // count-in (2 s), then 1 s of the slots
+    const BeatClock clock = mixer.beatClock();
+    const auto levels = mixer.takeSlotLevels();
+    REQUIRE(clock.clockValid);
+    CHECK(clock.latencyFrames > 0);  // the limiter's look-ahead
+    // At the last callback: one block before what the mixer has played, minus the limiter.
+    const double expected = mixer.masterBeat() - (kBlock + clock.latencyFrames) * clock.beatsPerFrame;
+    CHECK(clock.heardBeat(clock.nanos, 0.0) == doctest::Approx(expected).epsilon(1e-9));
+    mixer.stop();
+
+    CHECK(levels[2] == doctest::Approx(0.5).epsilon(0.02));
+    CHECK(levels[5] < 1e-4f);
+    CHECK(levels[0] == 0.0f);
+    CHECK(mixer.takeSlotLevels()[2] == 0.0f);  // reading resets them
+}
