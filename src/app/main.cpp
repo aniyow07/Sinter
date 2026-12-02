@@ -89,6 +89,7 @@ int main(int, char**)
         }
         player.update(); // finish loads and free old songs, even while minimized
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+            panel.releaseHold(); // no key events are read here
             SDL_Delay(10);
             continue;
         }

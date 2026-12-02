@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -406,4 +407,85 @@ TEST_CASE("mixer: a held effect plays on the mix, and the mix is back on release
     CHECK(rmsOf(3.6, 3.95) < 0.01);  // stopped (half a beat after the stop ended)
     CHECK(rmsOf(4.2, 4.9) > 0.3);    // back
     CHECK(status.underruns == 0);
+}
+
+TEST_CASE("mixer: changes made during a hold wait, then land together on the next bar line")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setPhraseBars(8);  // a section change landing at beat 12 can only come from the hold
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.1, 0.1, 0.1, 0.1, 0.1});
+    setup.slots[1] = sections({0.05, 0.05, 0.05, 0.05, 0.2});  // section at part beats 32-40: 0.2
+    setup.slots[2] = sections({0.05, 0.05, 0.05, 0.05, 0.05});
+    mixer.start(std::move(setup));
+
+    // Held from about beat 1.2 to 9: the bar lines at beats 4 and 8 pass with nothing landing.
+    constexpr size_t kBeat = 24000, kLimiter = 104;
+    constexpr size_t kHoldAt = 488 * kBlock, kReleaseAt = 13 * kBeat / kBlock * kBlock;
+    std::array<double, 4> beats{};
+    int heldBefore = -1, heldDuring = -1, heldAfter = -1;
+    bool noneScheduled = false;
+    const auto left = play(mixer, 9.5, [&](size_t frames) {
+        if (frames == kHoldAt) {
+            heldBefore = mixer.heldChanges();
+            mixer.holdChanges(true);
+            mixer.swap(0, part(sine(100.0, 0.25, 12.0)));   // replaced by the next pick
+            mixer.swap(0, part(sine(100.0, 0.15, 12.0)));
+            mixer.setSection(1, PartSource::SectionLoop{32.0, 40.0});
+            mixer.remove(2);
+            mixer.swap(3, sections({0.05, 0.05, 0.05, 0.05, 0.1}));
+            mixer.setSection(3, PartSource::SectionLoop{32.0, 40.0});  // a section of the part just picked
+        }
+        if (frames == kReleaseAt - 2 * kBlock) {
+            heldDuring = mixer.heldChanges();
+            noneScheduled = std::isnan(mixer.pendingSwapBeat(0)) && std::isnan(mixer.pendingSectionBeat(1));
+        }
+        if (frames == kReleaseAt) mixer.holdChanges(false);
+        if (frames == kReleaseAt + 20 * kBlock) {
+            beats = {mixer.pendingSwapBeat(0), mixer.pendingSectionBeat(1), mixer.pendingSwapBeat(2), mixer.pendingSwapBeat(3)};
+            heldAfter = mixer.heldChanges();
+        }
+    });
+    const auto status = mixer.status();
+    mixer.stop();
+    CHECK(heldBefore == 0);
+    CHECK(heldDuring == 4);
+    CHECK(noneScheduled);
+    CHECK(heldAfter == 0);
+    for (const double beat : beats) CHECK(beat == 12.0);
+
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(0.5), at(12.0) - 480) == doctest::Approx(0.2f).epsilon(0.05));  // 0.1 + 0.05 + 0.05, all through
+    CHECK(level(left, at(4.5), at(7.5)) == doctest::Approx(0.2f).epsilon(0.05));
+    CHECK(level(left, at(12.0), at(14.5)) == doctest::Approx(0.45f).epsilon(0.05));      // 0.15 + 0.2 + 0 + 0.1
+    CHECK(largestJump(left) < 0.01f);
+    CHECK(status.underruns == 0);
+}
+
+TEST_CASE("mixer: a section picked during a hold replaces one waiting for its phrase line")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setPhraseBars(4);
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.1, 0.1, 0.1, 0.1, 0.2, 0.4});
+    mixer.start(std::move(setup));
+    double before = 0.0, after = 0.0;
+    constexpr size_t kAskAt = 488 * kBlock;  // about master beat 1.2
+    play(mixer, 4.0, [&](size_t frames) {
+        if (frames == kAskAt) mixer.setSection(0, PartSource::SectionLoop{32.0, 40.0});
+        if (frames == kAskAt + 20 * kBlock) {
+            before = mixer.pendingSectionBeat(0);
+            mixer.holdChanges(true);
+            mixer.setSection(0, PartSource::SectionLoop{40.0, 48.0});
+        }
+        if (frames == kAskAt + 40 * kBlock) mixer.holdChanges(false);
+        if (frames == kAskAt + 60 * kBlock) after = mixer.pendingSectionBeat(0);
+    });
+    mixer.stop();
+    CHECK(before == 16.0);  // the phrase line
+    CHECK(after == 4.0);    // the next bar
 }

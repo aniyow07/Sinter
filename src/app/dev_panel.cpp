@@ -1132,6 +1132,14 @@ void DevPanel::updateHoldKeys()
     if (!mixer_.playing()) holdKey_ = 0;
     if (holdKey_ == 1) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
     mixer_.setHoldEffect(static_cast<dsp::HoldEffects::Effect>(holdKey_));
+    mixer_.holdChanges(holdKey_ != 0);  // picks made during a hold land together after it
+}
+
+void DevPanel::releaseHold()
+{
+    holdKey_ = 0;
+    mixer_.setHoldEffect(dsp::HoldEffects::Effect::None);
+    mixer_.holdChanges(false);
 }
 
 void DevPanel::drawHoldEffects()
@@ -1148,7 +1156,12 @@ void DevPanel::drawHoldEffects()
     ImGui::TextDisabled("(?)");
     ImGui::SetItemTooltip("Hold a key for an effect on the whole mix; let go and the music is back on the beat.\n"
                           "1 repeats the last 1/8 beat (with Shift: 1/4), 2 sweeps a low-pass down over 2 beats,\n"
-                          "3 slows the mix to a stop over 1 beat.");
+                          "3 slows the mix to a stop over 1 beat.\n"
+                          "Picks made while holding wait, then land together on the next bar.");
+    if (const int waiting = mixer_.heldChanges(); waiting > 0) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "%d %s waiting", waiting, waiting == 1 ? "pick" : "picks");
+    }
 }
 
 void DevPanel::updateSync()

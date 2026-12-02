@@ -34,6 +34,7 @@ public:
     // What the background visuals show this frame (updated by draw()).
     const ui::VisualInput& visualInput() const noexcept { return visualInput_; }
     bool visualsOn() const noexcept { return visualsOn_; }
+    void releaseHold();  // nothing is held any more (the window was minimized)
     void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 
 private:

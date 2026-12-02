@@ -27,6 +27,10 @@
 // moves a slot to another section (or back to the whole song) at the next phrase line (every
 // 4 or 8 bars of the master grid), the same way.
 //
+// Held changes: while holdChanges(true), swaps, removals and section changes wait. After
+// holdChanges(false) the worker takes them all in one pass, so they land on the same bar line
+// (removals and section changes too, which otherwise do not wait for a bar / wait for a phrase).
+//
 // Master beat 0 is the first Beat 1 of every part. Playback starts one bar early, so the first
 // Beat 1 comes after a bar of count-in clicks.
 
@@ -107,6 +111,10 @@ public:
     bool setSection(int slot, std::optional<PartSource::SectionLoop> loop);
     // Master beat where a requested section change of `slot` lands; NaN if none is pending.
     double pendingSectionBeat(int slot) const;
+    // While playing: true makes every later change (swap, remove, section) wait; false lets all
+    // that waited land together on the next bar line. start() turns it off.
+    void holdChanges(bool hold) noexcept;
+    int heldChanges() const noexcept { return playing() ? heldCount_.load() : 0; }  // slots waiting
     // Phrase length for section changes: 4 or 8 bars (others are clamped to 1..16).
     void setPhraseBars(int bars) noexcept;
     int phraseBars() const noexcept { return phraseBars_.load(); }
@@ -143,13 +151,22 @@ private:
         std::unique_ptr<PartRenderer> part;   // null: silence
         std::unique_ptr<PartRenderer> spare;  // the same source, for section loops
         bool now = false;                     // remove(): fade out at once, not at the next bar
+        bool held = false;                    // asked for during a hold
+        uint32_t order = 0;                   // counts requests, across both queues
     };
     struct SectionRequest {  // main -> worker
         int slot = -1;
         std::optional<PartSource::SectionLoop> loop;
+        bool held = false;
+        uint32_t order = 0;
+    };
+    struct SlotChange {  // worker only: the latest requests of a slot, not acted on yet
+        std::optional<SwapRequest> swap;
+        std::optional<SectionRequest> section;  // asked for after `swap`, if both are set
     };
     struct WantedSection {  // worker only: a section change not scheduled yet
         bool waiting = false;
+        bool atBar = false;  // from a hold: lands on the next bar line, not the next phrase line
         std::optional<PartSource::SectionLoop> loop;
     };
     struct PendingSwap {  // worker only
@@ -165,7 +182,10 @@ private:
     };
 
     void workerLoop();
-    void acceptSwaps(double fadeBeats);
+    void collectChanges();
+    void acceptChanges(double fadeBeats);
+    void acceptSwap(SwapRequest request, double fadeBeats);
+    void acceptSection(const SectionRequest& request);
     void scheduleSection(int slot, double fadeBeats);
     void renderSlot(int slot, double fadeBeats);
     float trimTarget(const PartRenderer* part) const noexcept;
@@ -184,6 +204,9 @@ private:
     std::array<std::atomic<double>, kSlots> swapBeats_{};     // worker -> main: pending swap bars
     std::array<std::atomic<double>, kSlots> sectionBeats_{};  // worker -> main: pending section changes
     std::atomic<int> phraseBars_{4};
+    std::atomic<bool> holdChanges_{false};  // main -> worker
+    std::atomic<int> heldCount_{0};         // worker -> main
+    uint32_t requestOrder_ = 0;             // main thread only
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::atomic<float> masterGain_{1.0f};
@@ -205,6 +228,7 @@ private:
     std::array<std::unique_ptr<PartRenderer>, kSlots> spares_;  // same source as parts_, idle
     std::array<std::optional<PartSource::SectionLoop>, kSlots> loops_;  // what each slot loops
     std::array<WantedSection, kSlots> wanted_;
+    std::array<SlotChange, kSlots> changes_;
     Clicker clicker_;
     int beatsPerBar_ = 4;
     double workerBeat_ = 0.0;  // master beat of the next frame the worker renders
