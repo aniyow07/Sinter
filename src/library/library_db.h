@@ -26,6 +26,7 @@ struct SongRecord {
     std::int64_t fileTime = 0;
     std::string title;
     double durationSeconds = 0.0;
+    std::int64_t addedAt = 0;   // seconds since 1970; set by the first saveSong, kept after that
 };
 
 // The role suggested for a stem (library/roles.h) and which version of the rule suggested it.

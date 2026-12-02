@@ -62,7 +62,10 @@ TEST_CASE("LibraryDb finds songs by hash and by file, and updates a moved song")
 
     // Same audio seen at a new path: same id, new path.
     SongRecord moved = song("aa", "D:/new/a renamed.mp3");
+    const auto added = db->findByHash("aa")->addedAt;
+    CHECK(added > 0);
     CHECK(db->saveSong(moved) == id);
+    CHECK(db->findByHash("aa")->addedAt == added);  // still the day it first came in
     CHECK(db->findByHash("aa")->path == "D:/new/a renamed.mp3");
     CHECK(db->allSongs().size() == 2);
 }

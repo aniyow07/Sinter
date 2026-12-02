@@ -306,7 +306,7 @@ std::optional<Role> readRole(const Statement& s, int col)
     return roleFromKey(s.text(col));
 }
 
-const char* const kSongColumns = "id, hash, path, file_size, file_time, title, duration";
+const char* const kSongColumns = "id, hash, path, file_size, file_time, title, duration, added_at";
 
 SongRecord readSong(const Statement& s)
 {
@@ -318,6 +318,7 @@ SongRecord readSong(const Statement& s)
     r.fileTime = s.integer(4);
     r.title = s.text(5);
     r.durationSeconds = s.real(6);
+    r.addedAt = s.integer(7);
     return r;
 }
 

@@ -68,6 +68,7 @@ struct SongEntry {
     std::string path;         // UTF-8 path of the original file
     std::string title;
     double durationSeconds = 0.0;
+    std::int64_t addedAt = 0;  // seconds since 1970, once saved
     double progress = 0.0;    // while Splitting (or splittingSix): 0..1
     bool fromCache = false;   // Ready without splitting
     std::string error;        // when Failed

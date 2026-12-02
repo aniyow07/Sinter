@@ -13,6 +13,8 @@ add_library(sinter_library STATIC
   role.h
   roles.cpp
   roles.h
+  song_list.cpp
+  song_list.h
   stem_cache.cpp
   stem_cache.h
   suggestions.cpp

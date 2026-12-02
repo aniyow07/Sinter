@@ -338,6 +338,7 @@ void Library::work()
                 e.hash = song.hash;
                 e.title = song.title;
                 e.durationSeconds = song.durationSeconds;
+                e.addedAt = song.addedAt;
                 e.stems = db->stems(song.id);
                 e.fromCache = true;
                 e.state = stemsUsable(settings_.cacheDir, e.stems) ? SongEntry::State::Ready : SongEntry::State::Failed;
@@ -418,6 +419,7 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
             e.hash = song.hash;
             e.title = song.title;
             e.durationSeconds = song.durationSeconds;
+            if (const auto saved = db->findByHash(song.hash)) e.addedAt = saved->addedAt;
             e.stems = std::move(stems);
             e.fromCache = fromCache;
             ensureAnalysis(*db, e, audio);
@@ -520,6 +522,7 @@ void Library::processSix(LibraryDb& db, const Request& request)
                 e.hash = song.hash;
                 e.title = song.title;
                 e.durationSeconds = song.durationSeconds;
+                e.addedAt = song.addedAt;
             }
         e.stems = db.stems(e.songId);
         loadAnalysis(db, e);
