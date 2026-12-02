@@ -8,6 +8,8 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace sinter::session {
 
@@ -25,6 +27,7 @@ LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& pa
 struct SlotRequest {  // what the loader needs for one slot
     std::string path;
     float gain = 1.0f;
+    std::vector<std::pair<std::string, float>> added;  // more stems (path, gain) summed into this one
     float matchGain = 1.0f;
     library::BeatRecord beats;
     double perMaster = 1.0;

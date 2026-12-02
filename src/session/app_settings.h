@@ -13,11 +13,16 @@ struct AppSettings {
     std::string fonts = "pixel";    // ui::FontSet id
     float textSize = 1.0f;          // 0.8 .. 1.4
     bool guitarAndPiano = false;    // show the two extra columns
+    float soundDelayMs = 0.0f;      // added to what the sound device reports (Bluetooth)
+    bool recordFlac = false;        // recordings and exports: FLAC, or WAV
+    bool recordParts = false;       // recordings: also one file for each part
     bool operator==(const AppSettings&) const = default;
 };
 
 inline constexpr float kSmallestText = 0.8f;
 inline constexpr float kLargestText = 1.4f;
+inline constexpr float kShortestDelayMs = -100.0f;
+inline constexpr float kLongestDelayMs = 300.0f;
 
 std::string toJson(const AppSettings& settings);
 AppSettings settingsFromJson(std::string_view text);  // anything missing or odd: the default

@@ -5,6 +5,8 @@ add_library(sinter_session STATIC
   app_settings.h
   mix_session.cpp
   mix_session.h
+  pad_grid.cpp
+  pad_grid.h
   part_lock.cpp
   part_lock.h
   project_session.cpp

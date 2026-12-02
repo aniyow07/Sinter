@@ -14,7 +14,7 @@ TEST_CASE("settings: saved and loaded again")
     sinter::test::TempDir dir("settings");
     const auto file = dir.path() / "new folder" / "settings.json";
     CHECK(loadSettings(file) == AppSettings{});  // no file yet
-    AppSettings s{"navy", "marker", 1.15f, true};
+    AppSettings s{"navy", "marker", 1.15f, true, 120.0f, true, true};
     REQUIRE(saveSettings(file, s));
     CHECK(loadSettings(file) == s);
     s.theme = "wood-amber";
@@ -28,4 +28,5 @@ TEST_CASE("settings: a damaged file gives the defaults, odd values are put right
         CHECK(settingsFromJson(text) == AppSettings{});
     CHECK(settingsFromJson("{\"textSize\":50}").textSize == kLargestText);
     CHECK(settingsFromJson("{\"textSize\":-1}").textSize == kSmallestText);
+    CHECK(settingsFromJson("{\"soundDelayMs\":9000}").soundDelayMs == kLongestDelayMs);
 }

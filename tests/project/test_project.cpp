@@ -19,6 +19,7 @@ Project sample()
     Project p;
     p.name = "Friday \"mashup\" \xC3\xA9";  // e with an accent
     p.master = {"aaa", "Song A"};
+    p.songs = {{"aaa", "Song A"}, {"ccc", "Song C"}};
     p.clicks = false;
     p.matched = false;
     p.phraseBars = 8;
@@ -71,6 +72,10 @@ TEST_CASE("project: odd values are brought back in range")
     const auto p = fromJson("{\"sinterProject\":1,\"phraseBars\":5,\"slots\":[{\"gain\":99,\"mute\":\"x\"},{\"gain\":-1}]}", error);
     REQUIRE(p);
     CHECK(p->phraseBars == 4);
+    CHECK(p->songs.empty());  // a file from before projects had songs
+    const auto odd = fromJson("{\"sinterProject\":1,\"slots\":[],\"songs\":[3,{},{\"hash\":\"a\"},{\"hash\":\"a\"}]}", error);
+    REQUIRE(odd);
+    CHECK(odd->songs.size() == 1);
     REQUIRE(p->slots.size() == 2);
     CHECK(p->slots[0].gain == kMaxGain);
     CHECK_FALSE(p->slots[0].mute);

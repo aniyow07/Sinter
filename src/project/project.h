@@ -37,6 +37,7 @@ struct Slot {
 struct Project {
     std::string name;
     SongRef master;
+    std::vector<SongRef> songs;  // chosen for this project (older files: none; see MixSession)
     std::vector<Slot> slots;
     bool clicks = true;
     bool matched = true;

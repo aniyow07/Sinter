@@ -8,4 +8,5 @@ What the user is working on, without any UI, so any screen can show and change i
 | `app_settings.h/.cpp` | `AppSettings`: theme, fonts, text size; one JSON file in `%LOCALAPPDATA%\Sinter`. |
 | `part_lock.h/.cpp` | How a song's stem follows the master song (`LockPlan`), and loading it as a mixer part. |
 | `mix_session.h/.cpp` | `MixSession`: the master song and the slots; play, live swaps and section changes, fit and suggestions, export job, project in and out. |
+| `pad_grid.h/.cpp` | The pads (a song times a column): which are lit, and what a press does. Plain functions on `MixSession`. |
 | `project_session.h/.cpp` | `ProjectSession`: the open project: open, new, rename, delete, autosave. |

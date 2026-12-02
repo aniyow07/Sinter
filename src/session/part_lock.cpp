@@ -56,6 +56,15 @@ PartSource loadPart(const SlotRequest& request)
     part.channels = std::move(decoded.audio->channels);
     part.sampleRate = decoded.audio->sampleRate;
     part.gain = request.gain;
+    for (const auto& [path, gain] : request.added) {  // the stems of one song: same rate and length
+        const DecodeResult more = decodeAudioFile(path);
+        if (!more.audio) throw std::runtime_error(more.error);
+        for (size_t c = 0; c < part.channels.size() && c < more.audio->channels.size(); ++c) {
+            auto& to = part.channels[c];
+            const auto& from = more.audio->channels[c];
+            for (size_t i = 0; i < to.size() && i < from.size(); ++i) to[i] += from[i] * (gain / part.gain);
+        }
+    }
     part.matchGain = request.matchGain;
     part.warp = lockedWarp(request.beats, request.perMaster);
     part.transposeSemitones = request.transpose;

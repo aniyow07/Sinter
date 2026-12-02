@@ -17,6 +17,9 @@ std::string toJson(const AppSettings& s)
     o->setProperty("fonts", juce::String(s.fonts));
     o->setProperty("textSize", static_cast<double>(s.textSize));
     o->setProperty("guitarAndPiano", s.guitarAndPiano);
+    o->setProperty("recordFlac", s.recordFlac);
+    o->setProperty("recordParts", s.recordParts);
+    o->setProperty("soundDelayMs", static_cast<double>(s.soundDelayMs));
     return juce::JSON::toString(owner, juce::JSON::FormatOptions().withMaxDecimalPlaces(9)).toStdString();
 }
 
@@ -29,9 +32,15 @@ AppSettings settingsFromJson(std::string_view text)
     if (const juce::var v = root["theme"]; v.isString()) s.theme = v.toString().toStdString();
     if (const juce::var v = root["fonts"]; v.isString()) s.fonts = v.toString().toStdString();
     if (const juce::var v = root["guitarAndPiano"]; v.isBool()) s.guitarAndPiano = static_cast<bool>(v);
+    if (const juce::var v = root["recordFlac"]; v.isBool()) s.recordFlac = static_cast<bool>(v);
+    if (const juce::var v = root["recordParts"]; v.isBool()) s.recordParts = static_cast<bool>(v);
     if (const juce::var v = root["textSize"]; v.isDouble() || v.isInt()) {
         const auto size = static_cast<float>(static_cast<double>(v));
         if (std::isfinite(size)) s.textSize = std::clamp(size, kSmallestText, kLargestText);
+    }
+    if (const juce::var v = root["soundDelayMs"]; v.isDouble() || v.isInt()) {
+        const auto delay = static_cast<float>(static_cast<double>(v));
+        if (std::isfinite(delay)) s.soundDelayMs = std::clamp(delay, kShortestDelayMs, kLongestDelayMs);
     }
     return s;
 }

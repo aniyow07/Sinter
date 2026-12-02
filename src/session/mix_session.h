@@ -55,6 +55,15 @@ public:
     const library::SongEntry* song(std::int64_t ticket) const;  // nullptr: none, or not usable
     const library::SongEntry* songByHash(const std::string& hash) const;
 
+    // --- the project's songs ---
+    // The songs chosen for the pads, in the order they were chosen. A song that a slot or the
+    // master uses is always one of them. Some may be missing from the library.
+    const std::vector<project::SongRef>& projectSongs() const { return projectSongs_; }
+    bool inProject(const std::string& hash) const;
+    void addSong(const library::SongEntry& song);
+    // Its slots become empty too. False: it leads the mix, which has to stop first.
+    bool dropSong(const std::string& hash);
+
     // --- choices ---
     const library::SongEntry* master() const { return song(masterTicket_); }
     std::int64_t masterTicket() const { return masterTicket_; }
@@ -83,8 +92,14 @@ public:
     int phraseBars() const { return phraseBars_; }
     void setPhraseBars(int bars);
 
+    // Guitar and piano columns: shown when wanted, and for a mix that uses one of them. When not
+    // shown, a song split in 6 plays its full "other" (other, guitar and piano together).
+    void setGuitarAndPiano(bool wanted) { guitarAndPiano_ = wanted; }
+    bool sixColumns() const;
+
     // --- playing ---
     bool loading() const { return loading_.valid(); }  // play() is decoding
+    bool slotChanging(int s) const;  // what it was set to is not heard yet
     bool slotLoading(int s) const { return playing_[static_cast<size_t>(s)].swap.valid(); }
     bool idle() const;  // silent, and nothing is being decoded
     void play();        // ignored without a master and a filled slot, or while loading
@@ -94,6 +109,10 @@ public:
     // --- help ---
     std::optional<SlotFit> fit(int s) const;  // against the master and the other unmuted slots
     const std::vector<library::Suggestion>& suggestions(int s);  // best parts; needs a master
+    // What could play in place of slot s: the best section of every song's stem of the same kind,
+    // best first. Needs a master.
+    const std::vector<library::Suggestion>& columnFits(int s);
+
     // The mix as it is set up now; the caller sets fade, format, rate and folder. Needs a master.
     ExportJob exportJob(int bars) const;
 
@@ -107,13 +126,16 @@ private:
         std::int64_t ticket = 0;
         int stem = -1;
         int section = -1;
+        bool joined = false;  // "other" with guitar and piano
         // A swap being decoded; kept after the slot is removed (a future's destructor waits),
         // its result dropped when ready.
         std::future<std::optional<PartSource>> swap;
     };
     Slot& at(int s) { return slots_[static_cast<size_t>(s)]; }
+    bool joins(const library::SongEntry& song, int stem) const;  // plays the full "other"
     void normalize(Slot& slot) const;
     void resolve();  // songs named by the project, once the library has them
+    void keepInProject(const project::SongRef& song);
     void finishLoading();
     void followChoices(int s);
     SlotRequest request(const library::SongEntry& master, const library::SongEntry& song, const Slot& slot) const;
@@ -123,6 +145,7 @@ private:
     Player& player_;
     const library::Library& library_;
 
+    std::vector<project::SongRef> projectSongs_;
     std::int64_t masterTicket_ = 0;
     project::SongRef masterWanted_;  // as Slot::wanted
     std::array<Slot, Mixer::kSlots> slots_{};
@@ -130,9 +153,12 @@ private:
     bool clicks_ = true;
     bool matched_ = true;
     int phraseBars_ = 4;
+    bool guitarAndPiano_ = false;
     std::future<Mixer::Setup> loading_;
     std::string error_;
     std::vector<library::Suggestion> suggestions_;
+    std::vector<library::Suggestion> columnFits_;
+    std::string columnFitsFor_;
     std::string suggestionsFor_;  // the slot and mix they were worked out for
 };
 

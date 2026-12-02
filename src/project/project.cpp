@@ -58,6 +58,9 @@ std::string toJson(const Project& project)
     root->setProperty("sinterProject", kFormatVersion);
     root->setProperty("name", toJuce(project.name));
     root->setProperty("master", songToVar(project.master));
+    juce::Array<juce::var> songs;
+    for (const auto& song : project.songs) songs.add(songToVar(song));
+    root->setProperty("songs", songs);
     root->setProperty("clicks", project.clicks);
     root->setProperty("matched", project.matched);
     root->setProperty("phraseBars", project.phraseBars);
@@ -102,6 +105,12 @@ std::optional<Project> fromJson(std::string_view json, std::string& error)
     Project p;
     p.name = text(root, "name");
     p.master = songFromVar(root["master"]);
+    if (const auto* songs = root["songs"].getArray())
+        for (const auto& v : *songs) {
+            SongRef song = songFromVar(v);
+            const bool twice = std::any_of(p.songs.begin(), p.songs.end(), [&](const SongRef& s) { return s.hash == song.hash; });
+            if (!song.hash.empty() && !twice) p.songs.push_back(std::move(song));
+        }
     p.clicks = flag(root, "clicks", true);
     p.matched = flag(root, "matched", true);
     p.phraseBars = number(root, "phraseBars").value_or(4.0) == 8.0 ? 8 : 4;
