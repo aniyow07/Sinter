@@ -1,10 +1,15 @@
 #pragma once
 
-// Mixer: four slots, each holding one part (a stem from any song) locked to the master
+// Mixer: up to eight slots, each holding one part (a stem from any song) locked to the master
 // tempo and key, plus a metronome, through a low-cut and a true-peak limiter.
 //
+// Slots: kSlots of them always exist, with their rings, faders and ramps made up front, so the
+// UI can add and remove slots (grouped by role, see docs/DESIGN.md Features 4) without anything
+// being allocated or freed on the audio thread. The mixer does not know about roles. An empty
+// slot costs almost nothing: the worker writes silence to its ring without rendering.
+//
 // Threads:
-//   main thread   - start(), stop(), swap(), setGain(), setMute(), setClicks(), status()
+//   main thread   - start(), stop(), swap(), remove(), setGain(), setMute(), setClicks(), status()
 //   render worker - stretches every slot (PartRenderer) about 100 ms ahead of playback into
 //                   one lock-free ring per slot (started by start(), "Pro Audio" priority)
 //   audio thread  - render(): reads the same frames from every ring, applies each slot's
@@ -13,7 +18,8 @@
 //
 // Swaps: swap() hands a new part for a slot to the worker, which switches it at the next bar
 // line with a 10 ms crossfade that ends exactly on the bar (sample-accurate; the audio thread
-// is not involved).
+// is not involved). remove() empties a slot at once instead: its part fades out over 10 ms from
+// the next frame the worker renders (heard about 0.1 s later) and is freed by the worker.
 //
 // Sections: a part can play one section of its song over and over (PartSource::loop). Each
 // slot has a second ("spare") renderer on the same audio; at the end of the section the spare
@@ -45,7 +51,7 @@ namespace sinter {
 
 class Mixer final : public RealtimeSource {
 public:
-    static constexpr int kSlots = 4;
+    static constexpr int kSlots = 8;
 
     struct Setup {
         std::array<std::optional<PartSource>, kSlots> slots;  // empty slots play silence
@@ -82,6 +88,10 @@ public:
     // While playing: replaces a slot's part (nullopt = silence) at the next bar line. Building
     // the part allocates; it runs here. False if not playing or too many swaps are waiting.
     bool swap(int slot, std::optional<PartSource> part);
+    // While playing: empties a slot now (a 10 ms fade from the next frame the worker renders,
+    // not at a bar line) and frees its part. A swap still waiting for that slot is dropped.
+    // False if not playing or too many requests are waiting.
+    bool remove(int slot);
     // Master beat where a requested swap of `slot` lands; NaN if none is pending.
     double pendingSwapBeat(int slot) const;
     // While playing: the slot's part plays `loop` (a section of its song, over and over), or the
@@ -120,6 +130,7 @@ private:
         int slot = -1;
         std::unique_ptr<PartRenderer> part;   // null: silence
         std::unique_ptr<PartRenderer> spare;  // the same source, for section loops
+        bool now = false;                     // remove(): fade out at once, not at the next bar
     };
     struct SectionRequest {  // main -> worker
         int slot = -1;
@@ -156,8 +167,8 @@ private:
     std::atomic<double> beatsPerFrame_{0.0};
     std::atomic<int64_t> heardFrames_{0};  // frames played since this start
     std::atomic<int> underruns_{0};
-    SpscQueue<SwapRequest, 8> swaps_;
-    SpscQueue<SectionRequest, 16> sectionRequests_;
+    SpscQueue<SwapRequest, 32> swaps_;  // room for every slot changing at once, twice
+    SpscQueue<SectionRequest, 32> sectionRequests_;
     std::array<std::atomic<double>, kSlots> swapBeats_{};     // worker -> main: pending swap bars
     std::array<std::atomic<double>, kSlots> sectionBeats_{};  // worker -> main: pending section changes
     std::atomic<int> phraseBars_{4};

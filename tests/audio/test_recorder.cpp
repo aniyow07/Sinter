@@ -183,7 +183,13 @@ TEST_CASE("recorder: through the mixer, the file is exactly what was heard, with
         for (int b = 0; b < 10; ++b) mixer.render(out, 2, kBlock);
     }
     const auto files = mixer.recorder().stop();
-    REQUIRE(files.size() == 1 + Mixer::kSlots);
+    // The mix and the two slots that played; the six silent slots leave no file.
+    REQUIRE(files.size() == 3);
+    CHECK(files[1].filename().string().ends_with(" slot 1.wav"));
+    CHECK(files[2].filename().string().ends_with(" slot 3.wav"));
+    size_t left = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(folder)) ++left;
+    CHECK(left == 3);
 
     const AudioData mix = readBack(files[0]);
     size_t first = 0;
@@ -192,15 +198,14 @@ TEST_CASE("recorder: through the mixer, the file is exactly what was heard, with
     REQUIRE(mix.numFrames() >= static_cast<std::int64_t>(heard.size() - first));
     for (size_t i = first; i < heard.size(); ++i) REQUIRE(mix.channels[0][i - first] == heard[i]);
 
-    // Stems: same length as the mix; the empty slots are silent, the others are not.
+    // Stems: same length as the mix, and loud.
     for (size_t s = 1; s < files.size(); ++s) {
         const AudioData stem = readBack(files[s]);
         CHECK(stem.numFrames() == mix.numFrames());
         float peak = 0.0f;
         for (const float v : stem.channels[0]) peak = std::max(peak, std::abs(v));
-        INFO("slot " << s);
-        if (s == 2 || s == 4) CHECK(peak == 0.0f);  // slots 1 and 3 (files 2, 4) are empty
-        else CHECK(peak > 0.5f);
+        INFO("file " << s);
+        CHECK(peak > 0.5f);
     }
 }
 

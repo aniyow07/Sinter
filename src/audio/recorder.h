@@ -14,7 +14,9 @@
 // file. Frames come only while the mixer plays: stopping the mixer pauses the recording.
 //
 // Files: "<folder>/Sinter <date> <time>.wav|.flac" for the mix, plus "... slot N.wav" per
-// slot when stems are on. The mix is 32-bit float WAV or 24-bit FLAC (it comes after the
+// slot when stems are on (N = mixer slot + 1). A slot that stayed silent the whole recording
+// (empty, removed, or muted) has its file deleted at stop(), so eight slots do not leave
+// eight files behind. The mix is 32-bit float WAV or 24-bit FLAC (it comes after the
 // limiter, so it never exceeds -1 dBTP). Stems are always 32-bit float WAV: they come before
 // the limiter and may go above full scale.
 
@@ -61,8 +63,8 @@ public:
     // Opens the files and starts recording at `sampleRate` (the device rate). False on error
     // (see status().error). Ignored while already recording.
     bool start(const Options& options, double sampleRate);
-    // Stops, writes what is left and closes the files. Returns them (empty if nothing was
-    // heard: the files are deleted then). Safe to call when not recording.
+    // Stops, writes what is left and closes the files. Returns them, mix first (empty if
+    // nothing was heard: the files are deleted then; silent stem files are always deleted). Safe to call when not recording.
     std::vector<std::filesystem::path> stop();
     Status status() const;
     bool recording() const noexcept { return armed_.load(std::memory_order_acquire); }

@@ -43,6 +43,7 @@ std::string baseName()
 struct Recorder::Files {
     std::vector<std::unique_ptr<juce::AudioFormatWriter>> writers;  // [0] mix, then one per stem
     std::vector<std::filesystem::path> paths;
+    std::vector<bool> sounded;  // per file: something above kSilence was written (writer thread)
 };
 
 Recorder::Recorder(int stemSlots)
@@ -108,6 +109,7 @@ bool Recorder::start(const Options& options, double sampleRate)
         }
         files->writers.push_back(std::move(writer));
         files->paths.push_back(fromJuce(file));
+        files->sounded.push_back(false);
     }
 
     // Nobody pushes or reads now (not armed, no writer): drop whatever an earlier run left.
@@ -138,10 +140,18 @@ std::vector<std::filesystem::path> Recorder::stop()
     writer_.join();  // drains every ring first
 
     std::vector<std::filesystem::path> paths = files_->paths;
+    const std::vector<bool> sounded = files_->sounded;
     files_.reset();  // closes the files (JUCE writes the headers on destruction)
     if (written_.load() == 0) {  // nothing was heard: no empty files
         for (const auto& path : paths) toJuce(path).deleteFile();
         paths.clear();
+    } else {  // stems of slots that never made a sound: no silent files
+        std::vector<std::filesystem::path> kept{paths.front()};
+        for (std::size_t i = 1; i < paths.size(); ++i) {
+            if (sounded[i]) kept.push_back(paths[i]);
+            else toJuce(paths[i]).deleteFile();
+        }
+        paths = std::move(kept);
     }
     std::lock_guard lock(statusMutex_);
     lastFiles_ = paths;
@@ -216,6 +226,9 @@ bool Recorder::drain(int maxFrames)
     }
     for (std::size_t i = 0; i < count; ++i) {
         const float* channels[] = {scratch_[2 * i].data() + from, scratch_[2 * i + 1].data() + from};
+        if (!files_->sounded[i])
+            for (int f = 0; f < frames - from && !files_->sounded[i]; ++f)
+                files_->sounded[i] = std::abs(channels[0][f]) >= kSilence || std::abs(channels[1][f]) >= kSilence;
         if (!files_->writers[i]->writeFromFloatArrays(channels, 2, frames - from)) {
             std::lock_guard lock(statusMutex_);
             if (error_.empty()) error_ = "Write failed (disk full?): " + toJuce(files_->paths[i]).getFullPathName().toStdString();

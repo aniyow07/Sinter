@@ -96,7 +96,7 @@ TEST_CASE("mixer: count-in bar, then Beat 1 on master beat 0, no underruns")
     }
 }
 
-TEST_CASE("mixer: four loud slots are limited to -1 dBTP")
+TEST_CASE("mixer: every slot loud at once is limited to -1 dBTP")
 {
     Mixer mixer;
     mixer.prepare(kRate, kBlock);
@@ -109,7 +109,7 @@ TEST_CASE("mixer: four loud slots are limited to -1 dBTP")
     mixer.stop();
     float peak = 0.0f;
     for (const float v : left) peak = std::max(peak, std::abs(v));
-    MESSAGE("four slots at -0.9 dBFS each: output peak " << 20.0 * std::log10(peak) << " dBFS, limiter gain "
+    MESSAGE(Mixer::kSlots << " slots at -0.9 dBFS each: output peak " << 20.0 * std::log10(peak) << " dBFS, limiter gain "
                                                           << status.limiterGain);
     CHECK(peak <= 0.8913f);
     CHECK(peak > 0.85f);
@@ -294,4 +294,56 @@ TEST_CASE("mixer: a section change lands on the next phrase line without a click
     CHECK(level(left, at(4.0), at(8.0) - kFade) == doctest::Approx(0.1f).epsilon(0.05));  // the song until then
     CHECK(level(left, at(8.0), at(14.0)) == doctest::Approx(0.4f).epsilon(0.05));         // then the chorus
     CHECK(largestJump(left) < 0.01f);
+}
+
+TEST_CASE("mixer: eight slots play together, in step")
+{
+    static_assert(Mixer::kSlots == 8);
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    // The same 100 Hz sine at 0.1 in every slot: in step they add up to 0.8 (under the limiter).
+    for (auto& slot : setup.slots) slot = part(sine(100.0, 0.1, 10.0));
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 4.0);
+    const auto status = mixer.status();
+    mixer.stop();
+    constexpr size_t kBeat = 24000, kLimiter = 104;
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(0.5), at(3.5)) == doctest::Approx(0.8f).epsilon(0.02));
+    CHECK(largestJump(left) < 0.012f);  // a 100 Hz sine at 0.8 moves at most 0.0105 per sample
+    CHECK(status.underruns == 0);
+}
+
+TEST_CASE("mixer: a slot added and one removed mid-play, without clicks or allocations")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.2, 0.2, 0.2, 0.2});  // 100 Hz, in step with the part added below
+    mixer.start(std::move(setup));
+    CHECK_FALSE(mixer.remove(Mixer::kSlots));  // no such slot
+
+    // Slot 7 is added at about master beat 1.2 (it lands on beat 4); slot 0 is removed at about
+    // beat 6.2 (heard ~0.1 s later, faded over 10 ms). render() runs under the realtime guard.
+    constexpr size_t kAddAt = 488 * kBlock, kRemoveAt = 957 * kBlock;
+    bool added = false, removed = false;
+    const auto left = play(mixer, 7.0, [&](size_t frames) {
+        if (frames == kAddAt) added = mixer.swap(7, sections({0.1, 0.1, 0.1, 0.1}));
+        if (frames == kRemoveAt) removed = mixer.remove(0);
+    });
+    const double pending = mixer.pendingSwapBeat(0);
+    mixer.stop();
+    CHECK(added);
+    CHECK(removed);
+    CHECK(std::isnan(pending));  // a removal is not a swap waiting for a bar
+    constexpr size_t kBeat = 24000, kLimiter = 104;
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(0.5), at(3.5)) == doctest::Approx(0.2f).epsilon(0.05));  // slot 0 alone
+    CHECK(level(left, at(4.5), at(6.0)) == doctest::Approx(0.3f).epsilon(0.05));  // both
+    const size_t gone = kRemoveAt + static_cast<size_t>(0.15 * kRate);           // the worker's lead + fade
+    CHECK(level(left, gone, left.size()) == doctest::Approx(0.1f).epsilon(0.05)); // slot 7 alone
+    CHECK(largestJump(left) < 0.01f);  // a 100 Hz sine at 0.3 moves at most 0.004 per sample
 }

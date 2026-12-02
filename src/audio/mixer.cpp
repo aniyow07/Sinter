@@ -153,6 +153,14 @@ bool Mixer::swap(int slot, std::optional<PartSource> part)
     return swaps_.tryPush(std::move(request));
 }
 
+bool Mixer::remove(int slot)
+{
+    if (slot < 0 || slot >= kSlots || !active_.load()) return false;
+    SwapRequest request{slot, nullptr, nullptr};
+    request.now = true;
+    return swaps_.tryPush(std::move(request));
+}
+
 bool Mixer::setSection(int slot, std::optional<PartSource::SectionLoop> loop)
 {
     if (slot < 0 || slot >= kSlots || !active_.load()) return false;
@@ -235,7 +243,9 @@ void Mixer::acceptSwaps(double fadeBeats)
             // A section change or loop not finished: the new part replaces it (the spare goes too).
             sectionBeats_[i].store(std::nan(""));
         }
-        const double bar = std::ceil((workerBeat_ + fadeBeats) / beatsPerBar_) * beatsPerBar_;
+        // A swap ends its fade on the next bar line it can; a removal fades out from here.
+        const double bar = request.now ? workerBeat_ + fadeBeats
+                                       : std::ceil((workerBeat_ + fadeBeats) / beatsPerBar_) * beatsPerBar_;
         const auto loop = request.part ? request.part->source().loop : std::nullopt;
         pending = {};  // a swap still waiting is replaced (and freed here)
         pending.active = true;
@@ -246,7 +256,7 @@ void Mixer::acceptSwaps(double fadeBeats)
         pending.offset = loop ? loop->start - bar : 0.0;  // a section starts on the bar line
         pending.fadeStart = bar - fadeBeats;
         wanted_[i] = {};  // the new part comes with its own section
-        swapBeats_[i].store(bar);
+        swapBeats_[i].store(request.now ? std::nan("") : bar);
     }
 }
 
@@ -312,6 +322,12 @@ void Mixer::renderSlot(int slot, double fadeBeats)
             std::fill(right.begin(), right.end(), 0.0f);
         }
     };
+    auto& pending = pending_[i];
+    if (!parts_[i] && !pending.active) {  // an empty slot: silence, nothing to render
+        std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
+        std::fill(workRight_.begin(), workRight_.end(), 0.0f);
+        return;
+    }
     renderInto(parts_[i].get(), workLeft_, workRight_);
     // Match gain: moves to its target over the first 8 ms of the block, then holds.
     {
@@ -327,7 +343,6 @@ void Mixer::renderSlot(int slot, double fadeBeats)
         trim = target;
     }
 
-    auto& pending = pending_[i];
     const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
     if (!pending.active || blockEnd <= pending.fadeStart) return;
     if (!pending.started) {  // the new part joins the grid at this block
