@@ -3,6 +3,7 @@
 #include "library/library.h"
 #include "library/overrides.h"
 #include "library/roles.h"
+#include "library/stem_cache.h"
 #include "separation/stem_splitter.h"
 #include "support/wav_writer.h"
 
@@ -515,4 +516,112 @@ TEST_CASE("Library suggests each stem's role on import, and keeps the user's rol
     CHECK(library.songs()[0].roles == suggested);
     CHECK(library.songs()[0].overrides.empty());
     CHECK(splits == 1);
+}
+
+namespace {
+
+// Shares "other" out as 1/2 other, 1/4 guitar, 1/4 piano, counting calls; checks the inputs.
+Library::SixSplitFunction fakeSixSplitter(std::atomic<int>& calls)
+{
+    return [&calls](const separation::Planar& instrumental, const separation::Planar& other,
+                    const std::function<bool(double)>& progress) {
+        ++calls;
+        REQUIRE(instrumental.size() == 2);
+        REQUIRE(other.size() == 2);
+        REQUIRE(instrumental[0].size() == other[0].size());
+        progress(0.5);
+        separation::SixStems six;
+        six.other = six.guitar = six.piano = other;
+        for (auto* part : {&six.other, &six.guitar, &six.piano})
+            for (auto& channel : *part)
+                for (float& v : channel) v *= part == &six.other ? 0.5f : 0.25f;
+        return std::optional<separation::SixStems>(std::move(six));
+    };
+}
+
+}  // namespace
+
+TEST_CASE("Library splits a song in 6: guitar and piano added, measured, roles suggested, kept after a restart")
+{
+    test::TempDir dir("library_six");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100), test::sine(220, 44100, 44100)});
+    std::atomic<int> splits{0}, sixSplits{0};
+    {
+        Library::Settings settings{cache, fakeSplitter(splits)};
+        settings.splitSix = fakeSixSplitter(sixSplits);
+        Library library(settings);
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        const std::int64_t ticket = library.songs()[0].ticket;
+        CHECK(library.canSplitInSix(library.songs()[0]));
+        REQUIRE(library.splitInSix(ticket));
+        CHECK(library.songs()[0].splittingSix);
+        CHECK_FALSE(library.splitInSix(ticket));  // already queued
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        CHECK_MESSAGE(e.sixError.empty(), e.sixError);
+        CHECK(e.state == SongEntry::State::Ready);
+        CHECK_FALSE(e.splittingSix);
+        CHECK(sixSplits == 1);
+        REQUIRE(e.stems.size() == 6);
+        const char* types[] = {"vocals", "drums", "bass", "other", "guitar", "piano"};
+        for (size_t i = 0; i < 6; ++i) {
+            CHECK(e.stems[i].type == types[i]);
+            CHECK_MESSAGE(stemMeasured(e.stems[i]), e.stems[i].type);
+            CHECK(std::filesystem::exists(library.stemPath(e.stems[i])));
+            CHECK(e.stems[i].suggestedRole);
+        }
+        CHECK(e.stems[3].file.ends_with("other_6s.flac"));
+        CHECK(e.stems[4].modelVersion == kSixStemModelVersion);
+        // The fake makes "other" the same tone as the mix; quieter by its share (1/2: -6 dB).
+        REQUIRE(e.stems[3].loudness);
+        REQUIRE(e.stems[4].loudness);
+        CHECK(*e.stems[3].loudness - *e.stems[4].loudness == doctest::Approx(6.02).epsilon(0.02));
+        REQUIRE(e.roles.size() == 6);
+        CHECK(e.roles[4] == typeRole("guitar"));
+        CHECK_FALSE(library.canSplitInSix(e));  // already in 6
+        CHECK_FALSE(library.splitInSix(ticket));
+
+        // Imported again: the same 6 stems, no split.
+        REQUIRE(library.import(utf8(song)));
+        waitIdle(library);
+        REQUIRE(library.songs().size() == 1);
+        CHECK(library.songs()[0].stems.size() == 6);
+        CHECK(splits == 1);
+    }
+    Library restarted({cache, fakeSplitter(splits)});
+    waitIdle(restarted);
+    REQUIRE(restarted.songs().size() == 1);
+    const SongEntry& e = restarted.songs()[0];
+    CHECK(e.state == SongEntry::State::Ready);
+    CHECK(e.stems.size() == 6);
+    CHECK_FALSE(restarted.canSplitInSix(e));  // no 6-stem splitter here, and split already
+    CHECK(splits == 1);
+}
+
+TEST_CASE("Library: a failed 6-stem split leaves the song in 4 stems")
+{
+    test::TempDir dir("library_six_fail");
+    const auto cache = dir.path() / "cache";
+    const auto song = dir.path() / "song.wav";
+    test::writeWav16(song, 44100, {test::sine(440, 44100, 44100), test::sine(220, 44100, 44100)});
+    std::atomic<int> splits{0};
+    Library::Settings settings{cache, fakeSplitter(splits)};
+    settings.splitSix = [](const separation::Planar&, const separation::Planar&,
+                           const std::function<bool(double)>&) -> std::optional<separation::SixStems> {
+        throw std::runtime_error("no htdemucs_6s here");
+    };
+    Library library(settings);
+    REQUIRE(library.import(utf8(song)));
+    waitIdle(library);
+    REQUIRE(library.splitInSix(library.songs()[0].ticket));
+    waitIdle(library);
+    const SongEntry& e = library.songs()[0];
+    CHECK(e.state == SongEntry::State::Ready);
+    CHECK(e.stems.size() == 4);
+    CHECK(e.sixError == "no htdemucs_6s here");
+    CHECK(library.canSplitInSix(e));  // can be tried again
 }

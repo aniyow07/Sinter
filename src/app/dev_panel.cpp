@@ -12,6 +12,7 @@
 #include "library/fit_part.h"
 #include "library/overrides.h"
 #include "library/roles.h"
+#include "library/stem_cache.h"
 #include "library/suggestions.h"
 #include "audio/tone_generator.h"
 #include "common/realtime_guard.h"
@@ -235,7 +236,30 @@ void DevPanel::drawLibrary()
         case State::Checking:  ImGui::TextUnformatted("checking..."); break;
         case State::Analyzing: ImGui::TextUnformatted("finding beats and key..."); break;
         case State::Splitting: ImGui::ProgressBar(static_cast<float>(song.progress), ImVec2(-1.0f, 0.0f), "splitting"); break;
-        case State::Ready:     ImGui::TextUnformatted(song.fromCache ? "ready (cached)" : "ready"); break;
+        case State::Ready:
+            if (song.splittingSix) {
+                ImGui::ProgressBar(static_cast<float>(song.progress), ImVec2(-1.0f, 0.0f), "splitting in 6");
+                ImGui::SetItemTooltip("htdemucs_6s on the GPU: guitar and piano out of \"other\".\n"
+                                      "The song plays in 4 stems meanwhile.");
+                break;
+            }
+            ImGui::TextUnformatted(song.fromCache ? "ready (cached)" : "ready");
+            if (song.stems.size() > library::kStemTypes.size()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("6 stems");
+            } else if (library_.canSplitInSix(song)) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("split in 6")) library_.splitInSix(song.ticket);
+                ImGui::SetItemTooltip("Also separate guitar and piano (htdemucs_6s, about a minute on the GPU).\n"
+                                      "They are taken out of \"other\": the stems still add up to the song.\n"
+                                      "Adds about half again to this song's cache.");
+            }
+            if (!song.sixError.empty()) {
+                ImGui::SameLine();
+                ImGui::TextColored(kErrorColor, "6-stem split failed");
+                ImGui::SetItemTooltip("%s", song.sixError.c_str());
+            }
+            break;
         case State::Failed:
             ImGui::TextColored(kErrorColor, "failed");
             ImGui::SetItemTooltip("%s", song.error.c_str());

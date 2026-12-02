@@ -124,7 +124,7 @@ Library::Settings Library::defaultSettings(std::filesystem::path cacheDir, const
 {
     return {std::move(cacheDir),       stemSplitter(modelsDir),     beatTracker(modelsDir),
             analysis::kBeatModelVersion, keyDetector(modelsDir),   analysis::kKeyModelVersion,
-            sectionFinder(modelsDir),    analysis::kSectionModelVersion};
+            sectionFinder(modelsDir),    analysis::kSectionModelVersion, sixStemSplitter(modelsDir)};
 }
 
 Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
@@ -132,6 +132,14 @@ Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
     return [modelsDir = std::move(modelsDir)](const separation::Planar& mix, const std::function<bool(double)>& progress) {
         return separation::StemSplitter::split(mix, modelsDir, separation::DevicePreference::Auto,
                                                [&](int, double fraction) { return progress(fraction); });
+    };
+}
+
+Library::SixSplitFunction Library::sixStemSplitter(std::filesystem::path modelsDir)
+{
+    return [modelsDir = std::move(modelsDir)](const separation::Planar& instrumental, const separation::Planar& other,
+                                              const std::function<bool(double)>& progress) {
+        return separation::StemSplitter::splitSix(instrumental, other, modelsDir, separation::DevicePreference::Auto, progress);
     };
 }
 
@@ -178,6 +186,34 @@ bool Library::import(const std::string& utf8Path)
     return true;
 }
 
+bool Library::canSplitInSix(const SongEntry& song) const
+{
+    return settings_.splitSix && song.state == SongEntry::State::Ready && song.songId != 0 &&
+           !song.splittingSix && song.stems.size() == kStemTypes.size();
+}
+
+bool Library::splitInSix(std::int64_t ticket)
+{
+    auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == ticket; });
+    if (it == songs_.end() || !canSplitInSix(*it)) return false;
+    Request request;
+    request.ticket = ticket;
+    request.path = it->path;
+    request.songId = it->songId;
+    request.splitSix = true;
+    pending_.fetch_add(1);
+    if (!requests_.tryPush(std::move(request))) {
+        pending_.fetch_sub(1);
+        return false;
+    }
+    it->splittingSix = true;  // until the worker reports
+    it->progress = 0.0;
+    it->sixError.clear();
+    wake_.fetch_add(1);
+    wake_.notify_one();
+    return true;
+}
+
 void Library::setOverrides(std::int64_t ticket, const Overrides& overrides)
 {
     auto it = std::find_if(songs_.begin(), songs_.end(), [&](const SongEntry& e) { return e.ticket == ticket; });
@@ -217,7 +253,7 @@ void Library::update()
 
     const std::int64_t ticket = progressTicket_.load();
     for (auto& e : songs_)
-        if (e.ticket == ticket && e.state == SongEntry::State::Splitting) e.progress = progress_.load();
+        if (e.ticket == ticket && (e.state == SongEntry::State::Splitting || e.splittingSix)) e.progress = progress_.load();
 }
 
 std::filesystem::path Library::stemPath(const StemRecord& stem) const
@@ -293,6 +329,8 @@ void Library::work()
                     // Kept for this session in the entry; lost on restart. Nothing else to do here.
                 }
             }
+        } else if (request.splitSix) {
+            if (db) processSix(*db, request);
         } else {
             process(db.get(), dbError, request);
         }
@@ -385,6 +423,103 @@ void Library::process(LibraryDb* db, const std::string& dbError, const Request& 
     } catch (const std::exception& ex) {
         progressTicket_ = 0;
         fail(ex.what());
+    }
+}
+
+void Library::processSix(LibraryDb& db, const Request& request)
+{
+    SongEntry e;
+    e.ticket = request.ticket;
+    e.songId = request.songId;
+    e.path = request.path;
+    e.title = utf8(fromUtf8(request.path).stem());
+    e.fromCache = true;
+    // Back to Ready with whatever stems the song has now (the split's error, if any, in sixError).
+    auto finish = [&](std::string error) {
+        progressTicket_ = 0;
+        e.stems = db.stems(e.songId);
+        loadAnalysis(db, e);
+        ensureStemMeasures(db, e);
+        ensureStemRoles(db, e);
+        e.sixError = std::move(error);
+        e.splittingSix = false;
+        e.state = SongEntry::State::Ready;
+        send(e);
+    };
+    try {
+        for (const auto& song : db.allSongs())
+            if (song.id == e.songId) {
+                e.title = song.title;
+                e.durationSeconds = song.durationSeconds;
+            }
+        e.stems = db.stems(e.songId);
+        loadAnalysis(db, e);
+        if (!stemsUsable(settings_.cacheDir, e.stems) || hasSixStems(e.stems)) return finish({});
+        e.state = SongEntry::State::Ready;  // still playable in 4 stems meanwhile
+        e.splittingSix = true;
+        progress_ = 0.0;
+        progressTicket_ = e.ticket;
+        send(e);
+
+        // The stems as played (their stored gain applied).
+        auto load = [&](const StemRecord& stem) {
+            DecodeResult decoded = decodeAudioFile(utf8(stemPath(stem)));
+            if (!decoded.audio || decoded.audio->channels.size() != 2)
+                throw std::runtime_error("cannot read the " + stem.type + " stem: " + decoded.error);
+            for (auto& channel : decoded.audio->channels)
+                for (float& v : channel) v *= stem.gain;
+            return std::move(decoded.audio->channels);
+        };
+        const separation::Planar vocals = load(e.stems[0]);
+        separation::Planar other = load(e.stems[3]);
+        const size_t length = vocals[0].size();
+
+        // The song minus its vocals; if the original file is gone, its other stems add up to that.
+        separation::Planar instrumental;
+        if (DecodeResult decoded = decodeAudioFile(e.path); decoded.audio) {
+            AudioData mix = resample(*decoded.audio, 44100.0);
+            decoded.audio.reset();
+            if (mix.channels.size() == 1) mix.channels.push_back(mix.channels[0]);
+            mix.channels.resize(2);
+            instrumental = std::move(mix.channels);
+            for (size_t c = 0; c < 2; ++c) {
+                instrumental[c].resize(length, 0.0f);
+                for (size_t i = 0; i < length; ++i) instrumental[c][i] -= vocals[c][i];
+            }
+        } else {
+            instrumental = other;
+            for (size_t k = 1; k <= 2; ++k) {  // drums, bass
+                const separation::Planar part = load(e.stems[k]);
+                for (size_t c = 0; c < 2; ++c)
+                    for (size_t i = 0; i < length && i < part[c].size(); ++i) instrumental[c][i] += part[c][i];
+            }
+        }
+        for (auto& channel : other) channel.resize(length, 0.0f);
+
+        auto six = settings_.splitSix(instrumental, other, [this](double fraction) {
+            progress_ = fraction;
+            return !stop_.load();
+        });
+        if (!six) return finish("cancelled");
+        const auto folder = std::filesystem::path(e.stems[0].file).parent_path();
+        const std::vector<StemRecord> added = writeSixStems(settings_.cacheDir, folder, *six);
+
+        // Vocals, drums and bass stay (with their measures); every role is suggested again, as
+        // the rule looks at all of a song's stems.
+        std::vector<StemRecord> stems(e.stems.begin(), e.stems.begin() + 3);
+        stems.insert(stems.end(), added.begin(), added.end());
+        for (auto& stem : stems) stem.suggestedRole.reset();
+        db.setStems(e.songId, stems);
+        finish({});
+    } catch (const std::exception& ex) {
+        try {
+            finish(ex.what());
+        } catch (const std::exception&) {
+            e.splittingSix = false;
+            e.state = SongEntry::State::Failed;
+            e.error = ex.what();
+            send(e);
+        }
     }
 }
 

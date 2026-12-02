@@ -9,12 +9,13 @@ appear in this module's public headers.
 | `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections` + `user_roles`, `section_sets` + `sections`, `stem_features`, `stem_roles`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
 | `role.h` | `Role` (groove, low end, lead, texture): the job a stem does in a mix; `roleKey` (stored name), `roleLabel` (UI), `roleFromKey`. |
 | `roles.h/.cpp` | `suggestRoles`: a role per stem from its type, plus the lead of an instrumental (the melodic stem carrying the mids); `rolesSuggested`, `kRoleRuleVersion`. |
-| `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `stemsUsable`. |
+| `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `writeSixStems` (other_6s, guitar, piano), `stemsUsable` (the 4- or 6-stem set). |
 | `fit_part.h/.cpp` | `fitPart` / `fitMaster`: a song's stem and section (or whole song) as the fit score sees it: tempo and key with manual fixes, the stem's features over that range. |
 | `suggestions.h/.cpp` | `suggest`: the library's best parts for a mix by fit score, one per stem (its best section), stems already playing left out. |
-| `library.h/.cpp` | `Library`: import queue and worker. Known file -> ready without decoding; known audio -> ready; else split, save, record. Talks to the UI through SPSC queues and atomics. |
+| `library.h/.cpp` | `Library`: import queue and worker; `splitInSix` (opt-in 6-stem split of a ready song, on the same worker). Known file -> ready without decoding; known audio -> ready; else split, save, record. Talks to the UI through SPSC queues and atomics. |
 
-Cache folder (default `%LOCALAPPDATA%\Sinter`): `library.db` and `stems/<hash>/{vocals,drums,bass,other}.flac`.
+Cache folder (default `%LOCALAPPDATA%\Sinter`): `library.db` and `stems/<hash>/{vocals,drums,bass,other}.flac`
+(+ `guitar.flac`, `piano.flac`, `other_6s.flac` for a song split in 6).
 Stems made by another `kStemModelVersion` are split again on the next import; beats, key and
 sections from another model version are found again. Sections are stored in seconds as found and
 put on the bar grid (the beats with their manual fixes) when read, so a Beat 1 fix moves them too.

@@ -47,40 +47,69 @@ std::filesystem::path stemFolder(const std::string& hash)
     return std::filesystem::path("stems") / hash;
 }
 
+namespace {
+
+// One stem as 16-bit FLAC (scaled down with a stored gain if it would clip).
+StemRecord writeStem(const std::filesystem::path& cacheDir, const std::filesystem::path& relative, const char* type,
+                     const char* version, separation::Planar& channels)
+{
+    AudioData audio;
+    audio.sampleRate = 44100.0;
+    audio.channels = std::move(channels);
+
+    float peak = 0.0f;
+    for (const auto& channel : audio.channels)
+        for (float v : channel) peak = std::max(peak, std::abs(v));
+    float gain = 1.0f;
+    if (peak > kStemPeak) {
+        const float scale = kStemPeak / peak;
+        for (auto& channel : audio.channels)
+            for (float& v : channel) v *= scale;
+        gain = 1.0f / scale;
+    }
+
+    const std::string error = writeFlacFile(utf8(cacheDir / relative), audio);
+    if (!error.empty()) throw std::runtime_error(error);
+    return {type, relative.generic_string(), gain, version};
+}
+
+}  // namespace
+
 std::vector<StemRecord> writeStems(const std::filesystem::path& cacheDir, const std::string& hash,
                                    separation::Stems& stems)
 {
     separation::Planar* parts[] = {&stems.vocals, &stems.drums, &stems.bass, &stems.other};
     std::vector<StemRecord> records;
-    for (size_t i = 0; i < kStemTypes.size(); ++i) {
-        AudioData audio;
-        audio.sampleRate = 44100.0;
-        audio.channels = std::move(*parts[i]);
-
-        float peak = 0.0f;
-        for (const auto& channel : audio.channels)
-            for (float v : channel) peak = std::max(peak, std::abs(v));
-        float gain = 1.0f;
-        if (peak > kStemPeak) {
-            const float scale = kStemPeak / peak;
-            for (auto& channel : audio.channels)
-                for (float& v : channel) v *= scale;
-            gain = 1.0f / scale;
-        }
-
-        const auto relative = stemFolder(hash) / (std::string(kStemTypes[i]) + ".flac");
-        const std::string error = writeFlacFile(utf8(cacheDir / relative), audio);
-        if (!error.empty()) throw std::runtime_error(error);
-        records.push_back({kStemTypes[i], relative.generic_string(), gain, kStemModelVersion});
-    }
+    for (size_t i = 0; i < kStemTypes.size(); ++i)
+        records.push_back(writeStem(cacheDir, stemFolder(hash) / (std::string(kStemTypes[i]) + ".flac"), kStemTypes[i],
+                                    kStemModelVersion, *parts[i]));
     return records;
+}
+
+std::vector<StemRecord> writeSixStems(const std::filesystem::path& cacheDir, const std::filesystem::path& folder,
+                                      separation::SixStems& stems)
+{
+    std::vector<StemRecord> records;
+    records.push_back(writeStem(cacheDir, folder / kSixOtherFile, "other", kSixStemModelVersion, stems.other));
+    records.push_back(writeStem(cacheDir, folder / "guitar.flac", "guitar", kSixStemModelVersion, stems.guitar));
+    records.push_back(writeStem(cacheDir, folder / "piano.flac", "piano", kSixStemModelVersion, stems.piano));
+    return records;
+}
+
+bool hasSixStems(const std::vector<StemRecord>& records)
+{
+    return std::any_of(records.begin(), records.end(), [](const StemRecord& r) { return r.type == "guitar"; });
 }
 
 bool stemsUsable(const std::filesystem::path& cacheDir, const std::vector<StemRecord>& records)
 {
-    if (records.size() != kStemTypes.size()) return false;
-    for (const auto& r : records) {
-        if (r.modelVersion != kStemModelVersion) return false;
+    const bool six = records.size() == kStemTypes.size() + kSixStemTypes.size();
+    if (records.size() != kStemTypes.size() && !six) return false;
+    for (size_t i = 0; i < records.size(); ++i) {
+        const auto& r = records[i];
+        const char* type = i < kStemTypes.size() ? kStemTypes[i] : kSixStemTypes[i - kStemTypes.size()];
+        const bool fromSix = six && i >= kStemTypes.size() - 1;  // other, guitar, piano
+        if (r.type != type || r.modelVersion != (fromSix ? kSixStemModelVersion : kStemModelVersion)) return false;
         std::error_code ec;
         if (!std::filesystem::is_regular_file(cacheDir / std::filesystem::path(r.file), ec)) return false;
     }

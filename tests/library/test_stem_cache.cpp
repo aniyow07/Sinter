@@ -70,3 +70,44 @@ TEST_CASE("writeStems saves 16-bit FLAC and keeps loud stems unclipped through t
     std::filesystem::remove(dir.path() / "stems/abc/other.flac");
     CHECK_FALSE(stemsUsable(dir.path(), records));
 }
+
+TEST_CASE("writeSixStems adds guitar and piano and a new other; stemsUsable knows both sets")
+{
+    test::TempDir dir("stem_cache_six");
+    separation::Stems stems;
+    stems.vocals = tone(0.5f, 440.0).channels;
+    stems.drums = tone(0.5f, 110.0).channels;
+    stems.bass = tone(0.5f, 55.0).channels;
+    stems.other = tone(0.5f, 880.0).channels;
+    auto records = writeStems(dir.path(), "abc", stems);
+    CHECK_FALSE(hasSixStems(records));
+
+    separation::SixStems six;
+    six.other = tone(0.2f, 880.0).channels;
+    six.guitar = tone(0.2f, 330.0).channels;
+    six.piano = tone(0.2f, 660.0).channels;
+    const auto added = writeSixStems(dir.path(), "stems/abc", six);
+    REQUIRE(added.size() == 3);
+    CHECK(added[0].type == "other");
+    CHECK(added[0].file == "stems/abc/other_6s.flac");
+    CHECK(added[1].file == "stems/abc/guitar.flac");
+    CHECK(added[2].file == "stems/abc/piano.flac");
+    for (const auto& r : added) CHECK(r.modelVersion == kSixStemModelVersion);
+    CHECK(std::filesystem::exists(dir.path() / "stems/abc/other.flac"));  // the 4-stem other stays
+
+    std::vector<StemRecord> all(records.begin(), records.begin() + 3);
+    all.insert(all.end(), added.begin(), added.end());
+    CHECK(hasSixStems(all));
+    CHECK(stemsUsable(dir.path(), all));
+    CHECK(stemsUsable(dir.path(), records));  // the 4-stem set still is too
+
+    auto mixed = all;
+    mixed[3] = records[3];  // the 4-stem other with guitar and piano: not a set
+    CHECK_FALSE(stemsUsable(dir.path(), mixed));
+    auto old = all;
+    old[4].modelVersion = kStemModelVersion;
+    CHECK_FALSE(stemsUsable(dir.path(), old));
+    auto swapped = all;
+    std::swap(swapped[4], swapped[5]);
+    CHECK_FALSE(stemsUsable(dir.path(), swapped));
+}

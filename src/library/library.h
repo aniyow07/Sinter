@@ -12,9 +12,12 @@
 //                 or from an older feature version
 //                 roles: each stem's suggested role (library/roles.h), where missing or from an
 //                 older rule
+//   splitInSix(ticket) -> worker: the opt-in 6-stem split of a ready song (separation/stem_splitter.h,
+//                 splitSix): the song minus its vocals stem -> htdemucs_6s, which shares the
+//                 "other" stem out into other, guitar and piano -> saved, measured, roles suggested
 //
 // Threads:
-//   UI thread      - import(), update(), songs(), stemPath()
+//   UI thread      - import(), splitInSix(), update(), songs(), stemPath()
 //   import worker  - owns the database and does all the work above
 // They talk only through two lock-free SPSC queues and atomics (engine rule).
 
@@ -36,6 +39,7 @@ struct AudioData;
 }
 namespace sinter::separation {
 struct Stems;
+struct SixStems;
 }
 
 namespace sinter::library {
@@ -63,10 +67,12 @@ struct SongEntry {
     std::string path;         // UTF-8 path of the original file
     std::string title;
     double durationSeconds = 0.0;
-    double progress = 0.0;    // while Splitting: 0..1
+    double progress = 0.0;    // while Splitting (or splittingSix): 0..1
     bool fromCache = false;   // Ready without splitting
     std::string error;        // when Failed
-    std::vector<StemRecord> stems;  // when Ready
+    std::vector<StemRecord> stems;  // when Ready: vocals, drums, bass, other (+ guitar, piano when split in 6)
+    bool splittingSix = false;      // a "split in 6" is queued or running (the song stays Ready; see progress)
+    std::string sixError;           // why the last "split in 6" failed (the song stays in 4 stems)
     std::vector<Role> roles;        // one per stem: its role with the user's choice applied
     std::optional<BeatRecord> beats;  // when Ready (nullopt if beat tracking failed or is off)
     std::string beatError;            // why `beats` is missing
@@ -88,6 +94,11 @@ public:
     using SplitFunction = std::function<std::optional<separation::Stems>(
         const separation::Planar& mix, const std::function<bool(double)>& progress)>;
 
+    // The 6-stem split: the song minus its vocals and its "other" stem (44.1 kHz stereo, same
+    // length) -> other, guitar and piano adding up to that "other"; nullopt if stopped.
+    using SixSplitFunction = std::function<std::optional<separation::SixStems>(
+        const separation::Planar& instrumental, const separation::Planar& other, const std::function<bool(double)>& progress)>;
+
     // Song (any rate and channels) -> beats with the current model version; throws on failure.
     using BeatFunction = std::function<BeatRecord(const separation::Planar& channels, double sampleRate)>;
 
@@ -107,10 +118,13 @@ public:
         SectionFunction sections;        // empty: no section finding
         std::string sectionModelVersion; // stored sections with another version (or another key
                                          // model: section keys) are found again
+        SixSplitFunction splitSix;       // empty: no "split in 6"
     };
 
     // The real splitter: BS-RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
     static SplitFunction stemSplitter(std::filesystem::path modelsDir);
+    // The real 6-stem split: htdemucs_6s from `modelsDir`, GPU if possible.
+    static SixSplitFunction sixStemSplitter(std::filesystem::path modelsDir);
     // The real beat tracker: Beat This! from `modelsDir`, GPU if possible (opened on first use).
     static BeatFunction beatTracker(std::filesystem::path modelsDir);
     // The real key detector: drone from `modelsDir` (opened on first use).
@@ -135,6 +149,11 @@ public:
     // Applies what the worker reported since the last call. Call once per UI frame.
     void update();
     const std::vector<SongEntry>& songs() const { return songs_; }
+    // Queues the 6-stem split of a ready 4-stem song (by ticket); it stays Ready and playable
+    // meanwhile, with splittingSix set.
+    // False if the song cannot be split in 6 (see canSplitInSix) or the queue is full.
+    bool splitInSix(std::int64_t ticket);
+    bool canSplitInSix(const SongEntry& song) const;
     // Sets a song's manual fixes (by ticket): applied to its entry at once, saved in the background.
     void setOverrides(std::int64_t ticket, const Overrides& overrides);
     // Absolute path of one of a song's stem files.
@@ -148,6 +167,7 @@ private:
         std::string path;                    // import this file, or:
         std::int64_t songId = 0;             // save these fixes for this song
         std::optional<Overrides> overrides;
+        bool splitSix = false;               // split this song (songId) in 6
     };
     struct Event {
         SongEntry entry;
@@ -155,6 +175,7 @@ private:
 
     void work();
     void process(LibraryDb* db, const std::string& dbError, const Request& request);
+    void processSix(LibraryDb& db, const Request& request);
     void send(const SongEntry& entry);
     bool beatsCurrent(const std::optional<BeatRecord>& beats) const;
     bool keyCurrent(const std::optional<KeyRecord>& key) const;
