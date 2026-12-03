@@ -3,6 +3,7 @@
 #include "analysis/beat_tracker.h"
 #include "analysis/key_detector.h"
 #include "audio/recorder.h"
+#include "library/pad_wave.h"
 #include "library/suggestions.h"
 #include "session/pad_grid.h"
 
@@ -21,6 +22,7 @@ namespace {
 using session::PadState;
 
 constexpr int kRows = 6;
+constexpr int kWaveBars = 48;
 constexpr int kHints = 3;  // how many pads of the column light up as good fits
 constexpr int kFewestRows = 4;  // fewer songs than rows: taller pads
 constexpr float kRowHeight = 54.0f, kGap = 10.0f;
@@ -389,7 +391,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
             const Box volume{box.x + 10.0f, box.y + box.h - 18.0f, box.w - 20.0f, 14.0f};
             if (slot >= 0) {
                 ImGui::PushID(static_cast<int>(c));
-                hw.area("volume", volume);
+                hw.area("volume", {volume.x - 8.0f, volume.y - 2.0f, volume.w + 16.0f, volume.h + 5.0f});  // with the handle at either end
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     mix.setGain(slot, 1.0f);
                 } else if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
@@ -400,11 +402,21 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
                 ImGui::PopID();
             }
             const bool pressed = hw.pad(columns[c], box, state, slot >= 0 && slot == chosen_);
+            bool counting = false;
             if (slot >= 0 && ctx.heard.playing) {  // beats until what was pressed is heard
                 double lands = ctx.mixer.pendingSwapBeat(slot);
                 if (std::isnan(lands)) lands = ctx.mixer.pendingSectionBeat(slot);
                 const int left = std::isnan(lands) ? 0 : static_cast<int>(std::ceil(lands - ctx.heard.beat));
+                counting = left > 0;
                 if (left > 0) hw.text({box.x, box.y, box.w, box.h - 4.0f}, std::to_string(left), TextKind::Plain, 24.0f, 0xffffff, Hardware::Align::Centre);
+            }
+            const auto stem = std::find_if(song.stems.begin(), song.stems.end(), [&](const auto& x) { return x.type == columns[c]; });
+            if (!fit && !counting && state != Hardware::Pad::Muted && stem != song.stems.end()) {
+                const auto heights = library::padWave(*stem, library::playedRange(song, slot >= 0 ? mix.slot(slot).section : -1), kWaveBars);
+                const bool landed = slot >= 0 && ctx.heard.playing && ctx.heard.beat >= 0.0;
+                const double played = landed ? ctx.mixer.sectionProgress(slot, ctx.heard.beat) : -1.0;
+                hw.wave({box.x + 10.0f, box.y + 6.0f, box.w - 20.0f, box.h - 28.0f}, heights, state == Hardware::Pad::On ? hw.litText() : t.padText,
+                        static_cast<float>(std::max(0.0, played)));
             }
             if (fit) hw.text({box.x, box.y, box.w, box.h - 4.0f}, percent(*fit), TextKind::Plain, hint ? 22.0f : 17.0f, t.padText, Hardware::Align::Centre);
             if (pressed && hint) {
@@ -415,7 +427,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
                 else if (const int now = session::pressPad(mix, song, columns[c], stack_ || ImGui::GetIO().KeyShift); now >= 0) chosen_ = now;
             }
             if (slot >= 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) chosen_ = slot;
-            if (slot >= 0) hw.progress({volume.x, volume.y + 4.0f, volume.w, 6.0f}, mix.slot(slot).gain / project::kMaxGain, 0xffffff);
+            if (slot >= 0) hw.strip(volume, mix.slot(slot).gain / project::kMaxGain);
             if (state == Hardware::Pad::Muted)
                 hw.text({box.x, box.y, box.w, box.h - 12.0f}, mix.slot(slot).mute ? "Muted" : "", TextKind::Plain, 17.0f, 0xffffff, Hardware::Align::Centre);
         }

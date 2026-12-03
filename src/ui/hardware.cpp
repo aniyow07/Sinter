@@ -362,6 +362,15 @@ bool Hardware::slider(const char* id, const Box& b, float& value, float low, flo
     return changed;
 }
 
+void Hardware::strip(const Box& b, float part)
+{
+    progress({b.x, b.y + b.h * 0.5f - 3.0f, b.w, 6.0f}, part, 0xffffff);
+    const float x = b.x + b.w * std::clamp(part, 0.0f, 1.0f), y = b.y + b.h * 0.5f - 9.0f;
+    rect({x - 8.0f, y + 2.0f, 16.0f, 18.0f}, 0x0c0d0d, 3.0f);
+    rect({x - 8.0f, y, 16.0f, 18.0f}, 0x2b2e2f, 3.0f);
+    rect({x - 1.5f, y, 3.0f, 18.0f}, 0xffffff, 0.0f);
+}
+
 bool Hardware::fader(const char* id, const Box& b, float& value, float low, float high, bool live)
 {
     area(id, b);
@@ -407,6 +416,17 @@ bool Hardware::pad(const char* id, const Box& b, Pad state, bool chosen)
     if (chosen)  // the part the section and mute keys are about
         draw_->AddRect(at(b.x + 4.0f, b.y + 4.0f), at(b.x + b.w - 4.0f, b.y + b.h - 7.0f), colour(0xffffff, 0.85f), 3.0f * scale_, 0, 2.0f * scale_);
     return clicked;
+}
+
+void Hardware::wave(const Box& b, std::span<const float> heights, Rgb ink, float played)
+{
+    if (heights.empty()) return;
+    const float step = b.w / static_cast<float>(heights.size()), middle = b.y + b.h * 0.5f;
+    for (size_t i = 0; i < heights.size(); ++i) {
+        const float half = std::max(1.0f, heights[i] * b.h * 0.5f), x = b.x + static_cast<float>(i) * step;
+        const bool done = static_cast<float>(i) + 0.5f < played * static_cast<float>(heights.size());
+        draw_->AddRectFilled(at(x, middle - half), at(x + std::max(1.0f, step - 1.0f), middle + half), colour(ink, done ? 0.85f : 0.35f));
+    }
 }
 
 void Hardware::led(const Box& b, bool on)

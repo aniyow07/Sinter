@@ -8,6 +8,7 @@ appear in this module's public headers.
 | --- | --- |
 | `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections` + `user_roles`, `section_sets` + `sections`, `stem_features`, `stem_roles`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
 | `role.h` | `Role` (groove, low end, lead, texture): the job a stem does in a mix; `roleKey` (stored name), `roleLabel` (UI), `roleFromKey`. |
+| `pad_wave.h/.cpp` | The small waveform on a pad, from the stored features. Pure. |
 | `song_list.h/.cpp` | Which songs match a search, in which order and groups (date, name, tempo, key, match with the main song). Pure. |
 | `roles.h/.cpp` | `suggestRoles`: a role per stem from its type, plus the lead of an instrumental (the melodic stem carrying the mids); `rolesSuggested`, `kRoleRuleVersion`. |
 | `stem_cache.h/.cpp` | `hashAudio` (SHA-256 of the decoded audio), `writeStems` (16-bit FLAC in `stems/<hash>/`, quieter + stored gain when a stem would clip), `writeSixStems` (other_6s, guitar, piano), `stemsUsable` (the 4- or 6-stem set), `deleteStemFolder` (set aside, then deleted) + `sweepDeletedStems` (leftovers, at start). |

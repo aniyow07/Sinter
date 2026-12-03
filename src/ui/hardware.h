@@ -65,9 +65,12 @@ public:
     void progress(const Box& box, float part, Rgb colour);
     bool area(const char* id, const Box& box);  // an invisible button
     bool slider(const char* id, const Box& box, float& value, float low, float high);
+    void strip(const Box& box, float part);  // a small lying fader, 0 to 1; only drawn
     bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim; double-click: 1
     enum class Pad { None, Off, Waiting, On, Muted, Hint };  // None: nothing to play here; Muted: on, not heard; Hint: a lit edge, fits well
     bool pad(const char* id, const Box& box, Pad state, bool chosen);
+    // Upright bars, 0 to 1 high, around the middle of the box; the part already played is brighter.
+    void wave(const Box& box, std::span<const float> heights, Rgb ink, float played);
     void led(const Box& box, bool on);
     void downArrow(float x, float y, Rgb c) { draw_->AddTriangleFilled(at(x - 7.0f, y - 4.0f), at(x + 7.0f, y - 4.0f), at(x, y + 5.0f), colour(c)); }
     void lamp(const Box& box, Rgb colour);  // a round light of any colour
