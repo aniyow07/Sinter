@@ -49,6 +49,40 @@ SongRef songFromVar(const juce::var& v)
     return {text(v, "hash"), text(v, "title")};
 }
 
+juce::var slotsToVar(const std::vector<Slot>& list)
+{
+    juce::Array<juce::var> slots;
+    for (const auto& slot : list) {
+        auto* o = new juce::DynamicObject();
+        slots.add(juce::var(o));
+        o->setProperty("role", toJuce(slot.role));
+        o->setProperty("song", songToVar(slot.song));
+        o->setProperty("stem", toJuce(slot.stem));
+        if (slot.section) {
+            auto* s = new juce::DynamicObject();
+            o->setProperty("section", juce::var(s));
+            s->setProperty("label", toJuce(slot.section->label));
+            s->setProperty("start", slot.section->start);
+        }
+        o->setProperty("gain", static_cast<double>(slot.gain));
+        o->setProperty("mute", slot.mute);
+    }
+    return slots;
+}
+
+Slot slotFromVar(const juce::var& v)
+{
+    Slot slot;
+    slot.role = text(v, "role");
+    slot.song = songFromVar(v["song"]);
+    slot.stem = text(v, "stem");
+    if (const juce::var s = v["section"]; s.getDynamicObject() != nullptr)
+        slot.section = SectionRef{text(s, "label"), number(s, "start").value_or(0.0)};
+    slot.gain = static_cast<float>(std::clamp(number(v, "gain").value_or(1.0), 0.0, static_cast<double>(kMaxGain)));
+    slot.mute = flag(v, "mute", false);
+    return slot;
+}
+
 }  // namespace
 
 std::string toJson(const Project& project)
@@ -64,23 +98,10 @@ std::string toJson(const Project& project)
     root->setProperty("clicks", project.clicks);
     root->setProperty("matched", project.matched);
     root->setProperty("phraseBars", project.phraseBars);
-    juce::Array<juce::var> slots;
-    for (const auto& slot : project.slots) {
-        auto* o = new juce::DynamicObject();
-        slots.add(juce::var(o));
-        o->setProperty("role", toJuce(slot.role));
-        o->setProperty("song", songToVar(slot.song));
-        o->setProperty("stem", toJuce(slot.stem));
-        if (slot.section) {
-            auto* s = new juce::DynamicObject();
-            o->setProperty("section", juce::var(s));
-            s->setProperty("label", toJuce(slot.section->label));
-            s->setProperty("start", slot.section->start);
-        }
-        o->setProperty("gain", static_cast<double>(slot.gain));
-        o->setProperty("mute", slot.mute);
-    }
-    root->setProperty("slots", slots);
+    root->setProperty("slots", slotsToVar(project.slots));
+    juce::Array<juce::var> scenes;
+    for (const auto& scene : project.scenes) scenes.add(slotsToVar(scene.slots));
+    root->setProperty("scenes", scenes);
     const auto format = juce::JSON::FormatOptions().withMaxDecimalPlaces(17);
     return juce::JSON::toString(owner, format).toStdString();
 }
@@ -116,16 +137,15 @@ std::optional<Project> fromJson(std::string_view json, std::string& error)
     p.phraseBars = number(root, "phraseBars").value_or(4.0) == 8.0 ? 8 : 4;
     for (const auto& v : *slots) {
         if (v.getDynamicObject() == nullptr) return fail("This project file is damaged.");
-        Slot slot;
-        slot.role = text(v, "role");
-        slot.song = songFromVar(v["song"]);
-        slot.stem = text(v, "stem");
-        if (const juce::var s = v["section"]; s.getDynamicObject() != nullptr)
-            slot.section = SectionRef{text(s, "label"), number(s, "start").value_or(0.0)};
-        slot.gain = static_cast<float>(std::clamp(number(v, "gain").value_or(1.0), 0.0, static_cast<double>(kMaxGain)));
-        slot.mute = flag(v, "mute", false);
-        p.slots.push_back(std::move(slot));
+        p.slots.push_back(slotFromVar(v));
     }
+    if (const auto* scenes = root["scenes"].getArray())  // not in older files
+        for (int i = 0; i < kScenes && i < scenes->size(); ++i)
+            if (const auto* parts = (*scenes)[i].getArray())
+                for (const auto& v : *parts) {
+                    auto& into = p.scenes[static_cast<size_t>(i)].slots;
+                    if (v.getDynamicObject() != nullptr && into.size() < kMaxSlots) into.push_back(slotFromVar(v));
+                }
     return p;
 }
 

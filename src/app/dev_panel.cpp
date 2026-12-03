@@ -996,14 +996,14 @@ void DevPanel::updateHoldKeys()
     if ((held & stutter) != 0) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
     held_ = held;
     mixer_.setHoldEffects(held);
-    mixer_.holdChanges(held != 0);  // picks made during a hold land together after it
+    mix_.setHold(held != 0);  // picks made during a hold land together after it
 }
 
 void DevPanel::releaseHold()
 {
     held_ = screenHold_ = pressed_ = 0;
     mixer_.setHoldEffects(0);
-    mixer_.holdChanges(false);
+    mix_.setHold(false);
 }
 
 void DevPanel::drawHoldEffects()

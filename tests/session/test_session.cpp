@@ -280,3 +280,75 @@ TEST_CASE("project names: found whatever the capitals and the spaces around them
     CHECK(trimmed(" \t a b ") == "a b");
     CHECK(trimmed("   ").empty());
 }
+
+TEST_CASE_FIXTURE(Fixture, "mix: scenes keep and bring back the parts, also after loading the project")
+{
+    setUpMix();
+    CHECK_FALSE(mix.hasScene(0));
+    CHECK_FALSE(mix.goToScene(0));
+    REQUIRE(mix.saveScene(0));
+    const auto first = mix.capture().slots;
+    CHECK(mix.sceneNow() == 0);
+
+    mix.setSection(0, 0);
+    mix.setGain(0, 1.25f);
+    mix.setSong(1, library.songs()[0].ticket);
+    mix.setStem(1, 0);
+    frame(1.0);
+    CHECK(mix.sceneNow() == -1);
+    REQUIRE(mix.saveScene(3));
+    frame(1.5);
+
+    REQUIRE(mix.goToScene(0));
+    frame(2.0);
+    CHECK(mix.sceneNow() == 0);
+    CHECK(mix.slot(0).section == 1);
+    CHECK(mix.slot(0).gain == 0.5f);
+    CHECK(mix.slot(1).ticket == 0);
+    CHECK_FALSE(mix.sceneWaiting());  // stopped: at once
+
+    mix.undo();
+    CHECK(mix.sceneNow() == 3);
+
+    MixSession again(mixer, player, library);
+    again.apply(mix.capture());
+    CHECK(again.hasScene(0));
+    REQUIRE(again.goToScene(0));
+    CHECK(again.sceneNow() == 0);
+    again.clearScene(0);
+    CHECK_FALSE(again.hasScene(0));
+}
+
+TEST_CASE_FIXTURE(Fixture, "mix: while playing, a scene's parts and volumes land on one bar line")
+{
+    mixer.prepare(48000.0, 512);
+    setUpMix();
+    mix.setMute(0, false);
+    mix.setSong(1, library.songs()[0].ticket);
+    mix.setStem(1, 0);
+    frame(0.0);
+    REQUIRE(mix.saveScene(1));
+    mix.clearSlot(1);
+    mix.setGain(0, 1.0f);
+    frame(0.1);
+    mix.play();
+    std::vector<float> left(512), right(512);
+    float* out[] = {left.data(), right.data()};
+    const auto run = [&](auto until) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!until() && std::chrono::steady_clock::now() < deadline) {
+            mixer.render(out, 2, 512);
+            frame(1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(until());
+    };
+    run([&] { return mixer.masterBeat() > -2.0 && mixer.playing(); });
+    REQUIRE(mix.goToScene(1));
+    CHECK(mix.sceneWaiting());
+    run([&] { return !mix.sceneWaiting(); });
+    const double bars = mixer.masterBeat() / 4.0;
+    CHECK(bars - std::floor(bars) < 0.1);  // just after a bar line
+    CHECK(mix.sceneNow() == 1);
+    mix.stop();
+}

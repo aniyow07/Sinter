@@ -154,7 +154,7 @@ void MixSession::addSlot(library::Role role)
         fresh.role = role;
         at(s) = fresh;
         playing_[static_cast<size_t>(s)] = {};
-        mixer_.setGain(s, fresh.gain);
+        if (!sceneWaiting()) mixer_.setGain(s, fresh.gain);
         applyMutes();
         return;
     }
@@ -219,7 +219,7 @@ void MixSession::setSection(int s, int section)
 void MixSession::setGain(int s, float gain)
 {
     at(s).gain = gain;
-    mixer_.setGain(s, gain);
+    if (!sceneWaiting()) mixer_.setGain(s, gain);
 }
 
 void MixSession::setMute(int s, bool mute)
@@ -235,8 +235,16 @@ void MixSession::setSolo(int s)
     applyMutes();
 }
 
+void MixSession::sendLevels()
+{
+    for (int s = 0; s < Mixer::kSlots; ++s)
+        if (slot(s).used) mixer_.setGain(s, slot(s).gain);
+    applyMutes();
+}
+
 void MixSession::applyMutes()
 {
+    if (sceneWaiting()) return;  // they come with the scene
     for (int s = 0; s < Mixer::kSlots; ++s) mixer_.setMute(s, slot(s).mute || (solo_ >= 0 && s != solo_));
 }
 
@@ -254,6 +262,7 @@ MixState MixSession::state() const
     }
     now.master = masterWanted_;
     now.songs = projectSongs_;
+    now.scenes = scenes_;
     return now;
 }
 
@@ -281,13 +290,14 @@ void MixSession::restore(const MixState& state)
         back.mute = wanted->mute;
         back.wanted = *wanted;
         at(s) = std::move(back);
-        mixer_.setGain(s, wanted->gain);
+        if (!sceneWaiting()) mixer_.setGain(s, wanted->gain);
     }
     if (idle()) {  // what plays keeps its tempo and key
         masterWanted_ = state.master;
         masterTicket_ = 0;
     }
     projectSongs_ = state.songs;
+    scenes_ = state.scenes;
     resolve();
     applyMutes();
 }
@@ -377,7 +387,7 @@ bool MixSession::joins(const library::SongEntry& song, int stem) const
 bool MixSession::slotChanging(int s) const
 {
     return slot(s).used && slot(s).ticket != 0 &&
-           (loading() || slotLoading(s) || (mixer_.playing() && !std::isnan(mixer_.pendingSwapBeat(s))));
+           (scene_.holding || loading() || slotLoading(s) || (mixer_.playing() && !std::isnan(mixer_.pendingSwapBeat(s))));
 }
 
 bool MixSession::idle() const
@@ -400,6 +410,119 @@ void MixSession::update()
     if (!dragging_) undo_.observe(state());
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
+    followScene();
+}
+
+project::Scene MixSession::sceneOf() const
+{
+    project::Scene scene;
+    const MixState now = state();
+    for (const auto& slot : now.slots)
+        if (slot && !slot->song.hash.empty()) scene.slots.push_back(*slot);
+    return scene;
+}
+
+bool MixSession::saveScene(int n)
+{
+    auto scene = sceneOf();
+    if (scene.slots.empty()) return false;
+    scenes_[static_cast<size_t>(n)] = std::move(scene);
+    return true;
+}
+
+void MixSession::clearScene(int n)
+{
+    scenes_[static_cast<size_t>(n)] = {};
+}
+
+int MixSession::sceneNow() const
+{
+    // By what plays, not by which slots play it.
+    const auto same = [](const std::vector<project::Slot>& a, const std::vector<project::Slot>& b) {
+        const auto like = [](project::Slot x) {
+            x.role.clear();
+            x.song.title.clear();
+            return x;
+        };
+        return a.size() == b.size() && std::all_of(a.begin(), a.end(), [&](const auto& x) {
+                   return std::any_of(b.begin(), b.end(), [&](const auto& y) { return like(x) == like(y); });
+               });
+    };
+    const auto now = sceneOf();
+    for (int n = 0; n < project::kScenes; ++n)
+        if (hasScene(n) && same(now.slots, scenes_[static_cast<size_t>(n)].slots)) return n;
+    return -1;
+}
+
+bool MixSession::goToScene(int n)
+{
+    if (!hasScene(n) || loading()) return false;
+    const auto parts = scenes_[static_cast<size_t>(n)].slots;
+    const bool live = mixer_.playing();
+    if (live) scene_ = {true, false, 0.0};
+    solo_ = -1;
+
+    // What already plays stays in its slot; the rest takes the places that become free.
+    std::array<const project::Slot*, Mixer::kSlots> wanted{};
+    std::vector<const project::Slot*> rest;
+    for (const auto& part : parts) {
+        int found = -1;
+        for (int s = 0; found < 0 && s < Mixer::kSlots; ++s)
+            if (slot(s).used && !wanted[static_cast<size_t>(s)] && slot(s).wanted.song.hash == part.song.hash && slot(s).wanted.stem == part.stem)
+                found = s;
+        if (found >= 0) wanted[static_cast<size_t>(found)] = &part;
+        else rest.push_back(&part);
+    }
+    for (int s = 0; s < Mixer::kSlots; ++s)
+        if (slot(s).used && !wanted[static_cast<size_t>(s)]) clearSlot(s);
+    for (const auto* part : rest) {
+        const auto role = library::roleFromKey(part->role).value_or(library::Role::Texture);
+        const auto open = [&](int s) { return slot(s).used && !wanted[static_cast<size_t>(s)]; };
+        int found = -1;
+        for (int s = 0; found < 0 && s < Mixer::kSlots; ++s)
+            if (open(s) && slot(s).role == role) found = s;
+        if (found < 0) addSlot(role);
+        for (int s = 0; found < 0 && s < Mixer::kSlots; ++s)
+            if (open(s)) found = s;
+        if (found >= 0) wanted[static_cast<size_t>(found)] = part;
+    }
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto* part = wanted[static_cast<size_t>(s)];
+        if (!part) continue;
+        Slot next;  // its song is looked up by resolve()
+        next.used = true;
+        next.role = slot(s).role;
+        next.gain = part->gain;
+        next.mute = part->mute;
+        next.wanted = *part;
+        at(s) = std::move(next);
+    }
+    resolve();
+    if (!live) sendLevels();
+    return true;
+}
+
+// A scene waits until all its parts are loaded, then everything is let go at once for one bar line.
+void MixSession::followScene()
+{
+    if (sceneWaiting() && !mixer_.playing()) {
+        scene_ = {};
+        sendLevels();
+    }
+    if (scene_.holding && std::none_of(playing_.begin(), playing_.end(), [](const Playing& p) { return p.swap.valid(); })) {
+        const BeatClock clock = mixer_.beatClock();
+        const double bar = std::max(1, clock.beatsPerBar);
+        const double ahead = clock.beatsPerFrame * clock.sampleRate * 0.13;  // what the mixer has rendered already
+        scene_ = {false, true, std::ceil((mixer_.masterBeat() + ahead) / bar) * bar};
+    }
+    mixer_.holdChanges(hold_ || scene_.holding);
+    if (!scene_.landing) return;
+    for (int s = 0; s < Mixer::kSlots; ++s)
+        for (const double beat : {mixer_.pendingSwapBeat(s), mixer_.pendingSectionBeat(s)})
+            if (!std::isnan(beat)) scene_.beat = std::max(scene_.beat, beat);
+    if (hold_ || mixer_.masterBeat() < scene_.beat) return;
+    scene_ = {};
+    sendLevels();
 }
 
 void MixSession::resolve()
@@ -651,6 +774,7 @@ project::Project MixSession::capture() const
     project::Project p;
     p.master = masterWanted_;
     p.songs = projectSongs_;
+    p.scenes = scenes_;
     p.clicks = clicks_;
     p.matched = matched_;
     p.phraseBars = phraseBars_;
@@ -672,6 +796,8 @@ void MixSession::apply(const project::Project& p)
     masterTicket_ = 0;
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
+    scenes_ = p.scenes;
+    scene_ = {};
     error_.clear();
     setClicks(p.clicks);
     setMatched(p.matched);

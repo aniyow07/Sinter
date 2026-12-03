@@ -25,6 +25,7 @@ constexpr Line kLines[] = {
     {"Shift click", "A pad plays along with its column"},
     {"Ctrl click", "Choose a lit pad, or right-click"},
     {"Double-click", "A volume goes back to normal"},
+    {"Shift scene", "Save the pads as that scene"},
     {"Drag a name", "Move the song to another row"},
     {"Drop files", "Import songs, on any page"},
     {"Esc", "Back"},
@@ -46,14 +47,14 @@ bool HelpScreen::draw(Hardware& hw)
     float y = 184.0f;
     for (const Line& l : kLines) {
         line(52.0f, y, 150.0f, l.keys, l.does, 540.0f);
-        y += 41.0f;
+        y += 38.0f;
     }
     hw.text({640.0f, 136.0f, 588.0f, 34.0f}, "Effects: hold a key, or several", TextKind::Plain, 24.0f, t.text);
     y = 184.0f;
     int key = 0;
     for (const auto& effect : dsp::HoldEffects::kEffects) {
         line(640.0f, y, 150.0f, std::to_string(++key) + " " + effect.name, effect.help, 588.0f);
-        y += 41.0f;
+        y += 38.0f;
     }
     return back || ImGui::IsKeyPressed(ImGuiKey_Escape);
 }

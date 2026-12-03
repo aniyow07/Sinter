@@ -4,6 +4,7 @@
 // and renamed music files, and two projects can use the same song without copying it. Titles are
 // only kept to tell the user which song is missing.
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,11 +35,20 @@ struct Slot {
     bool operator==(const Slot&) const = default;
 };
 
+// A moment of the mix to come back to: the parts that play, each with its section and volume.
+struct Scene {
+    std::vector<Slot> slots;  // only filled ones; none: the scene is empty
+    bool operator==(const Scene&) const = default;
+};
+
+inline constexpr int kScenes = 8;
+
 struct Project {
     std::string name;
     SongRef master;
     std::vector<SongRef> songs;  // chosen for this project (older files: none; see MixSession)
     std::vector<Slot> slots;
+    std::array<Scene, kScenes> scenes;
     bool clicks = true;
     bool matched = true;
     int phraseBars = 4;

@@ -18,6 +18,7 @@ struct MixState {
     std::array<std::optional<project::Slot>, Mixer::kSlots> slots;  // by mixer slot; nullopt: not used
     project::SongRef master;
     std::vector<project::SongRef> songs;
+    std::array<project::Scene, project::kScenes> scenes;
     bool operator==(const MixState&) const = default;
 };
 

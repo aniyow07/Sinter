@@ -99,6 +99,19 @@ public:
     int phraseBars() const { return phraseBars_; }
     void setPhraseBars(int bars);
 
+    // --- scenes ---
+    // A scene keeps the parts playing with their sections, volumes and mutes. Going to one changes
+    // them all on one bar line while playing (as soon as every part is loaded), at once when stopped.
+    bool hasScene(int n) const { return !scenes_[static_cast<size_t>(n)].slots.empty(); }
+    bool saveScene(int n);  // false: nothing to keep
+    void clearScene(int n);
+    bool goToScene(int n);  // false: it is empty
+    int sceneNow() const;   // the scene the mix is set up as, or -1
+    bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
+
+    // Picks made while this is on wait, then land together on the next bar.
+    void setHold(bool hold) { hold_ = hold; }
+
     // --- undo ---
     // Of songs, pads, sections, volumes, mutes and the song order. A change while the user drags
     // (`dragging`: the mouse button is down) becomes one step when they let go.
@@ -151,6 +164,9 @@ private:
     bool canRestore(const MixState& state) const;
     void restore(const MixState& state);
     void applyMutes();
+    void sendLevels();  // every slot's volume and mute to the mixer
+    void followScene();
+    project::Scene sceneOf() const;  // the mix as it is set up now
     Slot& at(int s) { return slots_[static_cast<size_t>(s)]; }
     bool joins(const library::SongEntry& song, int stem) const;  // plays the full "other"
     void normalize(Slot& slot) const;
@@ -177,6 +193,14 @@ private:
     int solo_ = -1;
     UndoHistory undo_;
     bool dragging_ = false;
+    struct SceneChange {
+        bool holding = false;  // its parts are being loaded
+        bool landing = false;  // it is heard from `beat` on; until then the volumes wait
+        double beat = 0.0;
+    };
+    std::array<project::Scene, project::kScenes> scenes_;
+    SceneChange scene_;
+    bool hold_ = false;
     std::future<Mixer::Setup> loading_;
     std::string error_;
     std::vector<library::Suggestion> suggestions_;

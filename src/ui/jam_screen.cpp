@@ -20,15 +20,15 @@ namespace {
 
 using session::PadState;
 
-constexpr int kRows = 7;
+constexpr int kRows = 6;
 constexpr int kHints = 3;  // how many pads of the column light up as good fits
 constexpr int kFewestRows = 4;  // fewer songs than rows: taller pads
 constexpr float kRowHeight = 54.0f, kGap = 10.0f;
 constexpr float kLeft = Hardware::kLeft, kRight = Hardware::kRight;
-constexpr Box kWell{216.0f, 160.0f, 764.0f, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 7 at the least height
+constexpr Box kWell{216.0f, 160.0f, 764.0f, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 6 at the least height
 constexpr float kSide = 996.0f;  // the right panel
 constexpr float kSideWidth = kRight - kSide;
-constexpr float kSectionsY = 634.0f, kBottomY = 700.0f, kBottomHeight = 54.0f;
+constexpr float kScenesY = 572.0f, kSectionsY = 634.0f, kBottomY = 700.0f, kBottomHeight = 54.0f;
 
 float rowHeight(int songs)
 {
@@ -109,6 +109,7 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
         hw.text({kSide, 420.0f, kSideWidth, 28.0f}, "Effects", TextKind::Plain, 22.0f, hw.theme().text);
         held_ = drawEffectKeys(hw, {kSide, 452.0f, kSideWidth, 168.0f}, 3, 17.0f, c.held);
     }
+    drawScenes(hw, c);
     drawSections(hw, c);
     if (const Action pressed = drawTransport(hw, c); pressed != Action::None) action = pressed;
     if (songsWanted_) {
@@ -353,7 +354,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
         const auto& song = *songs[static_cast<size_t>(firstRow_ + i)];
         const float y = kWell.y + kGap + static_cast<float>(i) * (high + kGap);
         const float middle = y + high * 0.5f;
-        static constexpr float kTilts[] = {1.7f, 0.9f, 1.3f, 1.4f, -0.5f, 0.6f, -0.4f};
+        static constexpr float kTilts[] = {1.7f, 0.9f, 1.3f, 1.4f, -0.5f, 0.6f};
         ImGui::PushID(static_cast<int>(song.ticket));
         // Over the name: an x takes the song out of the project (undo brings it back).
         const bool over = moving_.empty() && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
@@ -440,7 +441,7 @@ const library::Suggestion* JamScreen::fitOf(session::MixSession& mix, std::int64
 void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
 {
     const Theme& t = hw.theme();
-    const Box well{kSide, kWell.y, kSideWidth, kWell.h};
+    const Box well{kSide, kWell.y, kSideWidth, 458.0f};
     hw.text({well.x, Hardware::kTop, well.w, 28.0f}, "Also fits", TextKind::Plain, 22.0f, t.text);
     hw.well(well);
     const auto line = [&](float y, const char* text) {
@@ -501,6 +502,34 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
         ImGui::PopID();
         hw.meter({x + wide * 0.5f, kWell.y, 6.0f, 212.0f}, s >= 0 && static_cast<size_t>(s) < ctx.levels.size() && ctx.heard.playing ? ctx.levels[static_cast<size_t>(s)] : 0.0f);
         hw.text({x - step * 0.5f, 380.0f, step, 26.0f}, names[c], TextKind::Plain, size, t.text, Hardware::Align::Centre);
+    }
+}
+
+// Press: go there. Shift and press, or an empty one: keep the mix as it is now. Right-click: empty it.
+void JamScreen::drawScenes(Hardware& hw, const Context& c)
+{
+    auto& mix = c.mix;
+    hw.text({kLeft, kScenesY, 154.0f, 44.0f}, "Scenes", TextKind::Plain, 22.0f, hw.theme().text);
+    const float gap = 8.0f, w = (kWell.w + gap) / static_cast<float>(project::kScenes) - gap;
+    const int now = mix.sceneNow();
+    for (int n = 0; n < project::kScenes; ++n) {
+        const std::string number = std::to_string(n + 1);
+        const bool kept = mix.hasScene(n);
+        ImGui::PushID(n);
+        const bool pressed = hw.key("scene", {kWell.x + static_cast<float>(n) * (w + gap), kScenesY, w, 44.0f}, kept ? number : "+", 20.0f,
+                                    n == now ? Hardware::Key::Main : kept ? Hardware::Key::Dark : Hardware::Key::Plain);
+        const bool emptied = kept && ImGui::IsItemClicked(ImGuiMouseButton_Right);
+        hw.tip(kept ? "Go to scene " + number + " on the next bar. Shift click: save over it. Right-click: empty it"
+                    : "Save what plays now as scene " + number);
+        ImGui::PopID();
+        if (emptied) {
+            mix.clearScene(n);
+            c.notice.say("Scene " + number + " emptied");
+        } else if (pressed && (!kept || ImGui::GetIO().KeyShift)) {
+            c.notice.say(mix.saveScene(n) ? "Saved scene " + number : "Turn on some pads first");
+        } else if (pressed && mix.goToScene(n)) {
+            c.notice.say(mix.sceneWaiting() ? "Scene " + number + " on the next bar" : "Scene " + number);
+        }
     }
 }
 
