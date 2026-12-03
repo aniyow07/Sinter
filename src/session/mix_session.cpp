@@ -254,7 +254,7 @@ MixState MixSession::state() const
     for (size_t s = 0; s < slots_.size(); ++s) {
         const auto& slot = slots_[s];
         if (!slot.used) continue;
-        project::Slot kept = slot.wanted;
+        project::Slot kept = leaving(static_cast<int>(s)) ? project::Slot{} : slot.wanted;
         kept.role = library::roleKey(slot.role);
         kept.gain = slot.gain;
         kept.mute = slot.mute;
@@ -277,6 +277,7 @@ bool MixSession::canRestore(const MixState& state) const
 
 void MixSession::restore(const MixState& state)
 {
+    cancelMoves();
     for (int s = 0; s < Mixer::kSlots; ++s) {
         const auto& wanted = state.slots[static_cast<size_t>(s)];
         if (!wanted) {
@@ -419,6 +420,7 @@ void MixSession::update()
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
     followScene();
+    followMoves();
     const auto shared = sharedSlots();
     for (int s = 0; s < Mixer::kSlots; ++s) {
         mixer_.setThin(s, shared[static_cast<size_t>(s)].thin);
@@ -426,6 +428,122 @@ void MixSession::update()
         mixer_.setDrums(s, slot(s).used && slot(s).wanted.stem == "drums");
     }
     mixer_.setDucking(ducking_);
+}
+
+void MixSession::setChangeStyle(ChangeStyle style)
+{
+    change_ = style;
+    mixer_.setSwapBars(style.how == Change::Cut ? style.bars : 1);
+}
+
+bool MixSession::canMove() const
+{
+    return change_.how != Change::Cut && mixer_.playing() && !loading() && !sceneWaiting();
+}
+
+void MixSession::startLeaving(int s)
+{
+    leaving_[static_cast<size_t>(s)] = {true, false, false, 0.0};
+    entering_[static_cast<size_t>(s)] = {};
+}
+
+int MixSession::bringIn(int from, int to, const library::PartRef& part)
+{
+    if (!canMove()) return -1;
+    if (from >= 0) {  // next to it, in a slot of its own
+        for (int s = 0; to < 0 && s < Mixer::kSlots; ++s)
+            if (slot(s).used && slot(s).ticket == 0 && slot(s).wanted.song.hash.empty() && !leaving(s) && !slotLoading(s)) to = s;
+        if (to < 0) {
+            std::array<bool, Mixer::kSlots> before{};
+            for (int s = 0; s < Mixer::kSlots; ++s) before[static_cast<size_t>(s)] = slot(s).used;
+            addSlot(slot(from).role);
+            for (int s = 0; s < Mixer::kSlots; ++s)
+                if (slot(s).used && !before[static_cast<size_t>(s)]) to = s;
+        }
+        if (to < 0) return -1;
+        setGain(to, slot(from).gain);
+        setMute(to, slot(from).mute);
+        if (solo_ == from) setSolo(to);
+        startLeaving(from);
+    }
+    mixer_.setMove(to, {dsp::Move::Kind::In, change_.how == Change::Sweep, 1e12, 1e12 + 1.0});  // silent until it is known when
+    entering_[static_cast<size_t>(to)] = {true, false, mixer_.masterBeat(), 0.0, from, change_};
+    setPart(to, part);
+    return to;
+}
+
+bool MixSession::takeOut(int s)
+{
+    if (!canMove() || leaving(s)) return false;
+    startLeaving(s);
+    const double bar = std::max(1, mixer_.beatClock().beatsPerBar);
+    const double start = std::ceil((mixer_.masterBeat() + 0.05) / bar) * bar, end = start + change_.bars * bar;
+    leaving_[static_cast<size_t>(s)] = {true, true, false, end};
+    mixer_.setMove(s, {dsp::Move::Kind::Out, change_.how == Change::Sweep, start, end});
+    return true;
+}
+
+void MixSession::followMoves()
+{
+    if (!mixer_.playing() && !loading()) cancelMoves();
+    const double bar = std::max(1, mixer_.beatClock().beatsPerBar), now = mixer_.masterBeat();
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        auto& in = entering_[static_cast<size_t>(s)];
+        if (in.on && !in.known && slot(s).ticket == 0) {  // turned off again before it came in
+            if (in.from >= 0) leaving_[static_cast<size_t>(in.from)] = {true, true, false, now};
+            if (in.from >= 0) mixer_.setMove(in.from, {dsp::Move::Kind::Out, false, now, now + bar});
+            in = {};
+            mixer_.setMove(s, {});
+        }
+        if (in.on && !in.known && !slotLoading(s)) {
+            const double lands = mixer_.pendingSwapBeat(s);
+            const bool late = now > in.asked + 2.0 * bar;  // it must have landed between two frames
+            if (!std::isnan(lands) || late) {
+                in.known = true;
+                in.start = std::isnan(lands) ? std::floor(now / bar) * bar : lands;
+                const double end = in.start + in.style.bars * bar;
+                const bool sweep = in.style.how == Change::Sweep;
+                mixer_.setMove(s, {dsp::Move::Kind::In, sweep, in.start, end});
+                if (in.from >= 0 && leaving(in.from)) {
+                    leaving_[static_cast<size_t>(in.from)] = {true, true, false, end};
+                    mixer_.setMove(in.from, {dsp::Move::Kind::Out, sweep, in.start, end});
+                }
+            }
+        }
+        if (in.on && in.known && now > in.start + in.style.bars * bar + 0.5) {
+            in = {};
+            mixer_.setMove(s, {});
+        }
+        auto& out = leaving_[static_cast<size_t>(s)];
+        if (!out.on || !out.known || now < out.end + 0.5) continue;
+        if (!out.cleared) {  // silent: its part can go
+            out.cleared = true;
+            clearSlot(s);
+        } else if (now > out.end + 3.0 * bar && slot(s).ticket == 0 && !slotLoading(s) && std::isnan(mixer_.pendingSwapBeat(s))) {
+            out = {};
+            mixer_.setMove(s, {});
+        }
+    }
+}
+
+// What was on its way in is there, what was on its way out is gone.
+void MixSession::cancelMoves()
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const bool out = leaving(s);
+        if (!out && !entering_[static_cast<size_t>(s)].on) continue;
+        leaving_[static_cast<size_t>(s)] = {};
+        entering_[static_cast<size_t>(s)] = {};
+        if (out) {
+            if (mixer_.playing()) mixer_.remove(s);
+            clearSlot(s);
+            auto& playing = playing_[static_cast<size_t>(s)];
+            playing.ticket = 0;
+            playing.stem = playing.section = -1;
+            playing.joined = false;
+        }
+        mixer_.setMove(s, {});
+    }
 }
 
 project::Sharing MixSession::sharing(std::string_view stem) const
@@ -449,7 +567,7 @@ std::array<MixSession::Shared, Mixer::kSlots> MixSession::sharedSlots() const
         std::vector<int> parts;
         for (const auto& row : projectSongs_)
             for (int s = 0; s < Mixer::kSlots; ++s)
-                if (slot(s).used && song(slot(s).ticket) && !slot(s).mute && (solo_ < 0 || solo_ == s) && slot(s).wanted.song.hash == row.hash &&
+                if (slot(s).used && !leaving(s) && song(slot(s).ticket) && !slot(s).mute && (solo_ < 0 || solo_ == s) && slot(s).wanted.song.hash == row.hash &&
                     slot(s).wanted.stem == share.stem)
                     parts.push_back(s);
         const int count = static_cast<int>(parts.size());
@@ -504,6 +622,7 @@ bool MixSession::goToScene(int n)
 {
     if (!hasScene(n) || loading()) return false;
     const auto parts = scenes_[static_cast<size_t>(n)].slots;
+    cancelMoves();
     const bool live = mixer_.playing();
     if (live) scene_ = {true, false, 0.0};
     solo_ = -1;
@@ -808,7 +927,8 @@ ExportJob MixSession::exportJob(int bars) const
         job.drums[s] = slot.used && slot.wanted.stem == "drums";
         job.thin[s] = shared[s].thin;
         job.turns[s] = shared[s].turn;
-        const auto* chosen = slot.used ? song(slot.ticket) : nullptr;
+        const auto* chosen = slot.used && !leaving(static_cast<int>(s)) ? song(slot.ticket) : nullptr;
+        if (!chosen) job.mutes[s] = true;
         if (chosen && !slot.mute && slot.gain > 0.0f) titles.push_back(chosen->title);
     }
     if (const auto* lead = master())
@@ -831,9 +951,10 @@ project::Project MixSession::capture() const
     p.matched = matched_;
     p.phraseBars = phraseBars_;
     p.ducking = ducking_;
-    for (const auto& slot : slots_) {
+    for (size_t s = 0; s < slots_.size(); ++s) {
+        const auto& slot = slots_[s];
         if (!slot.used) continue;
-        project::Slot saved = slot.wanted;
+        project::Slot saved = leaving(static_cast<int>(s)) ? project::Slot{} : slot.wanted;
         saved.role = library::roleKey(slot.role);
         saved.gain = slot.gain;
         saved.mute = slot.mute;
@@ -844,6 +965,7 @@ project::Project MixSession::capture() const
 
 void MixSession::apply(const project::Project& p)
 {
+    cancelMoves();
     for (int s = 0; s < Mixer::kSlots; ++s) removeSlot(s);
     solo_ = -1;
     masterTicket_ = 0;

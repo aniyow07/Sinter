@@ -189,6 +189,7 @@ JamScreen::Action JamScreen::drawTransport(Hardware& hw, const Context& c)
     if (hw.iconKey("help", next(2), Icon::Help) || ImGui::IsKeyPressed(ImGuiKey_F1, false)) action = Action::Help;
     hw.tip("All keys (F1)");
 
+    drawChange(hw, c.mix);
     const bool recording = c.mixer.recorder().status().recording;
     if (hw.iconKey("record", {kSide - 80.0f, kBottomY, 96.0f, kBottomHeight}, recording ? Icon::Stop : Icon::Record,
                    recording ? Hardware::Key::Main : Hardware::Key::Warn))
@@ -478,6 +479,43 @@ void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
         line(10.0f, "All the songs that fit");
         line(38.0f, "are on the pads already.");
     }
+}
+
+// How a pad's part comes in while playing, and over how many bars.
+void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
+{
+    using Change = session::MixSession::Change;
+    static constexpr std::array<const char*, 3> kHow{"Cut", "Fade", "Sweep"};
+    static constexpr std::array<int, 4> kBars{1, 2, 4, 8};
+    auto style = mix.changeStyle();
+    const Box key{760.0f, kBottomY, 146.0f, kBottomHeight};
+    const std::string label = std::string(kHow[static_cast<size_t>(style.how)]) + ", " + std::to_string(style.bars) + (style.bars == 1 ? " bar" : " bars");
+    if (hw.key("change", key, label, 18.0f, style.how != Change::Cut || style.bars > 1 ? Hardware::Key::Main : Hardware::Key::Plain)) hw.openList("change list");
+    hw.tip("How a pad comes in while playing: cut, fade or filter sweep, and how many bars");
+    constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 344.0f;
+    const Box list{key.x, kBottomY - 4.0f * kLine - 2.0f * kEdge - 6.0f, kWide, 4.0f * kLine + 2.0f * kEdge};
+    if (!hw.beginList("change list", list)) return;
+    const Rgb ink = hw.theme().padText;
+    const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
+    const auto row = [&](int at, int count, int i, const std::string& name, bool on) {
+        const float w = (kWide - 2.0f * kEdge + 8.0f) / static_cast<float>(count) - 8.0f;
+        const Box b{list.x + kEdge + static_cast<float>(i) * (w + 8.0f), line(at), w, kLine - 8.0f};
+        ImGui::PushID(at * 10 + i);
+        const bool pressed = hw.pad("choice", b, on ? Hardware::Pad::On : Hardware::Pad::Off, false);
+        hw.text({b.x, b.y, b.w, b.h - 3.0f}, name, TextKind::Plain, 18.0f, on ? hw.litText() : ink, Hardware::Align::Centre);
+        ImGui::PopID();
+        return pressed;
+    };
+    hw.text({list.x + kEdge, line(0), kWide, kLine - 8.0f}, "A pad comes in with a", TextKind::Plain, 18.0f, ink);
+    for (int i = 0; i < 3; ++i)
+        if (row(1, 3, i, kHow[static_cast<size_t>(i)], static_cast<int>(style.how) == i)) style.how = static_cast<Change>(i);
+    hw.text({list.x + kEdge, line(2), kWide, kLine - 8.0f}, style.how == Change::Cut ? "on the next line of" : "that takes", TextKind::Plain, 18.0f, ink);
+    for (int i = 0; i < 4; ++i) {
+        const int bars = kBars[static_cast<size_t>(i)];
+        if (row(3, 4, i, std::to_string(bars) + (bars == 1 ? " bar" : " bars"), style.bars == bars)) style.bars = bars;
+    }
+    mix.setChangeStyle(style);
+    hw.endList();
 }
 
 // Takes the lows, mids or highs out of the whole mix; and the dip on every kick.

@@ -114,6 +114,20 @@ public:
     int sceneNow() const;   // the scene the mix is set up as, or -1
     bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
 
+    // --- how a pad's part comes in while playing ---
+    enum class Change { Cut, Fade, Sweep };
+    struct ChangeStyle {
+        Change how = Change::Cut;
+        int bars = 1;  // Cut: lands on a line of this many bars; else takes that long, from the next bar
+    };
+    const ChangeStyle& changeStyle() const { return change_; }
+    void setChangeStyle(ChangeStyle style);
+    // `part` in place of what slot `from` plays (-1: in an empty slot `to`), as the change style
+    // says. The slot that plays it now; -1: not possible now, then do it at once.
+    int bringIn(int from, int to, const library::PartRef& part);
+    bool takeOut(int s);  // false: not possible now
+    bool leaving(int s) const { return leaving_[static_cast<size_t>(s)].on; }  // on its way out: counts as empty
+
     // --- parts of one kind together (one stem type: a column of pads) ---
     project::Sharing sharing(std::string_view stem) const;
     void setSharing(const project::Sharing& sharing);
@@ -175,6 +189,23 @@ private:
     void applyMutes();
     void sendLevels();  // every slot's volume and mute to the mixer
     void followScene();
+    struct Entering {  // a part on its way in
+        bool on = false;
+        bool known = false;  // `start` is
+        double asked = 0.0, start = 0.0;
+        int from = -1;
+        ChangeStyle style;
+    };
+    struct Leaving {
+        bool on = false;
+        bool known = false;
+        bool cleared = false;
+        double end = 0.0;
+    };
+    void followMoves();
+    void cancelMoves();
+    bool canMove() const;
+    void startLeaving(int s);
     struct Shared {
         bool thin = false;
         dsp::Turn turn;
@@ -216,6 +247,9 @@ private:
     };
     std::array<project::Scene, project::kScenes> scenes_;
     SceneChange scene_;
+    ChangeStyle change_;
+    std::array<Entering, Mixer::kSlots> entering_{};
+    std::array<Leaving, Mixer::kSlots> leaving_{};
     std::vector<project::Sharing> sharing_;
     bool hold_ = false;
     std::future<Mixer::Setup> loading_;

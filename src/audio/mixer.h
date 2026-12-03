@@ -98,6 +98,9 @@ public:
     // Room between parts that play together (dsp/slot_shaper.h): without its lows; heard in turns.
     void setThin(int slot, bool thin) noexcept;
     void setTurn(int slot, dsp::Turn turn) noexcept;
+    // Comes in or goes out over some bars, without changing its part or volume.
+    void setMove(int slot, const dsp::Move& move) noexcept;
+    void setSwapBars(int bars) noexcept;  // swaps land on lines of this many bars (1); held ones on the next bar
     void setKills(std::uint32_t killed) noexcept;  // dsp::KillEq bits, on the whole mix
     // Ducking: the slots that are not drums dip when those that are hit.
     void setDucking(bool on) noexcept;
@@ -241,6 +244,12 @@ private:
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::array<std::atomic<bool>, kSlots> thin_{};
     std::array<std::atomic<std::uint32_t>, kSlots> turns_{};  // bars, index and count, 8 bits each
+    struct SharedMove {
+        std::atomic<int> kind{0};  // Move::Kind, plus 4 for a sweep; stored last
+        std::atomic<double> start{0.0}, end{1.0};
+    };
+    std::array<SharedMove, kSlots> moves_;
+    std::atomic<int> swapBars_{1};
     std::atomic<std::uint32_t> kills_{0};
     std::atomic<bool> ducking_{false};
     std::array<std::atomic<bool>, kSlots> drums_{};

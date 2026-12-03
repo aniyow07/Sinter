@@ -150,6 +150,17 @@ void Mixer::setMute(int slot, bool muted) noexcept
     if (slot >= 0 && slot < kSlots) mutes_[static_cast<size_t>(slot)].store(muted);
 }
 
+void Mixer::setMove(int slot, const dsp::Move& move) noexcept
+{
+    if (slot < 0 || slot >= kSlots) return;
+    auto& shared = moves_[static_cast<size_t>(slot)];
+    shared.end.store(move.end);
+    shared.start.store(move.start);
+    shared.kind.store(static_cast<int>(move.kind) + (move.sweep ? 4 : 0), std::memory_order_release);
+}
+
+void Mixer::setSwapBars(int bars) noexcept { swapBars_.store(std::clamp(bars, 1, 16)); }
+
 void Mixer::setKills(std::uint32_t killed) noexcept { kills_.store(killed); }
 
 void Mixer::setDucking(bool on) noexcept { ducking_.store(on); }
@@ -379,8 +390,9 @@ void Mixer::acceptSwap(SwapRequest request, double fadeBeats)
         sectionBeats_[i].store(std::nan(""));
     }
     const bool now = request.now && !request.held;
+    const double line = static_cast<double>(beatsPerBar_ * (request.held ? 1 : swapBars_.load(std::memory_order_relaxed)));
     const double bar = now ? workerBeat_ + fadeBeats
-                           : std::ceil((workerBeat_ + fadeBeats) / beatsPerBar_) * beatsPerBar_;
+                           : std::ceil((workerBeat_ + fadeBeats) / line) * line;
     const auto loop = request.part ? request.part->source().loop : std::nullopt;
     pending = {};  // a swap still waiting is replaced (and freed here)
     pending.active = true;
@@ -675,6 +687,11 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         }
         const std::uint32_t packed = turns_[i].load(std::memory_order_relaxed);
         const dsp::Turn turn{static_cast<int>(packed & 255u), static_cast<int>(packed >> 8 & 255u), static_cast<int>(packed >> 16 & 255u)};
+        const auto& shared = moves_[i];
+        const int kind = shared.kind.load(std::memory_order_acquire);
+        const dsp::Move move{static_cast<dsp::Move::Kind>(kind & 3), kind >= 4, shared.start.load(std::memory_order_relaxed),
+                             shared.end.load(std::memory_order_relaxed)};
+        shapers_[i].move(readLeft_.data(), readRight_.data(), frames, move, firstBeat, bpf);
         shapers_[i].process(readLeft_.data(), readRight_.data(), frames, thin_[i].load(std::memory_order_relaxed), turn, firstBeat, bpf,
                             beatsPerBarShared_.load(std::memory_order_relaxed));
         float level = 0.0f;

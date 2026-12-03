@@ -368,3 +368,44 @@ TEST_CASE_FIXTURE(Fixture, "mix: sharing is kept per kind of stem, saved, and un
     again.apply(mix.capture());
     CHECK(again.sharing("vocals").turnBars == 2);
 }
+
+TEST_CASE_FIXTURE(Fixture, "mix: with a fade, a part comes in in its own slot and the old one goes")
+{
+    mixer.prepare(48000.0, 512);
+    setUpMix();
+    mix.setMute(0, false);
+    frame(0.0);
+    const auto ticket = library.songs()[0].ticket;
+    CHECK(mix.bringIn(0, -1, {ticket, 0, -1}) == -1);  // stopped: at once
+    mix.setChangeStyle({MixSession::Change::Fade, 1});
+    mix.play();
+    std::vector<float> left(512), right(512);
+    float* out[] = {left.data(), right.data()};
+    const auto run = [&](auto until) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!until() && std::chrono::steady_clock::now() < deadline) {
+            mixer.render(out, 2, 512);
+            frame(1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(until());
+    };
+    run([&] { return mixer.masterBeat() > 0.5 && mixer.playing(); });
+    const int now = mix.bringIn(0, -1, {ticket, 0, -1});
+    REQUIRE(now >= 0);
+    CHECK(now != 0);
+    CHECK(mix.leaving(0));
+    CHECK(mix.slot(now).gain == 0.5f);
+    frame(1.0);
+    int filled = 0;
+    for (const auto& s : mix.capture().slots) filled += s.song.hash.empty() ? 0 : 1;
+    CHECK(filled == 1);  // the one that leaves is not part of the mix any more
+    run([&] { return mix.slot(0).ticket == 0; });
+    run([&] { return !mix.leaving(0); });
+    CHECK(mix.slot(now).ticket == ticket);
+    CHECK(mix.takeOut(now));
+    mix.stop();
+    frame(2.0);
+    CHECK_FALSE(mix.leaving(now));
+    CHECK(mix.slot(now).ticket == 0);
+}

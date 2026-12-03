@@ -661,3 +661,48 @@ TEST_CASE("mixer: ducking dips the other slots on the kick and lets them back")
     CHECK(tone(4.02, 4.06) < 0.12);
     CHECK(tone(4.42, 4.49) > 0.16);
 }
+
+TEST_CASE("mixer: a slot fades in while another fades out, over 2 bars, without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 14.0));
+    setup.slots[1] = part(sine(100.0, 0.25, 14.0));
+    mixer.setMove(0, {dsp::Move::Kind::Out, false, 4.0, 12.0});
+    mixer.setMove(1, {dsp::Move::Kind::In, false, 4.0, 12.0});
+    mixer.setGain(1, 0.0f);  // heard alone: the one that goes out
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 9.5);  // beat 4 at 4 s, beat 12 at 8 s
+    mixer.stop();
+    const auto peak = [&](double from, double to) {
+        float m = 0.0f;
+        for (auto i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate); ++i) m = std::max(m, std::abs(left[i]));
+        return m;
+    };
+    CHECK(peak(3.0, 3.9) == doctest::Approx(0.25).epsilon(0.02));
+    CHECK(peak(5.98, 6.02) == doctest::Approx(0.25 * 0.7071).epsilon(0.03));
+    CHECK(peak(8.1, 9.4) < 0.001f);
+    float jump = 0.0f;
+    for (size_t i = static_cast<size_t>(2.1 * kRate); i < left.size(); ++i) jump = std::max(jump, std::abs(left[i] - left[i - 1]));
+    CHECK(jump < 0.005f);
+}
+
+TEST_CASE("mixer: swaps land on lines of several bars when asked to")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setSwapBars(4);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 10.0));
+    mixer.start(std::move(setup));
+    double lands = std::nan("");
+    play(mixer, 3.2, [&](size_t frames) {
+        if (frames == 563 * kBlock) mixer.swap(0, part(sine(100.0, 0.1, 10.0)));
+        if (frames > 570 * kBlock) lands = mixer.pendingSwapBeat(0);
+    });
+    mixer.stop();
+    CHECK(lands == 16.0);
+}
