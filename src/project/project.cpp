@@ -98,6 +98,7 @@ std::string toJson(const Project& project)
     root->setProperty("clicks", project.clicks);
     root->setProperty("matched", project.matched);
     root->setProperty("phraseBars", project.phraseBars);
+    root->setProperty("ducking", project.ducking);
     root->setProperty("slots", slotsToVar(project.slots));
     juce::Array<juce::var> scenes;
     for (const auto& scene : project.scenes) scenes.add(slotsToVar(scene.slots));
@@ -143,6 +144,7 @@ std::optional<Project> fromJson(std::string_view json, std::string& error)
         }
     p.clicks = flag(root, "clicks", true);
     p.matched = flag(root, "matched", true);
+    p.ducking = flag(root, "ducking", false);
     p.phraseBars = number(root, "phraseBars").value_or(4.0) == 8.0 ? 8 : 4;
     for (const auto& v : *slots) {
         if (v.getDynamicObject() == nullptr) return fail("This project file is damaged.");

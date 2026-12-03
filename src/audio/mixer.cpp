@@ -58,7 +58,7 @@ Mixer::Mixer()
     for (auto* v : {&workLeft_, &workRight_, &swapLeft_, &swapRight_}) v->resize(kBlock);
     for (auto& b : swapBeats_) b.store(std::nan(""));
     for (auto& b : sectionBeats_) b.store(std::nan(""));
-    for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_, &slotLeft_, &slotRight_, &masterGains_, &clicks_})
+    for (auto* v : {&readLeft_, &readRight_, &busLeft_, &busRight_, &slotLeft_, &slotRight_, &masterGains_, &clicks_, &duckLeft_, &duckRight_, &duckGains_})
         v->resize(kMaxDeviceBlock);
 }
 
@@ -148,6 +148,15 @@ void Mixer::setGain(int slot, float gain) noexcept
 void Mixer::setMute(int slot, bool muted) noexcept
 {
     if (slot >= 0 && slot < kSlots) mutes_[static_cast<size_t>(slot)].store(muted);
+}
+
+void Mixer::setKills(std::uint32_t killed) noexcept { kills_.store(killed); }
+
+void Mixer::setDucking(bool on) noexcept { ducking_.store(on); }
+
+void Mixer::setDrums(int slot, bool drums) noexcept
+{
+    if (slot >= 0 && slot < kSlots) drums_[static_cast<size_t>(slot)].store(drums);
 }
 
 void Mixer::setThin(int slot, bool thin) noexcept
@@ -576,6 +585,8 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
     clickDelay_.assign(static_cast<size_t>(std::max(1, limiter_.latency())), 0.0f);
     limiterLatency_.store(limiter_.latency());
     effects_.prepare(sampleRate);
+    killEq_.prepare(sampleRate);
+    ducker_.prepare(sampleRate);
     clickDelayAt_ = 0;
 }
 
@@ -596,6 +607,8 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         lowCut_.reset();
         limiter_.reset();
         effects_.reset();
+        killEq_.reset(kills_.load());
+        ducker_.reset();
         std::fill(clickDelay_.begin(), clickDelay_.end(), 0.0f);
         clickDelayAt_ = 0;
     }
@@ -629,8 +642,27 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     const double firstBeat = startBeat_.load(std::memory_order_relaxed) + static_cast<double>(heardFrames_.load(std::memory_order_relaxed)) * bpf;
     std::fill_n(busLeft_.begin(), frames, 0.0f);
     std::fill_n(busRight_.begin(), frames, 0.0f);
-    for (int r = 0; r < kRings; ++r) {
+    // The drums first: the other slots follow them when ducking is on.
+    ducker_.setOn(ducking_.load(std::memory_order_relaxed));
+    const bool duck = !ducker_.off() || ducking_.load(std::memory_order_relaxed);
+    std::array<bool, kRings> isDrums{};
+    for (size_t s = 0; s < kSlots; ++s) isDrums[s] = duck && drums_[s].load(std::memory_order_relaxed);
+    std::array<int, kRings> order{};
+    int placed = 0;
+    for (const bool drums : {true, false})
+        for (int r = 0; r < kRings; ++r)
+            if (isDrums[static_cast<size_t>(r)] == drums) order[static_cast<size_t>(placed++)] = r;
+    if (duck) {
+        std::fill_n(duckLeft_.begin(), frames, 0.0f);
+        std::fill_n(duckRight_.begin(), frames, 0.0f);
+    }
+    bool ducked = false;  // the gains are worked out
+    for (const int r : order) {
         const auto i = static_cast<size_t>(r);
+        if (duck && !ducked && !isDrums[i]) {
+            for (size_t k = 0; k < static_cast<size_t>(frames); ++k) duckGains_[k] = ducker_.next({duckLeft_[k], duckRight_[k]});
+            ducked = true;
+        }
         rings_[i]->read(readLeft_.data(), readRight_.data(), frames);
         auto& ramp = slotRamps_[i];
         ramp.setTarget(mutes_[i].load(std::memory_order_relaxed) ? 0.0f : gains_[i].load(std::memory_order_relaxed));
@@ -651,6 +683,13 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
             const float g = ramp.next() * masterGains_[k];
             slotLeft_[k] = readLeft_[k] * g;
             slotRight_[k] = readRight_[k] * g;
+            if (duck && isDrums[i]) {
+                duckLeft_[k] += slotLeft_[k];
+                duckRight_[k] += slotRight_[k];
+            } else if (duck) {
+                slotLeft_[k] *= duckGains_[k];
+                slotRight_[k] *= duckGains_[k];
+            }
             busLeft_[k] += slotLeft_[k];
             busRight_[k] += slotRight_[k];
             level = std::max({level, std::abs(slotLeft_[k]), std::abs(slotRight_[k])});
@@ -668,6 +707,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         effects_.setAmount(static_cast<dsp::HoldEffects::Kind>(k), effectAmounts_[k].load(std::memory_order_relaxed));
     effects_.process(busLeft_.data(), busRight_.data(), frames, held, time, active);  // always: it keeps the past for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};
+    killEq_.process(busLeft_.data(), busRight_.data(), frames, kills_.load(std::memory_order_relaxed));
     lowCut_.process(bus, 2, frames);
     limiter_.process(bus, 2, frames);
     if (record) recorder_.pushMix(busLeft_.data(), busRight_.data(), frames);

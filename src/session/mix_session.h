@@ -97,6 +97,10 @@ public:
     void setClicks(bool on);
     bool matched() const { return matched_; }
     void setMatched(bool on);
+    bool ducking() const { return ducking_; }
+    void setDucking(bool on) { ducking_ = on; }
+    std::uint32_t kills() const { return kills_; }  // dsp::KillEq bits; for playing, not saved
+    void setKills(std::uint32_t killed);
     int phraseBars() const { return phraseBars_; }
     void setPhraseBars(int bars);
 
@@ -199,6 +203,8 @@ private:
     bool clicks_ = true;
     bool matched_ = true;
     int phraseBars_ = 4;
+    bool ducking_ = false;
+    std::uint32_t kills_ = 0;
     bool guitarAndPiano_ = false;
     int solo_ = -1;
     UndoHistory undo_;

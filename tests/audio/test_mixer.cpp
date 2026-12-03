@@ -584,3 +584,80 @@ TEST_CASE("mixer: a thinned slot loses its lows and keeps its highs; off, nothin
     CHECK(level(100.0, true) < 0.04f);
     CHECK(level(3000.0, true) == doctest::Approx(0.25).epsilon(0.06));
 }
+
+TEST_CASE("mixer: kills take a band out of the mix, and all back is the mix again")
+{
+    const auto level = [](double hz, std::uint32_t kills) {
+        Mixer mixer;
+        mixer.prepare(kRate, kBlock);
+        mixer.setClicks(false);
+        mixer.setKills(kills);
+        Mixer::Setup setup;
+        setup.slots[0] = part(sine(hz, 0.25, 10.0));
+        mixer.start(std::move(setup));
+        const auto left = play(mixer, 3.5);
+        mixer.stop();
+        float m = 0.0f;
+        for (auto i = static_cast<size_t>(2.5 * kRate); i < left.size(); ++i) m = std::max(m, std::abs(left[i]));
+        return m;
+    };
+    CHECK(level(80.0, dsp::KillEq::kLow) < 0.02f);
+    CHECK(level(80.0, dsp::KillEq::kMid | dsp::KillEq::kHigh) == doctest::Approx(0.25).epsilon(0.06));
+    CHECK(level(800.0, dsp::KillEq::kMid) < 0.02f);
+    CHECK(level(800.0, dsp::KillEq::kLow | dsp::KillEq::kHigh) == doctest::Approx(0.25).epsilon(0.06));
+    CHECK(level(9000.0, dsp::KillEq::kHigh) < 0.02f);
+    CHECK(level(800.0, dsp::KillEq::kLow | dsp::KillEq::kMid | dsp::KillEq::kHigh) < 0.001f);
+}
+
+TEST_CASE("mixer: a kill pressed and released live does not click, and the mix comes back")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 10.0));
+    mixer.start(std::move(setup));
+    constexpr size_t kOn = 563 * kBlock, kOff = 657 * kBlock;
+    const auto left = play(mixer, 4.5, [&](size_t frames) {
+        if (frames == kOn) mixer.setKills(dsp::KillEq::kLow);
+        if (frames == kOff) mixer.setKills(0);
+    });
+    mixer.stop();
+    float jump = 0.0f, peak = 0.0f;
+    for (size_t i = static_cast<size_t>(2.1 * kRate); i < left.size(); ++i) jump = std::max(jump, std::abs(left[i] - left[i - 1]));
+    for (size_t i = kOff + 9600; i < left.size(); ++i) peak = std::max(peak, std::abs(left[i]));
+    CHECK(jump < 0.012f);
+    CHECK(peak == doctest::Approx(0.25).epsilon(0.02));
+}
+
+TEST_CASE("mixer: ducking dips the other slots on the kick and lets them back")
+{
+    std::vector<float> kicks(static_cast<size_t>(10 * kRate), 0.0f);
+    for (int beat = 0; beat < 20; ++beat)  // a 60 Hz thump of 60 ms every 0.5 s
+        for (size_t f = 0; f < 2880; ++f)
+            kicks[static_cast<size_t>(beat) * 24000 + f] = static_cast<float>(0.2 * std::sin(2.0 * std::numbers::pi * 60.0 * static_cast<double>(f) / kRate));
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setDucking(true);
+    mixer.setDrums(0, true);
+    mixer.setGain(0, 0.5f);
+    Mixer::Setup setup;
+    setup.slots[0] = part(kicks);
+    setup.slots[1] = part(sine(2000.0, 0.2, 10.0));
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 5.5);
+    mixer.stop();
+    const auto tone = [&](double from, double to) {  // the 2 kHz part, without the thump
+        double s = 0.0, c = 0.0;
+        const auto a = static_cast<size_t>(from * kRate), b = static_cast<size_t>(to * kRate);
+        for (size_t i = a; i < b; ++i) {
+            const double w = 2.0 * std::numbers::pi * 2000.0 * static_cast<double>(i) / kRate;
+            s += left[i] * std::sin(w);
+            c += left[i] * std::cos(w);
+        }
+        return 2.0 * std::sqrt(s * s + c * c) / static_cast<double>(b - a);
+    };
+    CHECK(tone(4.02, 4.06) < 0.12);
+    CHECK(tone(4.42, 4.49) > 0.16);
+}

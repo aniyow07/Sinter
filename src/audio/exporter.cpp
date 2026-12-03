@@ -139,9 +139,11 @@ bool Exporter::render(const ExportJob& job, const std::filesystem::path& part, d
     mixer.prepare(job.sampleRate, kBlock);
     mixer.setClicks(false);
     mixer.setMatched(job.matched);
+    mixer.setDucking(job.ducking);
     for (int s = 0; s < Mixer::kSlots; ++s) {
         mixer.setGain(s, job.gains[static_cast<std::size_t>(s)]);
         mixer.setMute(s, job.mutes[static_cast<std::size_t>(s)]);
+        mixer.setDrums(s, job.drums[static_cast<std::size_t>(s)]);
         mixer.setThin(s, job.thin[static_cast<std::size_t>(s)]);
         mixer.setTurn(s, job.turns[static_cast<std::size_t>(s)]);
     }

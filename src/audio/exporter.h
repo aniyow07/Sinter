@@ -27,6 +27,8 @@ struct ExportJob {
     std::array<bool, Mixer::kSlots> mutes{};
     std::array<bool, Mixer::kSlots> thin{};
     std::array<dsp::Turn, Mixer::kSlots> turns{};
+    bool ducking = false;
+    std::array<bool, Mixer::kSlots> drums{};
     bool matched = true;       // loudness matching
     double sampleRate = 48000.0;
     int bars = 16;

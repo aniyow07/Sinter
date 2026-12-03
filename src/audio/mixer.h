@@ -42,7 +42,9 @@
 #include "common/audio_clock.h"
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
+#include "dsp/ducker.h"
 #include "dsp/hold_effects.h"
+#include "dsp/kill_eq.h"
 #include "dsp/limiter.h"
 #include "dsp/linear_ramp.h"
 #include "dsp/low_cut.h"
@@ -96,6 +98,10 @@ public:
     // Room between parts that play together (dsp/slot_shaper.h): without its lows; heard in turns.
     void setThin(int slot, bool thin) noexcept;
     void setTurn(int slot, dsp::Turn turn) noexcept;
+    void setKills(std::uint32_t killed) noexcept;  // dsp::KillEq bits, on the whole mix
+    // Ducking: the slots that are not drums dip when those that are hit.
+    void setDucking(bool on) noexcept;
+    void setDrums(int slot, bool drums) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
     // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
@@ -235,6 +241,9 @@ private:
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::array<std::atomic<bool>, kSlots> thin_{};
     std::array<std::atomic<std::uint32_t>, kSlots> turns_{};  // bars, index and count, 8 bits each
+    std::atomic<std::uint32_t> kills_{0};
+    std::atomic<bool> ducking_{false};
+    std::array<std::atomic<bool>, kSlots> drums_{};
     std::atomic<float> masterGain_{1.0f};
     std::atomic<dsp::HoldEffects::Held> holdEffects_{0};
     std::array<std::atomic<float>, dsp::HoldEffects::kCount> effectAmounts_{};
@@ -272,6 +281,9 @@ private:
     dsp::LowCut lowCut_;
     dsp::Limiter limiter_;
     dsp::HoldEffects effects_;
+    dsp::KillEq killEq_;
+    dsp::Ducker ducker_;
+    std::vector<float> duckLeft_, duckRight_, duckGains_;
     std::vector<float> readLeft_, readRight_, busLeft_, busRight_, slotLeft_, slotRight_, masterGains_, clicks_;
     std::vector<float> clickDelay_;  // the metronome, delayed by the limiter's latency
     size_t clickDelayAt_ = 0;

@@ -27,7 +27,7 @@ constexpr float kRowHeight = 54.0f, kGap = 10.0f;
 constexpr float kLeft = Hardware::kLeft, kRight = Hardware::kRight;
 constexpr Box kWell{216.0f, 160.0f, 764.0f, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 6 at the least height
 constexpr float kSide = 996.0f;  // the right panel
-constexpr float kSideWidth = kRight - kSide;
+constexpr float kSideWidth = kRight - kSide, kFader = 164.0f;
 constexpr float kScenesY = 572.0f, kSectionsY = 634.0f, kBottomY = 700.0f, kBottomHeight = 54.0f;
 
 float rowHeight(int songs)
@@ -106,6 +106,7 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
         drawAlsoFits(hw, mix);
     } else {
         drawFaders(hw, c);
+        drawTone(hw, mix);
         hw.text({kSide, 420.0f, kSideWidth, 28.0f}, "Effects", TextKind::Plain, 22.0f, hw.theme().text);
         held_ = drawEffectKeys(hw, {kSide, 452.0f, kSideWidth, 168.0f}, 3, 17.0f, c.held, c.effects);
         drawEffectControls(hw, {kSide, 630.0f, kSideWidth, 60.0f}, c.effects);
@@ -479,6 +480,28 @@ void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
     }
 }
 
+// Takes the lows, mids or highs out of the whole mix; and the dip on every kick.
+void JamScreen::drawTone(Hardware& hw, session::MixSession& mix)
+{
+    static constexpr std::array<const char*, 4> kNames{"Low", "Mid", "High", "Duck"};
+    static constexpr std::array<const char*, 4> kTips{"Take the lows out of the whole mix", "Take the mids out of the whole mix",
+                                                      "Take the highs out of the whole mix", "The other parts dip each time the drums hit"};
+    const float w = (kSideWidth + 8.0f) / 4.0f - 8.0f;
+    for (int i = 0; i < 4; ++i) {
+        const auto n = static_cast<size_t>(i);
+        const std::uint32_t bit = 1u << n;
+        const bool on = i < 3 ? (mix.kills() & bit) != 0 : mix.ducking();
+        ImGui::PushID(i);
+        if (hw.key("tone", {kSide + static_cast<float>(i) * (w + 8.0f), 366.0f, w, 40.0f}, kNames[n], 16.0f,
+                   on ? Hardware::Key::Main : Hardware::Key::Plain)) {
+            if (i < 3) mix.setKills(mix.kills() ^ bit);
+            else mix.setDucking(!mix.ducking());
+        }
+        hw.tip(kTips[n]);
+        ImGui::PopID();
+    }
+}
+
 void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
 {
     auto& mix = ctx.mix;
@@ -499,11 +522,11 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
         const float wide = std::min(30.0f, step - 14.0f);
         float gain = s >= 0 ? mix.slot(s).gain : 1.0f;
         ImGui::PushID(static_cast<int>(c));
-        if (hw.fader("volume", {x - 4.0f - wide * 0.5f, kWell.y, wide, 212.0f}, gain, 0.0f, project::kMaxGain, s >= 0)) mix.setGain(s, gain);
+        if (hw.fader("volume", {x - 4.0f - wide * 0.5f, kWell.y, wide, kFader}, gain, 0.0f, project::kMaxGain, s >= 0)) mix.setGain(s, gain);
         if (s >= 0) hw.tip(std::to_string(static_cast<int>(std::lround(gain * 100.0f))) + "%\nDouble-click: 100%");
         ImGui::PopID();
-        hw.meter({x + wide * 0.5f, kWell.y, 6.0f, 212.0f}, s >= 0 && static_cast<size_t>(s) < ctx.levels.size() && ctx.heard.playing ? ctx.levels[static_cast<size_t>(s)] : 0.0f);
-        hw.text({x - step * 0.5f, 380.0f, step, 26.0f}, names[c], TextKind::Plain, size, t.text, Hardware::Align::Centre);
+        hw.meter({x + wide * 0.5f, kWell.y, 6.0f, kFader}, s >= 0 && static_cast<size_t>(s) < ctx.levels.size() && ctx.heard.playing ? ctx.levels[static_cast<size_t>(s)] : 0.0f);
+        hw.text({x - step * 0.5f, kWell.y + kFader + 6.0f, step, 24.0f}, names[c], TextKind::Plain, size, t.text, Hardware::Align::Centre);
     }
 }
 

@@ -367,6 +367,12 @@ void MixSession::setMatched(bool on)
     mixer_.setMatched(on);
 }
 
+void MixSession::setKills(std::uint32_t killed)
+{
+    kills_ = killed;
+    mixer_.setKills(killed);
+}
+
 void MixSession::setPhraseBars(int bars)
 {
     phraseBars_ = bars;
@@ -417,7 +423,9 @@ void MixSession::update()
     for (int s = 0; s < Mixer::kSlots; ++s) {
         mixer_.setThin(s, shared[static_cast<size_t>(s)].thin);
         mixer_.setTurn(s, shared[static_cast<size_t>(s)].turn);
+        mixer_.setDrums(s, slot(s).used && slot(s).wanted.stem == "drums");
     }
+    mixer_.setDucking(ducking_);
 }
 
 project::Sharing MixSession::sharing(std::string_view stem) const
@@ -797,6 +805,7 @@ ExportJob MixSession::exportJob(int bars) const
         const auto& slot = slots_[s];
         job.gains[s] = slot.gain;
         job.mutes[s] = slot.mute;
+        job.drums[s] = slot.used && slot.wanted.stem == "drums";
         job.thin[s] = shared[s].thin;
         job.turns[s] = shared[s].turn;
         const auto* chosen = slot.used ? song(slot.ticket) : nullptr;
@@ -804,6 +813,7 @@ ExportJob MixSession::exportJob(int bars) const
     }
     if (const auto* lead = master())
         job.load = [wanted = requests(*lead), bpm = analysis::medianBpm(lead->beats->beats)] { return loadSetup(wanted, bpm); };
+    job.ducking = ducking_;
     job.matched = matched_;
     job.bars = bars;
     job.name = exportName(titles, bars);
@@ -820,6 +830,7 @@ project::Project MixSession::capture() const
     p.clicks = clicks_;
     p.matched = matched_;
     p.phraseBars = phraseBars_;
+    p.ducking = ducking_;
     for (const auto& slot : slots_) {
         if (!slot.used) continue;
         project::Slot saved = slot.wanted;
@@ -845,6 +856,8 @@ void MixSession::apply(const project::Project& p)
     setClicks(p.clicks);
     setMatched(p.matched);
     setPhraseBars(p.phraseBars);
+    ducking_ = p.ducking;
+    setKills(0);
     for (int s = 0; s < Mixer::kSlots && s < static_cast<int>(p.slots.size()); ++s) {
         const auto& saved = p.slots[static_cast<size_t>(s)];
         addSlot(library::roleFromKey(saved.role).value_or(library::Role::Texture));  // the first free one: s

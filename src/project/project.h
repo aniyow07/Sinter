@@ -61,6 +61,7 @@ struct Project {
     bool clicks = true;
     bool matched = true;
     int phraseBars = 4;
+    bool ducking = false;  // the other parts dip on every kick
     bool operator==(const Project&) const = default;
 };
 

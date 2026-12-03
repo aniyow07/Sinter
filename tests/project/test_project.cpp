@@ -23,6 +23,7 @@ Project sample()
     p.clicks = false;
     p.matched = false;
     p.phraseBars = 8;
+    p.ducking = true;
     p.slots = {
         {"groove", {"aaa", "Song A"}, "drums", std::nullopt, 0.1f, true},
         {"lead", {"bbb", "Song B\\x"}, "vocals", SectionRef{"chorus", 61.23456789012345}, 1.3f, false},

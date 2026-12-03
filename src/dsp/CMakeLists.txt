@@ -4,6 +4,7 @@
 add_library(sinter_dsp STATIC
   beat_warp.cpp
   beat_warp.h
+  ducker.h
   effects/backspin.h
   effects/crush.h
   effects/echo.h
@@ -27,6 +28,7 @@ add_library(sinter_dsp STATIC
   hold_effects.cpp
   hold_effects.h
   key_shift.h
+  kill_eq.h
   limiter.cpp
   limiter.h
   low_cut.h

@@ -59,6 +59,7 @@ private:
     // Suggest is on: what fits in place of the chosen part, from the whole library.
     const library::Suggestion* fitOf(session::MixSession& mix, std::int64_t song) const;
     void drawAlsoFits(Hardware& hw, session::MixSession& mix);
+    void drawTone(Hardware& hw, session::MixSession& mix);
     void drawFaders(Hardware& hw, const Context& c);
     void drawScenes(Hardware& hw, const Context& c);
     void drawTogether(Hardware& hw, session::MixSession& mix, const Box& key);
