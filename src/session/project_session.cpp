@@ -63,12 +63,12 @@ void ProjectSession::open(const std::filesystem::path& file)
     requestFile_ = file;
 }
 
-void ProjectSession::createEmpty()
+void ProjectSession::createEmpty(const std::string& name)
 {
     error_.clear();
     if (request_ || !save()) return;
     project::Project p;
-    p.name = "Untitled";
+    p.name = name;
     for (const library::Role role : library::kRoles) {
         project::Slot slot;
         slot.role = library::roleKey(role);

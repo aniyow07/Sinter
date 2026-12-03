@@ -89,6 +89,7 @@ int pressPad(MixSession& mix, const library::SongEntry& song, std::string_view s
         s = freeSlot(mix, library::stemRole(song, index));
         if (s < 0) return -1;
         if (mix.slot(s).mute) mix.setMute(s, false);  // turned off muted: pressed to be heard
+        mix.setGain(s, 1.0f);  // not the volume of the part it played before
     }
     if (!mix.master()) mix.setMaster(song.ticket);
     mix.setPart(s, {song.ticket, index, -1});

@@ -44,7 +44,24 @@ std::string fileStem(const std::string& name)
     return s.toStdString();
 }
 
+std::string plain(std::string_view name)
+{
+    std::string s = trimmed(name);
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
 }  // namespace
+
+std::string trimmed(std::string_view name)
+{
+    const auto first = name.find_first_not_of(" \t");
+    return first == std::string_view::npos ? std::string() : std::string(name.substr(first, name.find_last_not_of(" \t") - first + 1));
+}
+
+bool sameName(std::string_view a, std::string_view b) { return plain(a) == plain(b); }
+bool nameContains(std::string_view name, std::string_view search) { return plain(name).find(plain(search)) != std::string::npos; }
 
 fs::path ProjectStore::defaultFolder()
 {

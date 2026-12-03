@@ -16,11 +16,15 @@ struct AppSettings {
     float soundDelayMs = 0.0f;      // added to what the sound device reports (Bluetooth)
     bool recordFlac = false;        // recordings and exports: FLAC, or WAV
     bool recordParts = false;       // recordings: also one file for each part
+    int windowWidth = 0;            // the window as it was left, in pixels; 0: the usual size
+    int windowHeight = 0;
+    bool maximized = false;
     bool operator==(const AppSettings&) const = default;
 };
 
 inline constexpr float kSmallestText = 0.8f;
 inline constexpr float kLargestText = 1.4f;
+inline constexpr int kSmallestWindow = 320;
 inline constexpr float kShortestDelayMs = -100.0f;
 inline constexpr float kLongestDelayMs = 300.0f;
 

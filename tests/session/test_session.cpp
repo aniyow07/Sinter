@@ -174,10 +174,11 @@ TEST_CASE_FIXTURE(Fixture, "project: autosaves after a second, switches, and kee
     CHECK(projects.saved());
 
     mix.setGain(0, 0.75f);  // not autosaved yet: opening another project saves it
-    projects.createEmpty();
+    projects.createEmpty("Second");
     CHECK(projects.opening());
     frame(11.3);
     CHECK_FALSE(projects.opening());
+    CHECK(projects.name() == "Second");
     CHECK(mix.master() == nullptr);
     CHECK_FALSE(mix.anySlotFilled());
     CHECK(projects.list().size() == 2);
@@ -266,4 +267,16 @@ TEST_CASE_FIXTURE(Fixture, "mix: solo is not part of the project, and ends with 
     CHECK(mix.capture() == before);
     mix.apply(before);
     CHECK(mix.solo() == -1);
+}
+
+TEST_CASE("project names: found whatever the capitals and the spaces around them")
+{
+    using namespace sinter::project;
+    CHECK(sameName("  Night Drive ", "night drive"));
+    CHECK_FALSE(sameName("Night Drive", "Night Drive 2"));
+    CHECK(nameContains("Night Drive 2", "DRIVE"));
+    CHECK(nameContains("Night Drive", ""));
+    CHECK_FALSE(nameContains("Night Drive", "day"));
+    CHECK(trimmed(" \t a b ") == "a b");
+    CHECK(trimmed("   ").empty());
 }

@@ -41,6 +41,9 @@ bool mixable(const SongEntry& song);
 // The stem's role with the user's choice applied (its type's role if roles are not known yet).
 Role stemRole(const SongEntry& song, int stem);
 
+// How well a song as a whole goes with another one, by tempo and key (0..1, 1 = best).
+double songFit(const SongEntry& song, const SongEntry& master);
+
 // The best `count` parts of `songs` (best first) against `master` and the parts in `mix`.
 // `exclude`: stems not to suggest (their section does not matter), e.g. the ones playing.
 // `role`: parts of this role first (see above); nullopt ranks by fit alone.

@@ -20,6 +20,9 @@ std::string toJson(const AppSettings& s)
     o->setProperty("recordFlac", s.recordFlac);
     o->setProperty("recordParts", s.recordParts);
     o->setProperty("soundDelayMs", static_cast<double>(s.soundDelayMs));
+    o->setProperty("windowWidth", s.windowWidth);
+    o->setProperty("windowHeight", s.windowHeight);
+    o->setProperty("maximized", s.maximized);
     return juce::JSON::toString(owner, juce::JSON::FormatOptions().withMaxDecimalPlaces(9)).toStdString();
 }
 
@@ -42,6 +45,12 @@ AppSettings settingsFromJson(std::string_view text)
         const auto delay = static_cast<float>(static_cast<double>(v));
         if (std::isfinite(delay)) s.soundDelayMs = std::clamp(delay, kShortestDelayMs, kLongestDelayMs);
     }
+    const juce::var w = root["windowWidth"], h = root["windowHeight"];
+    if (w.isInt() && h.isInt() && static_cast<int>(w) >= kSmallestWindow && static_cast<int>(h) >= kSmallestWindow) {
+        s.windowWidth = static_cast<int>(w);
+        s.windowHeight = static_cast<int>(h);
+    }
+    if (const juce::var v = root["maximized"]; v.isBool()) s.maximized = static_cast<bool>(v);
     return s;
 }
 

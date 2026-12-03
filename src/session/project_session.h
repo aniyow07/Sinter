@@ -31,7 +31,7 @@ public:
     std::vector<project::ProjectStore::Entry> list() const { return store_.list(); }
 
     void open(const std::filesystem::path& file);  // stops the mix
-    void createEmpty();                            // a new project, opened
+    void createEmpty(const std::string& name = "Untitled");  // a new project, opened
     void createFromMix();                          // the mix plays on, now as a new project
     // The open project or any other. Deleting puts it in the recycle bin; if it was open, its mix
     // stays, unsaved.

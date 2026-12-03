@@ -8,9 +8,15 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sinter::project {
+
+// For finding a project by name: capital letters and spaces at the ends do not count.
+std::string trimmed(std::string_view name);
+bool sameName(std::string_view a, std::string_view b);
+bool nameContains(std::string_view name, std::string_view search);  // an empty search is in every name
 
 class ProjectStore {
 public:

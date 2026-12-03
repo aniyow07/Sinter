@@ -19,6 +19,14 @@ Role stemRole(const SongEntry& song, int stem)
     return i < song.stems.size() ? typeRole(song.stems[i].type) : Role::Texture;
 }
 
+double songFit(const SongEntry& song, const SongEntry& master)
+{
+    analysis::FitPart part = fitPart(song, 0, -1);
+    part.pitched = true;  // the key counts, whatever its first stem is
+    const auto score = analysis::fitScore(part, fitMaster(master), {});
+    return 0.5 * (score.tempo + score.key);
+}
+
 std::vector<Suggestion> suggest(std::span<const SongEntry> songs, const SongEntry& master, std::span<const PartRef> mix,
                                 std::span<const PartRef> exclude, int count, std::optional<Role> role)
 {

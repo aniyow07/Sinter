@@ -267,3 +267,12 @@ TEST_CASE_FIXTURE(Fixture, "pads: songs move to another row")
     CHECK(mix.projectSongs()[0].hash == a);
     CHECK(mix.projectSongs().size() == 2);
 }
+
+TEST_CASE_FIXTURE(Fixture, "pads: a part in an empty slot starts at 100%, not at the last one's volume")
+{
+    const int vocals = press(0, "vocals");
+    mix.setGain(vocals, 0.4f);
+    press(0, "vocals");  // off
+    CHECK(press(1, "vocals") == vocals);
+    CHECK(mix.slot(vocals).gain == 1.0f);
+}
