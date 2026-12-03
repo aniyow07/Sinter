@@ -201,6 +201,22 @@ double Mixer::pendingSectionBeat(int slot) const
     return slot >= 0 && slot < kSlots ? sectionBeats_[static_cast<size_t>(slot)].load() : std::nan("");
 }
 
+double Mixer::sectionProgress(int slot, double masterBeat) const noexcept
+{
+    if (slot < 0 || slot >= kSlots || !active_.load()) return -1.0;
+    const auto& loop = sharedLoops_[static_cast<size_t>(slot)];
+    const double length = loop.length.load(std::memory_order_relaxed);
+    if (!(length > 0.0)) return -1.0;
+    const double at = (masterBeat - loop.start.load(std::memory_order_relaxed)) / length;
+    return at - std::floor(at);
+}
+
+double Mixer::beatsLeft(int slot, double masterBeat) const noexcept
+{
+    const double at = sectionProgress(slot, masterBeat);
+    return at < 0.0 ? -1.0 : (1.0 - at) * sharedLoops_[static_cast<size_t>(slot)].length.load(std::memory_order_relaxed);
+}
+
 void Mixer::setPhraseBars(int bars) noexcept { phraseBars_.store(std::clamp(bars, 1, 16)); }
 
 double Mixer::pendingSwapBeat(int slot) const
@@ -281,6 +297,10 @@ void Mixer::renderAhead()
     for (int s = 0; s < kSlots; ++s) {
         scheduleSection(s, fadeBeats);
         renderSlot(s, fadeBeats);
+        const auto i = static_cast<size_t>(s);
+        const PartRenderer* part = parts_[i].get();
+        if (part) sharedLoops_[i].start.store((loops_[i] ? loops_[i]->start : 0.0) - part->partOffset(), std::memory_order_relaxed);
+        sharedLoops_[i].length.store(!part ? 0.0 : loops_[i] ? loops_[i]->end - loops_[i]->start : wholeLength(*part), std::memory_order_relaxed);
         write(*rings_[static_cast<size_t>(s)]);
     }
     std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
@@ -341,7 +361,7 @@ void Mixer::acceptSwap(SwapRequest request, double fadeBeats)
     pending.part = std::move(request.part);
     pending.spare = std::move(request.spare);
     pending.loop = loop;
-    pending.offset = loop ? loop->start - bar : 0.0;  // a section starts on the bar line
+    pending.offset = loop ? loop->start - bar : wholeOffset(pending.part.get(), bar);  // a section starts on the bar line
     pending.fadeStart = bar - fadeBeats;
     wanted_[i] = {};  // the new part comes with its own section
     swapBeats_[i].store(now ? std::nan("") : bar);
@@ -356,7 +376,7 @@ void Mixer::acceptSection(const SectionRequest& request)
         const double bar = swapBeats_[i].load();
         if (!std::isnan(bar)) {
             pending.loop = request.loop;
-            pending.offset = request.loop ? request.loop->start - bar : 0.0;
+            pending.offset = request.loop ? request.loop->start - bar : wholeOffset(pending.part.get(), bar);
             return;
         }
     }
@@ -364,7 +384,7 @@ void Mixer::acceptSection(const SectionRequest& request)
 }
 
 // Schedules a wanted section change (on the next phrase line; a held one on the next bar) or the loop back to the start of
-// the section being played (on its last bar line), using the slot's spare renderer.
+// the section or song being played (on its last bar line), using the slot's spare renderer.
 void Mixer::scheduleSection(int slot, double fadeBeats)
 {
     const auto i = static_cast<size_t>(slot);
@@ -376,7 +396,7 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
     if (wanted.waiting) {
         if (!part) {
             wanted = {};  // silence has no sections
-        } else if (wanted.loop == loops_[i] && (loops_[i] || part->partOffset() == 0.0)) {
+        } else if (wanted.loop == loops_[i] && (loops_[i] || part->partOffset() == wholeOffset(part, workerBeat_))) {
             wanted = {};  // already playing that
         } else if (!pending.active || (!pending.started && (pending.kind == PendingSwap::Kind::Wrap ||
                                                            (pending.kind == PendingSwap::Kind::Section && wanted.atBar)))) {
@@ -390,7 +410,7 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
                 pending.kind = PendingSwap::Kind::Section;
                 pending.part = std::move(spares_[i]);
                 pending.loop = wanted.loop;
-                pending.offset = wanted.loop ? wanted.loop->start - at : 0.0;
+                pending.offset = wanted.loop ? wanted.loop->start - at : wholeOffset(pending.part.get(), at);
                 pending.fadeStart = at - fadeBeats;
                 sectionBeats_[i].store(at);
             } else {
@@ -399,18 +419,36 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
             wanted = {};
         }
     }
-    if (!pending.active && part && loops_[i] && spares_[i]) {
-        const double wrap = loops_[i]->end - part->partOffset();  // master beat where the section ends
+    if (!pending.active && part && spares_[i]) {
+        const double first = loops_[i] ? loops_[i]->start : 0.0;
+        const double end = loops_[i] ? loops_[i]->end : wholeLength(*part);
+        const double wrap = end - part->partOffset();  // master beat where the section or song ends
         if (wrap - fadeBeats < workerBeat_ + 2.0 * kBlock * beatsPerFrame) {  // the fade starts within 2 blocks
             pending.active = true;
             pending.started = false;
             pending.kind = PendingSwap::Kind::Wrap;
             pending.part = std::move(spares_[i]);
             pending.loop = loops_[i];
-            pending.offset = loops_[i]->start - wrap;
+            pending.offset = first - wrap;
             pending.fadeStart = wrap - fadeBeats;
         }
     }
+}
+
+double Mixer::wholeLength(const PartRenderer& part) const
+{
+    const PartSource& source = part.source();
+    const double bar = static_cast<double>(beatsPerBar_);
+    const double end = source.warp.masterBeat(static_cast<double>(source.channels[0].size()) / source.sampleRate);
+    return std::max(1.0, std::ceil(end / bar - 1e-6)) * bar;
+}
+
+// Where a whole song that repeats from master beat 0 on is at `masterBeat`: its part beat minus the master's.
+double Mixer::wholeOffset(const PartRenderer* part, double masterBeat) const
+{
+    if (!part || masterBeat < 0.0) return 0.0;
+    const double length = wholeLength(*part);
+    return -std::floor(masterBeat / length + 1e-9) * length;
 }
 
 // One block of a slot into workLeft_/workRight_, crossfading to a pending swap.

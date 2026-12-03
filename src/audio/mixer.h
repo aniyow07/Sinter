@@ -26,6 +26,7 @@
 // starts again at the section's first bar and takes over with the same crossfade. setSection()
 // moves a slot to another section (or back to the whole song) at the next phrase line (every
 // 4 or 8 bars of the master grid), the same way.
+// A whole song starts again the same way, at the bar line after its last sound.
 //
 // Held changes: while holdChanges(true), swaps, removals and section changes wait. After
 // holdChanges(false) the worker takes them all in one pass, so they land on the same bar line
@@ -110,7 +111,7 @@ public:
     // Master beat where a requested swap of `slot` lands; NaN if none is pending.
     double pendingSwapBeat(int slot) const;
     // While playing: the slot's part plays `loop` (a section of its song, over and over), or the
-    // whole song again (nullopt: the song where it would be had it played from the start), from
+    // whole song again (nullopt: the song where it would be had it played, over and over, from the start), from
     // the next phrase line. False if not playing or too many changes are waiting.
     bool setSection(int slot, std::optional<PartSource::SectionLoop> loop);
     // Master beat where a requested section change of `slot` lands; NaN if none is pending.
@@ -122,6 +123,11 @@ public:
     // Phrase length for section changes: 4 or 8 bars (others are clamped to 1..16).
     void setPhraseBars(int bars) noexcept;
     int phraseBars() const noexcept { return phraseBars_.load(); }
+    // How far slot's part is through the section or song it repeats at a master beat, 0 to 1; negative: it
+    // plays nothing. For the screen: it may be a block early around a change.
+    double sectionProgress(int slot, double masterBeat) const noexcept;
+    // Beats until it starts again; -1 if the slot plays nothing.
+    double beatsLeft(int slot, double masterBeat) const noexcept;
     Status status();             // resets the peak and limiter readings
     // Records what the mixer plays (the limited mix without clicks, optionally each slot).
     Recorder& recorder() noexcept { return recorder_; }
@@ -193,6 +199,8 @@ private:
     void acceptSwap(SwapRequest request, double fadeBeats);
     void acceptSection(const SectionRequest& request);
     void scheduleSection(int slot, double fadeBeats);
+    double wholeLength(const PartRenderer& part) const;  // beats, whole bars
+    double wholeOffset(const PartRenderer* part, double masterBeat) const;
     void renderSlot(int slot, double fadeBeats);
     float trimTarget(const PartRenderer* part) const noexcept;
 
@@ -209,6 +217,11 @@ private:
     SpscQueue<SectionRequest, 32> sectionRequests_;
     std::array<std::atomic<double>, kSlots> swapBeats_{};     // worker -> main: pending swap bars
     std::array<std::atomic<double>, kSlots> sectionBeats_{};  // worker -> main: pending section changes
+    struct SharedLoop {  // worker -> main: the section or song a slot repeats, in master beats; length 0: none
+        std::atomic<double> start{0.0};
+        std::atomic<double> length{0.0};
+    };
+    std::array<SharedLoop, kSlots> sharedLoops_;
     std::atomic<int> phraseBars_{4};
     std::atomic<bool> holdChanges_{false};  // main -> worker
     std::atomic<int> heldCount_{0};         // worker -> main

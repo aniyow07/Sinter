@@ -489,3 +489,51 @@ TEST_CASE("mixer: a section picked during a hold replaces one waiting for its ph
     CHECK(before == 16.0);  // the phrase line
     CHECK(after == 4.0);    // the next bar
 }
+
+TEST_CASE("mixer: a whole song starts again on the bar line after its end, without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(220.0, 0.2, 3.9));  // 7.8 beats: starts again at beat 8, 4 s in
+    setup.masterBpm = 120.0;
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 11.0);  // 2 s of count-in, then 9 s: two ends
+    CHECK(mixer.beatsLeft(0, 17.0) == doctest::Approx(7.0));  // of 8, whichever round
+    CHECK(mixer.sectionProgress(0, 22.0) == doctest::Approx(0.75));
+    CHECK(mixer.beatsLeft(1, 17.0) == -1.0);
+    mixer.stop();
+    auto level = [&](double seconds) {
+        double sum = 0.0;
+        const auto at = static_cast<size_t>((2.0 + seconds) * kRate);
+        for (size_t i = at; i < at + 9600; ++i) sum += static_cast<double>(left[i]) * left[i];
+        return std::sqrt(sum / 9600.0);
+    };
+    const double normal = level(1.0);
+    CHECK(normal > 0.05);
+    CHECK(level(5.0) == doctest::Approx(normal).epsilon(0.1));
+    CHECK(level(8.5) == doctest::Approx(normal).epsilon(0.1));
+    CHECK(level(4.2) == doctest::Approx(normal).epsilon(0.1));
+}
+
+TEST_CASE("mixer: a whole song put in after its own length joins in the middle of a round")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(std::vector<float>(static_cast<size_t>(kRate * 20), 0.0f));
+    setup.masterBpm = 120.0;
+    mixer.start(std::move(setup));
+    bool asked = false;
+    const auto left = play(mixer, 9.0, [&](size_t frames) {
+        if (asked || frames < static_cast<size_t>(6.5 * kRate)) return;
+        mixer.swap(1, part(sine(220.0, 0.2, 4.0)));
+        asked = true;
+    });
+    mixer.stop();
+    double peak = 0.0;
+    for (size_t i = static_cast<size_t>(8.6 * kRate); i < left.size(); ++i) peak = std::max<double>(peak, std::abs(left[i]));
+    CHECK(peak > 0.05);  // without the round it would be silent: past its end
+}
