@@ -20,9 +20,10 @@ public:
         svf_.reset();
         glide_.restart();
     }
+    bool usesAmount() const noexcept override { return true; }  // how far it glides
     Stereo process(Stereo in, const EffectTime& t) noexcept override
     {
-        return svf_.process(in, glide_.next(kFromHz, kToHz, kBeats, t.framesPerBeat), kType);
+        return svf_.process(in, glide_.next(kFromHz, kFromHz * std::pow(kToHz / kFromHz, static_cast<double>(t.amount)), kBeats, t.framesPerBeat), kType);
     }
 
 private:

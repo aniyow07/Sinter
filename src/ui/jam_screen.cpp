@@ -88,7 +88,7 @@ std::string sectionTitle(const library::SongEntry& song, int section)
 
 JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
 {
-    auto& [mix, projects, mixer, settings, heard, held, levels, notice] = c;
+    auto& [mix, projects, mixer, settings, heard, effects, held, levels, notice] = c;
     Action action = Action::None;
     if (chosen_ >= 0 && !mix.song(mix.slot(chosen_).ticket)) chosen_ = -1;
     for (int s = 0; chosen_ < 0 && s < Mixer::kSlots; ++s)
@@ -107,7 +107,8 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     } else {
         drawFaders(hw, c);
         hw.text({kSide, 420.0f, kSideWidth, 28.0f}, "Effects", TextKind::Plain, 22.0f, hw.theme().text);
-        held_ = drawEffectKeys(hw, {kSide, 452.0f, kSideWidth, 168.0f}, 3, 17.0f, c.held);
+        held_ = drawEffectKeys(hw, {kSide, 452.0f, kSideWidth, 168.0f}, 3, 17.0f, c.held, c.effects);
+        drawEffectControls(hw, {kSide, 630.0f, kSideWidth, 60.0f}, c.effects);
     }
     drawScenes(hw, c);
     drawSections(hw, c);
@@ -228,6 +229,7 @@ void JamScreen::useShortcuts(const Context& c)
     if (pressed(ImGuiKey_M)) toggleMute(mix);
     if (pressed(ImGuiKey_S)) toggleSolo(mix);
     if (pressed(ImGuiKey_R)) toggleRecord(c);
+    if (pressed(ImGuiKey_Tab)) c.effects.page = (c.effects.page + 1) % EffectControls::kPages;
 }
 
 void JamScreen::togglePlay(const Context& c)
@@ -278,7 +280,7 @@ void JamScreen::drawReorder(Hardware& hw, session::MixSession& mix)
 
 void JamScreen::drawScreen(Hardware& hw, const Context& c) const
 {
-    auto& [mix, projects, mixer, settings, heard, held, levels, notice] = c;
+    auto& [mix, projects, mixer, settings, heard, effects, held, levels, notice] = c;
     const Box b = Hardware::kHeaderScreen;
     std::string part = "Press a pad";
     if (const auto* song = chosen_ >= 0 ? mix.song(mix.slot(chosen_).ticket) : nullptr) {

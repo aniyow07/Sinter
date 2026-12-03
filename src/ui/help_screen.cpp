@@ -49,12 +49,12 @@ bool HelpScreen::draw(Hardware& hw)
         line(52.0f, y, 150.0f, l.keys, l.does, 540.0f);
         y += 38.0f;
     }
-    hw.text({640.0f, 136.0f, 588.0f, 34.0f}, "Effects: hold a key, or several", TextKind::Plain, 24.0f, t.text);
+    hw.text({640.0f, 136.0f, 588.0f, 34.0f}, "Effects: Tab for the other 8", TextKind::Plain, 24.0f, t.text);
     y = 184.0f;
     int key = 0;
     for (const auto& effect : dsp::HoldEffects::kEffects) {
-        line(640.0f, y, 150.0f, std::to_string(++key) + " " + effect.name, effect.help, 588.0f);
-        y += 38.0f;
+        line(640.0f, y, 150.0f, std::to_string(key++ % 8 + 1) + " " + effect.name, effect.help, 588.0f);
+        y += 34.0f;
     }
     return back || ImGui::IsKeyPressed(ImGuiKey_Escape);
 }

@@ -1,11 +1,18 @@
 #include "dsp/hold_effects.h"
 
+#include "dsp/effects/backspin.h"
 #include "dsp/effects/crush.h"
 #include "dsp/effects/echo.h"
+#include "dsp/effects/echo_throw.h"
 #include "dsp/effects/filters.h"
+#include "dsp/effects/flanger.h"
+#include "dsp/effects/freeze.h"
 #include "dsp/effects/gate.h"
+#include "dsp/effects/phaser.h"
+#include "dsp/effects/ping_pong.h"
 #include "dsp/effects/reverb.h"
 #include "dsp/effects/reverse.h"
+#include "dsp/effects/slicer.h"
 #include "dsp/effects/stutter.h"
 #include "dsp/effects/tape_stop.h"
 
@@ -17,13 +24,20 @@ namespace sinter::dsp {
 HoldEffects::HoldEffects()
     : chain_{{
           {Kind::Stutter, std::make_unique<Stutter>(), {}},
+          {Kind::Slicer, std::make_unique<Slicer>(), {}},
           {Kind::Reverse, std::make_unique<Reverse>(), {}},
+          {Kind::Backspin, std::make_unique<Backspin>(), {}},
           {Kind::TapeStop, std::make_unique<TapeStop>(), {}},
           {Kind::Crush, std::make_unique<Crush>(), {}},
           {Kind::Filter, std::make_unique<Filter>(), {}},
           {Kind::BassCut, std::make_unique<BassCut>(), {}},
+          {Kind::Phaser, std::make_unique<Phaser>(), {}},
+          {Kind::Flanger, std::make_unique<Flanger>(), {}},
           {Kind::Gate, std::make_unique<Gate>(), {}},
+          {Kind::EchoThrow, std::make_unique<EchoThrow>(), {}},
           {Kind::Echo, std::make_unique<Echo>(), {}},
+          {Kind::PingPong, std::make_unique<PingPong>(), {}},
+          {Kind::Freeze, std::make_unique<Freeze>(), {}},
           {Kind::Reverb, std::make_unique<Reverb>(), {}},
       }}
 {
@@ -49,6 +63,12 @@ void HoldEffects::reset() noexcept
     tails_.reset(1.0f);
 }
 
+void HoldEffects::setAmount(Kind kind, float amount) noexcept
+{
+    for (auto& s : chain_)
+        if (s.kind == kind) s.amount = std::clamp(amount, 0.0f, 1.0f);
+}
+
 bool HoldEffects::active() const noexcept
 {
     return std::any_of(chain_.begin(), chain_.end(), [&](const Stage& s) {
@@ -61,9 +81,11 @@ void HoldEffects::process(float* left, float* right, int frames, Held held, Effe
 {
     for (auto& s : chain_) {
         const bool want = (held & bit(s.kind)) != 0;
+        time.amount = s.amount;
         if (want && !s.held) s.effect->press(time);
+        if (!want && s.held) s.effect->release();
         s.held = want;
-        s.wet.setTarget(want ? 1.0f : 0.0f);
+        s.wet.setTarget(!want ? 0.0f : s.effect->usesAmount() ? 1.0f : s.amount);
     }
     tails_.setTarget(tails ? 1.0f : 0.0f);
 
@@ -77,6 +99,7 @@ void HoldEffects::process(float* left, float* right, int frames, Held held, Effe
             const bool off = s.wet.isSettled() && s.wet.current() == 0.0f;
             if (off && !s.effect->ringing()) continue;
             const float w = s.wet.next();
+            time.amount = s.amount;
             if (s.effect->hasTail()) {
                 const Stereo add = s.effect->process({w * mix.l, w * mix.r}, time);
                 mix.l += tailGain * add.l;

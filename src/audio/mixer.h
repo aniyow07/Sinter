@@ -101,7 +101,8 @@ public:
     // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
     // ones held now, 0 on release. See dsp/hold_effects.h.
     void setHoldEffects(dsp::HoldEffects::Held held) noexcept;
-    void setStutterBeats(double beats) noexcept;  // stutter slice: 0.125 or 0.25 beat (clamped 1/32..1)
+    void setEffectAmount(dsp::HoldEffects::Kind kind, float amount) noexcept;  // 0 to 1
+    void setStutterBeats(double beats) noexcept;  // stutter slice (clamped 1/32..1)
     // Loudness matching on (each part's matchGain) or off (raw). Ramped; heard after the
     // ~100 ms the worker renders ahead.
     void setMatched(bool on) noexcept;
@@ -236,6 +237,7 @@ private:
     std::array<std::atomic<std::uint32_t>, kSlots> turns_{};  // bars, index and count, 8 bits each
     std::atomic<float> masterGain_{1.0f};
     std::atomic<dsp::HoldEffects::Held> holdEffects_{0};
+    std::array<std::atomic<float>, dsp::HoldEffects::kCount> effectAmounts_{};
     std::atomic<double> stutterBeats_{0.125};
     std::atomic<bool> matched_{true};
     std::atomic<float> peak_{0.0f};         // audio -> main, reset by status()

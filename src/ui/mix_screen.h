@@ -19,6 +19,7 @@ public:
         Mixer& mixer;
         Exporter& exporter;
         const session::AppSettings& settings;  // the file format
+        EffectControls& effects;
         dsp::HoldEffects::Held held;  // playing now
     };
     Action draw(Hardware& hw, const Context& c);

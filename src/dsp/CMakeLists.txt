@@ -4,16 +4,23 @@
 add_library(sinter_dsp STATIC
   beat_warp.cpp
   beat_warp.h
+  effects/backspin.h
   effects/crush.h
   effects/echo.h
+  effects/echo_throw.h
   effects/effect.h
   effects/filters.h
+  effects/flanger.h
+  effects/freeze.h
   effects/gate.h
   effects/history.h
+  effects/phaser.h
+  effects/ping_pong.h
   effects/reverb.cpp
   effects/reverb.h
   effects/reverse.h
   effects/slice_loop.h
+  effects/slicer.h
   effects/stutter.h
   effects/svf.h
   effects/tape_stop.h

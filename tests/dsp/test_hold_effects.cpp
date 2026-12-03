@@ -233,3 +233,106 @@ TEST_CASE("hold effects: several at once, and a stop fades the tails out")
     CHECK_FALSE(fx.active());
     CHECK(left[kFade + 1] == 0.0f);
 }
+
+TEST_CASE("hold effects: the new replacing effects give the live signal back exactly, without a click")
+{
+    const auto in = sine(220.0, 0.4, 144000);
+    constexpr size_t kPress = 48000, kRelease = 96000;
+    for (const Kind k : {Kind::Backspin, Kind::Slicer, Kind::Flanger, Kind::Phaser}) {
+        const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(k) : 0u; });
+        CAPTURE(static_cast<int>(k));
+        for (size_t f = 0; f < kPress; ++f) REQUIRE(out[f] == in[f]);
+        for (size_t f = kRelease + kFade; f < in.size(); ++f) REQUIRE(out[f] == in[f]);
+        double change = 0.0;
+        for (size_t f = kPress + kFade; f < kRelease; ++f) {
+            REQUIRE(std::abs(out[f]) < 2.0f);
+            change = std::max<double>(change, std::abs(out[f] - in[f]));
+        }
+        CHECK(change > 0.05);
+        CHECK(maxStep(out, 0, out.size()) < 4.0f * maxStep(in, 0, in.size()));  // backspin plays 3x as fast
+    }
+}
+
+TEST_CASE("hold effects: the slicer plays earlier half beats on the grid")
+{
+    std::vector<float> in(144000);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<float>(i) * 5e-6f;
+    const auto out = run(in, [](size_t f) { return f >= 48000 ? HoldEffects::bit(Kind::Slicer) : 0u; });
+    constexpr size_t kStep = 12000;  // half a beat
+    const size_t backs[] = {0, 1, 2, 2, 0, 1, 3, 2};
+    for (size_t step = 5; step < 12; ++step) {
+        const size_t f = step * kStep + kStep / 2;
+        CHECK(out[f] == doctest::Approx(in[f - backs[step % 8] * kStep]).epsilon(1e-3));
+    }
+}
+
+TEST_CASE("hold effects: a throw echoes only what came before the press, then ends by itself")
+{
+    std::vector<float> in(20 * 48000, 0.0f);
+    for (size_t i = 0; i < 2400; ++i) in[24000 + i] = static_cast<float>(0.5 * std::sin(0.03 * static_cast<double>(i)));
+    const auto out = run(in, [](size_t f) { return f >= 30000 && f < 33600 ? HoldEffects::bit(Kind::EchoThrow) : 0u; });
+    CHECK(rms(out, 30000 + 6000, 30000 + 8400) > 0.08);   // 12000 frames after it was played
+    CHECK(rms(out, 42000 + 6000, 42000 + 8400) > 0.05);   // again, after the release
+    for (size_t f = 12 * 48000; f < in.size(); ++f) REQUIRE(out[f] == 0.0f);
+}
+
+TEST_CASE("hold effects: ping-pong echoes on the left, then on the right")
+{
+    HoldEffects fx;
+    fx.prepare(kRate);
+    std::vector<float> l(96000, 0.0f), r;
+    for (size_t i = 0; i < 2400; ++i) l[i] = static_cast<float>(0.5 * std::sin(0.03 * static_cast<double>(i)));
+    r = l;
+    for (size_t at = 0; at < l.size(); at += kBlock)
+        fx.process(l.data() + at, r.data() + at, kBlock, at < 4800 ? HoldEffects::bit(Kind::PingPong) : 0u,
+                   EffectTime{kFramesPerBeat, static_cast<double>(at) / kFramesPerBeat, 0.125});
+    CHECK(rms(l, 12000, 14400) > 0.1);
+    CHECK(rms(r, 12000, 14400) < 1e-3);
+    CHECK(rms(r, 24000, 26400) > 0.05);
+    CHECK(rms(l, 24000, 26400) < 1e-3);
+}
+
+TEST_CASE("hold effects: freeze holds the moment while held, then fades out within a second")
+{
+    auto in = sine(440.0, 0.4, 5 * 48000);
+    std::fill(in.begin() + 48000, in.end(), 0.0f);
+    const auto out = run(in, [](size_t f) { return f >= 47520 && f < 2 * 48000 + 24000 ? HoldEffects::bit(Kind::Freeze) : 0u; }, 0.125, true);
+    CHECK(rms(out, 60000, 110000) > 0.03);
+    for (size_t f = 4 * 48000; f < out.size(); ++f) REQUIRE(out[f] == 0.0f);
+    for (const float x : out) REQUIRE(std::abs(x) < 1.5f);
+}
+
+TEST_CASE("hold effects: the roll length changes while stutter is held")
+{
+    std::vector<float> in(96000);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<float>(i) * 1e-5f;
+    HoldEffects fx;
+    fx.prepare(kRate);
+    std::vector<float> l = in, r = in;
+    for (size_t at = 0; at < l.size(); at += kBlock)
+        fx.process(l.data() + at, r.data() + at, kBlock, at >= 48000 ? HoldEffects::bit(Kind::Stutter) : 0u,
+                   EffectTime{kFramesPerBeat, static_cast<double>(at) / kFramesPerBeat, at < 72000 ? 0.5 : 0.125});
+    CHECK(l[48000 + 6000] == doctest::Approx(in[36000 + 6000]).epsilon(1e-5));   // half a beat
+    CHECK(l[48000 + 12000 + 6000] == doctest::Approx(in[36000 + 6000]).epsilon(1e-5));
+    CHECK(l[84000 + 1500] == doctest::Approx(in[45000 + 1500]).epsilon(1e-4));   // 1/8 beat, the end of it
+}
+
+TEST_CASE("hold effects: the amount scales an effect, and none leaves the music as it is")
+{
+    const auto in = sine(5000.0, 0.5, 48000);
+    const auto level = [&](float amount, Kind kind) {
+        HoldEffects fx;
+        fx.prepare(kRate);
+        fx.setAmount(kind, amount);
+        std::vector<float> l = in, r = in;
+        for (size_t at = 0; at < l.size(); at += kBlock)
+            fx.process(l.data() + at, r.data() + at, kBlock, HoldEffects::bit(kind), EffectTime{6000.0, static_cast<double>(at) / 6000.0, 0.125});
+        return rms(l, 24000, 48000);
+    };
+    CHECK(level(0.0f, Kind::BassCut) > 0.95 * rms(in, 24000, 48000));
+    CHECK(level(0.0f, Kind::Filter) > 0.8 * rms(in, 24000, 48000));
+    CHECK(level(1.0f, Kind::Filter) < 0.05 * rms(in, 24000, 48000));
+    CHECK(level(0.0f, Kind::Gate) == doctest::Approx(rms(in, 24000, 48000)));
+    CHECK(level(0.5f, Kind::Gate) < level(0.0f, Kind::Gate));
+    CHECK(level(1.0f, Kind::Gate) < level(0.5f, Kind::Gate));
+}

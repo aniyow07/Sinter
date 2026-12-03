@@ -33,6 +33,7 @@ public:
         Mixer& mixer;  // records
         const session::AppSettings& settings;  // how to record
         Heard heard;
+        EffectControls& effects;
         dsp::HoldEffects::Held held;  // the effects playing now
         std::span<const float> levels;  // each slot's, falling slowly
         Notice& notice;

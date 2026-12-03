@@ -24,15 +24,15 @@ namespace sinter::dsp {
 
 class HoldEffects {
 public:
-    enum class Kind { Stutter, Filter, TapeStop, Echo, Reverb, BassCut, Reverse, Gate, Crush };
+    enum class Kind { Stutter, Filter, TapeStop, Echo, Reverb, BassCut, Reverse, Gate, Crush, EchoThrow, PingPong, Freeze, Backspin, Slicer, Flanger, Phaser };
     struct Info {
         Kind kind;
         const char* name;
         const char* help;
     };
     // In key order: the first is key 1.
-    static constexpr std::array<Info, 9> kEffects{{
-        {Kind::Stutter, "Stutter", "Repeats the last 1/8 beat (with Shift: 1/4)"},
+    static constexpr std::array<Info, 16> kEffects{{
+        {Kind::Stutter, "Stutter", "Repeats the last moment; Roll sets how long"},
         {Kind::Filter, "Filter", "Closes down to the lows over 2 beats"},
         {Kind::TapeStop, "Tape stop", "Slows to a stop over 1 beat"},
         {Kind::Echo, "Echo", "Repeats every 3/4 beat, fading out"},
@@ -41,6 +41,13 @@ public:
         {Kind::Reverse, "Reverse", "Plays the last beat backwards"},
         {Kind::Gate, "Gate", "Chops the sound 4 times a beat"},
         {Kind::Crush, "Crush", "Crunchy, lo-fi sound"},
+        {Kind::EchoThrow, "Throw", "Only the last half beat echoes on, over the music"},
+        {Kind::PingPong, "Ping-pong", "Echoes that jump from side to side"},
+        {Kind::Freeze, "Freeze", "Holds this moment as an endless wash"},
+        {Kind::Backspin, "Backspin", "Pulls the record back, to a stop"},
+        {Kind::Slicer, "Slicer", "Plays the half beats in another order"},
+        {Kind::Flanger, "Flanger", "A jet plane sweep"},
+        {Kind::Phaser, "Phaser", "A soft, swirling sweep"},
     }};
     static constexpr int kCount = static_cast<int>(kEffects.size());
     static constexpr double kFadeSeconds = 0.010;  // press and release
@@ -58,6 +65,9 @@ public:
     // out over 10 ms.
     void process(float* left, float* right, int frames, Held held, EffectTime time, bool tails = true) noexcept;
 
+    // Audio thread: how much of an effect, 0 to 1 (1 until told otherwise).
+    void setAmount(Kind kind, float amount) noexcept;
+
     bool active() const noexcept;  // something is held, fading out or ringing
 
 private:
@@ -66,6 +76,7 @@ private:
         std::unique_ptr<Effect> effect;
         LinearRamp wet;
         bool held = false;
+        float amount = 1.0f;
     };
     std::array<Stage, kEffects.size()> chain_;
     LinearRamp tails_;

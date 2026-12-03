@@ -272,7 +272,7 @@ int main(int, char**)
                 using Action = sinter::ui::JamScreen::Action;
                 const auto& heard = panel.visualInput();
                 const Action action = jamScreen.draw(
-                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.heldEffects(), panel.slotLevels(), notice});
+                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.effectControls(), panel.heldEffects(), panel.slotLevels(), notice});
                 if (action == Action::Projects) {
                     screen = Screen::Start;
                     startScreen.show();
@@ -305,7 +305,7 @@ int main(int, char**)
                 if (helpScreen.draw(hw)) screen = Screen::Jam;
             } else if (screen == Screen::Mix) {
                 using Action = sinter::ui::MixScreen::Action;
-                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.heldEffects()});
+                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.effectControls(), panel.heldEffects()});
                 if (action == Action::Back) screen = Screen::Jam;
                 if (action == Action::Visuals) screen = Screen::Visuals;
             } else if (settingsScreen.draw(hw, settings)) {

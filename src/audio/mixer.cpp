@@ -53,6 +53,7 @@ Mixer::Mixer()
 {
     for (auto& ring : rings_) ring = std::make_unique<AudioRing>(1 << 15);  // 0.68 s at 48 kHz
     for (auto& g : gains_) g.store(1.0f);
+    for (auto& a : effectAmounts_) a.store(1.0f);
     for (auto& m : mutes_) m.store(false);
     for (auto* v : {&workLeft_, &workRight_, &swapLeft_, &swapRight_}) v->resize(kBlock);
     for (auto& b : swapBeats_) b.store(std::nan(""));
@@ -173,6 +174,11 @@ void Mixer::setClicks(bool on) noexcept { mutes_[kClickRing].store(!on); }
 void Mixer::setMasterGain(float gain) noexcept { masterGain_.store(std::max(0.0f, gain)); }
 
 void Mixer::setHoldEffects(dsp::HoldEffects::Held held) noexcept { holdEffects_.store(held); }
+
+void Mixer::setEffectAmount(dsp::HoldEffects::Kind kind, float amount) noexcept
+{
+    effectAmounts_[static_cast<size_t>(kind)].store(std::clamp(amount, 0.0f, 1.0f));
+}
 
 void Mixer::setStutterBeats(double beats) noexcept { stutterBeats_.store(std::clamp(beats, 1.0 / 32.0, 1.0)); }
 
@@ -658,6 +664,8 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     time.framesPerBeat = bpf > 0.0 ? 1.0 / bpf : deviceRate_.load(std::memory_order_relaxed);
     time.beat = firstBeat;
     time.stutterBeats = stutterBeats_.load(std::memory_order_relaxed);
+    for (size_t k = 0; k < effectAmounts_.size(); ++k)
+        effects_.setAmount(static_cast<dsp::HoldEffects::Kind>(k), effectAmounts_[k].load(std::memory_order_relaxed));
     effects_.process(busLeft_.data(), busRight_.data(), frames, held, time, active);  // always: it keeps the past for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};
     lowCut_.process(bus, 2, frames);

@@ -983,25 +983,32 @@ void DevPanel::updateHoldKeys()
     using Effects = dsp::HoldEffects;
     const ImGuiIO& io = ImGui::GetIO();
     const bool keys = holdKeys_ && !io.WantTextInput && !io.KeyCtrl;
-    Effects::Held held = screenHold_;
-    for (int k = 0; k < Effects::kCount; ++k) {
-        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + k);
-        const Effects::Held bit = Effects::bit(Effects::kEffects[static_cast<size_t>(k)].kind);
-        if (keys && ImGui::IsKeyPressed(key, false)) pressed_ |= bit;
+    constexpr int kPerPage = ui::EffectControls::kPerPage;
+    for (int i = 0; i < Effects::kCount; ++i) {
+        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + i % kPerPage);
+        const Effects::Held bit = Effects::bit(Effects::kEffects[static_cast<size_t>(i)].kind);
+        if (keys && i / kPerPage == effects_.page && ImGui::IsKeyPressed(key, false)) {
+            pressed_ |= bit;
+            effects_.chosen = i;
+        }
         if (!ImGui::IsKeyDown(key) || !holdKeys_ || io.WantTextInput) pressed_ &= ~bit;
     }
-    held |= pressed_;
-    if (!mixer_.playing()) held = pressed_ = 0;
-    const Effects::Held stutter = Effects::bit(Effects::Kind::Stutter);
-    if ((held & stutter) != 0) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
+    const Effects::Held down = pressed_ | screenHold_;
+    if (effects_.latch) latched_ ^= down & ~before_;  // a new press turns it on or off
+    else latched_ = 0;
+    before_ = down;
+    Effects::Held held = effects_.latch ? latched_ : down;
+    if (!mixer_.playing()) held = pressed_ = latched_ = 0;
+    mixer_.setStutterBeats(io.KeyShift ? std::min(1.0, effects_.rollBeats * 2.0) : effects_.rollBeats);
+    for (size_t k = 0; k < effects_.amounts.size(); ++k) mixer_.setEffectAmount(static_cast<Effects::Kind>(k), effects_.amounts[k]);
     held_ = held;
     mixer_.setHoldEffects(held);
-    mix_.setHold(held != 0);  // picks made during a hold land together after it
+    mix_.setHold(held != 0 && !effects_.latch);  // picks made during a hold land together after it
 }
 
 void DevPanel::releaseHold()
 {
-    held_ = screenHold_ = pressed_ = 0;
+    held_ = screenHold_ = pressed_ = latched_ = before_ = 0;
     mixer_.setHoldEffects(0);
     mix_.setHold(false);
 }
@@ -1012,10 +1019,10 @@ void DevPanel::drawHoldEffects()
     ImGui::TextDisabled("Hold:");
     for (int k = 0; k < dsp::HoldEffects::kCount; ++k) {
         const auto& effect = dsp::HoldEffects::kEffects[static_cast<size_t>(k)];
-        if (k != 5) ImGui::SameLine();  // two lines
+        if (k % 6 != 5) ImGui::SameLine();
         const bool on = (held_ & dsp::HoldEffects::bit(effect.kind)) != 0;
-        if (on) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "[%d %s]", k + 1, effect.name);
-        else ImGui::TextDisabled(" %d %s ", k + 1, effect.name);
+        if (on) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "[%d %s]", k % 8 + 1, effect.name);
+        else ImGui::TextDisabled(" %d %s ", k % 8 + 1, effect.name);
         ImGui::SetItemTooltip("%s", effect.help);
     }
     ImGui::SameLine();

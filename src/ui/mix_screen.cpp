@@ -36,8 +36,9 @@ MixScreen::Action MixScreen::draw(Hardware& hw, const Context& c)
 
     drawExport(hw, c);
 
-    hw.text({kLeft, 312.0f, kWide, 34.0f}, "Hold for an effect, or several together with keys 1 to 9", TextKind::Plain, 24.0f, t.text);
-    held_ = drawEffectKeys(hw, {kLeft, 356.0f, kWide, 218.0f}, 3, 22.0f, c.held);
+    hw.text({kLeft, 312.0f, kWide, 34.0f}, "Effects: hold one, or several together with keys 1 to 8", TextKind::Plain, 24.0f, t.text);
+    held_ = drawEffectKeys(hw, {kLeft, 356.0f, kWide - 260.0f, 218.0f}, 3, 20.0f, c.held, c.effects);
+    drawEffectControls(hw, {Hardware::kRight - 244.0f, 356.0f, 244.0f, 100.0f}, c.effects);
 
     hw.text({kLeft, 606.0f, kWide, 34.0f}, "How it plays", TextKind::Plain, 24.0f, t.text);
     const float half = (kWide - 16.0f) * 0.5f;

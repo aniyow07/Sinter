@@ -9,6 +9,7 @@
 #include "library/library.h"
 #include "session/mix_session.h"
 #include "session/project_session.h"
+#include "ui/effect_keys.h"
 #include "ui/library_map.h"
 #include "ui/visual_state.h"
 
@@ -46,7 +47,7 @@ public:
     library::Library& library() noexcept { return library_; }
     Exporter& exporter() noexcept { return exporter_; }
     void chooseImports() { openImportDialog(); }
-    void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1 to 9; off where numbers are typed
+    void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1 to 8; off where numbers are typed
     void setHeldOnScreen(dsp::HoldEffects::Held held) noexcept { screenHold_ = held; }  // each frame
     dsp::HoldEffects::Held heldEffects() const noexcept { return held_; }  // keys and screen
     const std::array<float, Mixer::kSlots>& slotLevels() const noexcept { return slotMeters_; }
@@ -55,6 +56,7 @@ public:
     float soundDelay() const noexcept { return syncCalibrationMs_; }
     session::MixSession& mix() noexcept { return mix_; }
     session::ProjectSession& projects() noexcept { return projects_; }
+    ui::EffectControls& effectControls() noexcept { return effects_; }
     void releaseHold();  // nothing is held any more (the window was minimized)
     void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 
@@ -71,7 +73,7 @@ private:
     void drawExport(bool ready);
     void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
     void drawSync();    // the heard beat flashing, slot levels, latency calibration
-    void updateHoldKeys();  // once per frame: keys 1 to 9 held -> Mixer::setHoldEffects
+    void updateHoldKeys();  // once per frame: keys 1 to 8 held -> Mixer::setHoldEffects
     void drawHoldEffects();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
@@ -111,6 +113,9 @@ private:
     dsp::HoldEffects::Held held_ = 0;        // what the mixer was told
     dsp::HoldEffects::Held screenHold_ = 0;  // held with the mouse
     dsp::HoldEffects::Held pressed_ = 0;     // pressed while playing: only those count while down
+    dsp::HoldEffects::Held latched_ = 0;     // turned on with Latch
+    dsp::HoldEffects::Held before_ = 0;      // pressed (keys and mouse) in the last frame
+    ui::EffectControls effects_;
     bool holdKeys_ = true;
     std::string visualsStatus_;
 
