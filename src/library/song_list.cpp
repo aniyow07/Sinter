@@ -2,6 +2,7 @@
 
 #include "analysis/beat_tracker.h"
 #include "analysis/key_detector.h"
+#include "library/suggestions.h"
 
 #include <algorithm>
 #include <chrono>
@@ -94,6 +95,12 @@ Place place(const ListedSong& s, SongSort sort, long long today)
         return {position, static_cast<double>(s.key % 2),
                 analysis::keyName(major * 2) + " and " + analysis::keyName((major + 9) % 12 * 2 + 1)};
     }
+    case SongSort::Match:
+        if (s.main) return {0, 0.0, "Main song"};
+        if (s.fit < 0.0) return {4, 0.0, "Match not known"};
+        if (s.fit >= kFitsWell) return {1, -s.fit, "Fits well"};
+        if (s.fit >= kFitsOkay) return {2, -s.fit, "Okay"};
+        return {3, -s.fit, "Hard to fit"};
     }
     return {};
 }
@@ -108,6 +115,14 @@ ListedSong listed(const SongEntry& song)
     if (song.beats) s.bpm = analysis::medianBpm(song.beats->beats);
     if (song.key) s.key = song.key->key;
     s.working = song.state != SongEntry::State::Ready;
+    return s;
+}
+
+ListedSong listed(const SongEntry& song, const SongEntry* lead)
+{
+    ListedSong s = listed(song);
+    s.main = lead && &song == lead;
+    if (lead && !s.main && mixable(*lead) && mixable(song)) s.fit = songFit(song, *lead);
     return s;
 }
 

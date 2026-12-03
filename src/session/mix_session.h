@@ -69,6 +69,8 @@ public:
 
     // --- choices ---
     const library::SongEntry* master() const { return song(masterTicket_); }
+    // The song the mix follows, or will: the first one chosen that is in the library.
+    const library::SongEntry* lead() const;
     std::int64_t masterTicket() const { return masterTicket_; }
     void setMaster(std::int64_t ticket) { masterTicket_ = ticket; }  // while stopped
     const std::array<Slot, Mixer::kSlots>& slots() const { return slots_; }

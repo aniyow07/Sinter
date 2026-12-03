@@ -85,6 +85,14 @@ const library::SongEntry* MixSession::songByHash(const std::string& hash) const
     return nullptr;
 }
 
+const library::SongEntry* MixSession::lead() const
+{
+    const library::SongEntry* found = master();
+    for (const auto& s : projectSongs_)
+        if (!found) found = songByHash(s.hash);
+    return found;
+}
+
 bool MixSession::inProject(const std::string& hash) const
 {
     return std::any_of(projectSongs_.begin(), projectSongs_.end(), [&](const auto& s) { return s.hash == hash; });

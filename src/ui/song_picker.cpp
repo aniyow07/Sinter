@@ -1,7 +1,6 @@
 #include "ui/song_picker.h"
 
 #include "analysis/key_detector.h"
-#include "library/suggestions.h"
 
 #include <cstdio>
 #include <utility>
@@ -11,7 +10,6 @@ namespace sinter::ui {
 
 namespace {
 
-constexpr Rgb kGood = 0x46c45a, kFair = 0xf0b429, kPoor = 0xe5452f;
 constexpr Box kWell{52.0f, 200.0f, 1176.0f, 478.0f};
 
 std::string facts(const library::ListedSong& song)
@@ -25,11 +23,13 @@ std::string facts(const library::ListedSong& song)
 
 SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
 {
+    // The lights: how well a song goes with the one the mix follows.
+    const library::SongEntry* lead = mix.lead();
     std::vector<library::ListedSong> songs;
     std::vector<const library::SongEntry*> entries;  // nullptr: not in the library any more
     std::vector<std::string> hashes;
     for (const auto* s : mix.songs()) {
-        songs.push_back(library::listed(*s));
+        songs.push_back(library::listed(*s, lead));
         entries.push_back(s);
         hashes.push_back(s->hash);
     }
@@ -42,15 +42,10 @@ SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
         hashes.push_back(s.hash);
     }
 
-    // The lights: how well a song goes with the one the mix follows (or will: the first one chosen).
-    const library::SongEntry* lead = mix.master();
-    for (const auto& s : mix.projectSongs())
-        if (!lead) lead = mix.songByHash(s.hash);
-
     const Theme& t = hw.theme();
     Action action = Action::None;
     const bool searched = list_.searching();  // then Esc empties the search, and does not leave
-    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f);
+    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f, lead != nullptr);
     const int picked = static_cast<int>(mix.projectSongs().size());
     hw.header("Choose the songs", picked == 1 ? "1 song chosen" : std::to_string(picked) + " songs chosen");
     if (hw.key("done", {1024.0f, 42.0f, 204.0f, 56.0f}, "Start", 26.0f, Hardware::Key::Main) || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
@@ -72,14 +67,11 @@ SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
             hw.text({b.x + 44.0f, b.y, 594.0f, b.h - 4.0f}, songs[i].title, TextKind::Plain, 22.0f, ink);
             hw.text({b.x + b.w - 478.0f, b.y, 460.0f, b.h - 4.0f}, entries[i] ? facts(songs[i]) : "not in your library", TextKind::Plain, 18.0f,
                     ink, Hardware::Align::Right);
-            if (lead && entries[i] && entries[i] != lead && library::mixable(*lead) && library::mixable(*entries[i])) {
-                const double fit = library::songFit(*entries[i], *lead);
-                hw.lamp({b.x + 18.0f, b.y + b.h * 0.5f - 8.0f, 12.0f, 12.0f}, fit >= 0.75 ? kGood : fit >= 0.5 ? kFair : kPoor);
-            }
+            SongListView::fitLamp(hw, {b.x + 18.0f, b.y + b.h * 0.5f - 8.0f, 12.0f, 12.0f}, songs[i].fit);
             ImGui::PopID();
         });
     if (lead && note_.empty()) {
-        const std::pair<Rgb, const char*> keys[] = {{kGood, "Fits well"}, {kFair, "Okay"}, {kPoor, "Hard to fit"}};
+        const std::pair<Rgb, const char*> keys[] = {{kFitGood, "Fits well"}, {kFitFair, "Okay"}, {kFitPoor, "Hard to fit"}};
         float x = 270.0f;
         for (const auto& [colour, name] : keys) {
             hw.lamp({x, 713.0f, 12.0f, 12.0f}, colour);

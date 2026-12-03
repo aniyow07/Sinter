@@ -16,6 +16,7 @@ const char* sortName(library::SongSort s)
     case library::SongSort::Name: return "Sort: name";
     case library::SongSort::Tempo: return "Sort: tempo";
     case library::SongSort::Key: return "Sort: key";
+    case library::SongSort::Match: return "Sort: best match";
     }
     return "";
 }
@@ -34,8 +35,19 @@ void SongListView::followTyping()
     if (typed_ != '\0') focus_ = true;
 }
 
-void SongListView::drawBar(Hardware& hw, float x, float y, float w)
+void SongListView::fitLamp(Hardware& hw, const Box& b, double fit)
 {
+    if (fit >= 0.0) hw.lamp(b, fit >= library::kFitsWell ? kFitGood : fit >= library::kFitsOkay ? kFitFair : kFitPoor);
+}
+
+library::SongSort SongListView::sort() const
+{
+    return sort_ == library::SongSort::Match && !match_ ? library::SongSort::Newest : sort_;
+}
+
+void SongListView::drawBar(Hardware& hw, float x, float y, float w, bool match)
+{
+    match_ = match;
     if (ImGui::GetFrameCount() != frame_ + 1) focus_ = true;
     frame_ = ImGui::GetFrameCount();
     followTyping();
@@ -53,8 +65,8 @@ void SongListView::drawBar(Hardware& hw, float x, float y, float w)
         hw.text({x + 24.0f, y, boxWidth - 48.0f, kBarHeight}, "Search a song, key or tempo", TextKind::Lcd, 22.0f, ink);
     }
     if (hw.key("clear", {x + boxWidth + 12.0f, y, clearWidth, kBarHeight - 4.0f}, "Clear", 18.0f)) search_.fill('\0');
-    if (hw.key("sort", {x + w - sortWidth, y, sortWidth, kBarHeight - 4.0f}, sortName(sort_), 18.0f)) {
-        sort_ = static_cast<library::SongSort>((static_cast<int>(sort_) + 1) % 4);
+    if (hw.key("sort", {x + w - sortWidth, y, sortWidth, kBarHeight - 4.0f}, sortName(sort()), 18.0f)) {
+        sort_ = static_cast<library::SongSort>((static_cast<int>(sort()) + 1) % (match ? 5 : 4));
         scroll_ = 0.0f;
     }
     if (before != search_.data()) scroll_ = 0.0f;
@@ -64,7 +76,7 @@ void SongListView::drawList(Hardware& hw, const Box& well, std::span<const libra
                             const std::function<float(size_t)>& height, const std::function<void(size_t, const Box&)>& row)
 {
     const Theme& t = hw.theme();
-    const auto groups = library::groupSongs(songs, sort_, search_.data(), static_cast<std::int64_t>(std::time(nullptr)));
+    const auto groups = library::groupSongs(songs, sort(), search_.data(), static_cast<std::int64_t>(std::time(nullptr)));
     const auto open = [&](const library::SongGroup& g) { return searching() || !folded_.contains(g.title); };  // a search shows all it finds
 
     float total = kGap;

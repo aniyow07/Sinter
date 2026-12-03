@@ -113,15 +113,16 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
         }
     }
 
+    const library::SongEntry* lead = c.mix.lead();
     std::vector<const library::SongEntry*> entries;
     std::vector<library::ListedSong> songs;
     for (const auto& s : c.library.songs()) {
         entries.push_back(&s);
-        songs.push_back(library::listed(s));
+        songs.push_back(library::listed(s, lead));
     }
     const int count = static_cast<int>(songs.size());
     const bool searched = list_.searching();  // then Esc empties the search, and does not leave
-    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f);
+    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f, lead != nullptr);
     hw.header(count == 1 ? "1 song" : std::to_string(count) + " songs",
               note_.empty() ? "Press a song to open it" : note_);
     if (hw.key("import", {900.0f, 42.0f, 180.0f, 56.0f}, "Add songs", 20.0f)) action = Action::Import;
@@ -137,6 +138,7 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
         [&](size_t i, const Box& b) {
             ImGui::PushID(static_cast<int>(entries[i]->ticket));
             drawRow(hw, c, *entries[i], b, now);
+            SongListView::fitLamp(hw, {b.x + 578.0f, b.y + SongListView::kRowHeight * 0.5f - 8.0f, 12.0f, 12.0f}, songs[i].fit);
             ImGui::PopID();
         });
     if (songs.empty())

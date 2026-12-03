@@ -73,3 +73,13 @@ TEST_CASE("song list: by name, tempo and key")
     CHECK(key[0].songs == std::vector<size_t>{0, 1});
     CHECK(key[1].songs == std::vector<size_t>{2, 4});
 }
+
+TEST_CASE("song list: by match, the main song and then green, yellow, red")
+{
+    const std::vector<ListedSong> songs{{"red", 1, 100, 0, false, 0.2},       {"green", 1, 100, 0, false, 0.8}, {"unknown", 1},
+                                        {"main", 1, 100, 0, false, -1, true}, {"greener", 1, 100, 0, false, 0.9},
+                                        {"yellow", 1, 100, 0, false, 0.5}};
+    const auto groups = groupSongs(songs, SongSort::Match, "", 5);
+    CHECK(titles(groups) == std::vector<std::string>{"Main song", "Fits well", "Okay", "Hard to fit", "Match not known"});
+    CHECK(groups[1].songs == std::vector<size_t>{4, 1});
+}
