@@ -19,6 +19,7 @@ struct MixState {
     project::SongRef master;
     std::vector<project::SongRef> songs;
     std::array<project::Scene, project::kScenes> scenes;
+    std::vector<project::Sharing> sharing;
     bool operator==(const MixState&) const = default;
 };
 

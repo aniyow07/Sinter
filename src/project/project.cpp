@@ -102,6 +102,15 @@ std::string toJson(const Project& project)
     juce::Array<juce::var> scenes;
     for (const auto& scene : project.scenes) scenes.add(slotsToVar(scene.slots));
     root->setProperty("scenes", scenes);
+    juce::Array<juce::var> sharing;
+    for (const auto& x : project.sharing) {
+        auto* o = new juce::DynamicObject();
+        sharing.add(juce::var(o));
+        o->setProperty("stem", toJuce(x.stem));
+        o->setProperty("split", x.split);
+        o->setProperty("turnBars", x.turnBars);
+    }
+    root->setProperty("sharing", sharing);
     const auto format = juce::JSON::FormatOptions().withMaxDecimalPlaces(17);
     return juce::JSON::toString(owner, format).toStdString();
 }
@@ -146,6 +155,12 @@ std::optional<Project> fromJson(std::string_view json, std::string& error)
                     auto& into = p.scenes[static_cast<size_t>(i)].slots;
                     if (v.getDynamicObject() != nullptr && into.size() < kMaxSlots) into.push_back(slotFromVar(v));
                 }
+    if (const auto* sharing = root["sharing"].getArray())
+        for (const auto& v : *sharing) {
+            const Sharing x{text(v, "stem"), flag(v, "split", false), static_cast<int>(std::clamp(number(v, "turnBars").value_or(0.0), 0.0, 8.0))};
+            const bool twice = std::any_of(p.sharing.begin(), p.sharing.end(), [&](const Sharing& s) { return s.stem == x.stem; });
+            if (!x.stem.empty() && !twice && (x.split || x.turnBars > 0)) p.sharing.push_back(x);
+        }
     return p;
 }
 

@@ -149,6 +149,18 @@ void Mixer::setMute(int slot, bool muted) noexcept
     if (slot >= 0 && slot < kSlots) mutes_[static_cast<size_t>(slot)].store(muted);
 }
 
+void Mixer::setThin(int slot, bool thin) noexcept
+{
+    if (slot >= 0 && slot < kSlots) thin_[static_cast<size_t>(slot)].store(thin);
+}
+
+void Mixer::setTurn(int slot, dsp::Turn turn) noexcept
+{
+    if (slot < 0 || slot >= kSlots) return;
+    const auto byte = [](int v) { return static_cast<std::uint32_t>(std::clamp(v, 0, 255)); };
+    turns_[static_cast<size_t>(slot)].store(byte(turn.bars) | byte(turn.index) << 8 | byte(turn.count) << 16);
+}
+
 void Mixer::setMatched(bool on) noexcept { matched_.store(on); }
 
 float Mixer::trimTarget(const PartRenderer* part) const noexcept
@@ -550,6 +562,7 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
         ramp.prepare(sampleRate, kFadeSeconds);
         ramp.reset(0.0f);
     }
+    for (auto& shaper : shapers_) shaper.prepare(sampleRate);
     masterRamp_.prepare(sampleRate, kFadeSeconds);
     masterRamp_.reset(0.0f);
     lowCut_.prepare(sampleRate, 30.0);
@@ -573,6 +586,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
             const auto i = static_cast<size_t>(r);
             slotRamps_[i].reset(mutes_[i].load() ? 0.0f : gains_[i].load());
         }
+        for (size_t s = 0; s < kSlots; ++s) shapers_[s].reset(thin_[s].load());
         lowCut_.reset();
         limiter_.reset();
         effects_.reset();
@@ -605,6 +619,8 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     const bool record = recorder_.beginBlock();
     const bool recordStems = record && recorder_.wantsStems();
 
+    const double bpf = beatsPerFrame_.load(std::memory_order_relaxed);
+    const double firstBeat = startBeat_.load(std::memory_order_relaxed) + static_cast<double>(heardFrames_.load(std::memory_order_relaxed)) * bpf;
     std::fill_n(busLeft_.begin(), frames, 0.0f);
     std::fill_n(busRight_.begin(), frames, 0.0f);
     for (int r = 0; r < kRings; ++r) {
@@ -619,6 +635,10 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
             }
             continue;
         }
+        const std::uint32_t packed = turns_[i].load(std::memory_order_relaxed);
+        const dsp::Turn turn{static_cast<int>(packed & 255u), static_cast<int>(packed >> 8 & 255u), static_cast<int>(packed >> 16 & 255u)};
+        shapers_[i].process(readLeft_.data(), readRight_.data(), frames, thin_[i].load(std::memory_order_relaxed), turn, firstBeat, bpf,
+                            beatsPerBarShared_.load(std::memory_order_relaxed));
         float level = 0.0f;
         for (int f = 0; f < frames; ++f) {
             const auto k = static_cast<size_t>(f);
@@ -634,10 +654,9 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     }
     // Hold effects: the live mix keeps running underneath, so a release lands in time.
     const dsp::HoldEffects::Held held = active ? holdEffects_.load(std::memory_order_relaxed) : 0u;
-    const double bpf = beatsPerFrame_.load(std::memory_order_relaxed);
     dsp::EffectTime time;
     time.framesPerBeat = bpf > 0.0 ? 1.0 / bpf : deviceRate_.load(std::memory_order_relaxed);
-    time.beat = startBeat_.load(std::memory_order_relaxed) + static_cast<double>(heardFrames_.load(std::memory_order_relaxed)) * bpf;
+    time.beat = firstBeat;
     time.stutterBeats = stutterBeats_.load(std::memory_order_relaxed);
     effects_.process(busLeft_.data(), busRight_.data(), frames, held, time, active);  // always: it keeps the past for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};

@@ -352,3 +352,19 @@ TEST_CASE_FIXTURE(Fixture, "mix: while playing, a scene's parts and volumes land
     CHECK(mix.sceneNow() == 1);
     mix.stop();
 }
+
+TEST_CASE_FIXTURE(Fixture, "mix: sharing is kept per kind of stem, saved, and undone")
+{
+    setUpMix();
+    mix.setSharing({"vocals", true, 2});
+    frame(1.0);
+    CHECK(mix.sharing("vocals") == project::Sharing{"vocals", true, 2});
+    CHECK_FALSE(mix.sharing("drums").split);
+    CHECK(mix.capture().sharing.size() == 1);
+    mix.undo();
+    CHECK(mix.capture().sharing.empty());
+    mix.redo();
+    MixSession again(mixer, player, library);
+    again.apply(mix.capture());
+    CHECK(again.sharing("vocals").turnBars == 2);
+}

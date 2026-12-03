@@ -41,6 +41,14 @@ struct Scene {
     bool operator==(const Scene&) const = default;
 };
 
+// How several parts of one kind (a column of pads) share the room.
+struct Sharing {
+    std::string stem;
+    bool split = false;  // all but the first song's part give up their lows
+    int turnBars = 0;    // they take turns, this many bars each; 0: all at once
+    bool operator==(const Sharing&) const = default;
+};
+
 inline constexpr int kScenes = 8;
 
 struct Project {
@@ -49,6 +57,7 @@ struct Project {
     std::vector<SongRef> songs;  // chosen for this project (older files: none; see MixSession)
     std::vector<Slot> slots;
     std::array<Scene, kScenes> scenes;
+    std::vector<Sharing> sharing;  // only kinds with something on
     bool clicks = true;
     bool matched = true;
     int phraseBars = 4;

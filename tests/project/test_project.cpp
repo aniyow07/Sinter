@@ -28,6 +28,7 @@ Project sample()
         {"lead", {"bbb", "Song B\\x"}, "vocals", SectionRef{"chorus", 61.23456789012345}, 1.3f, false},
         {"texture", {}, "", std::nullopt, 1.0f, false},
     };
+    p.sharing = {{"vocals", true, 2}};
     p.scenes[2].slots = {{"lead", {"aaa", "Song A"}, "vocals", SectionRef{"verse", 3.5}, 0.5f, true}};
     return p;
 }

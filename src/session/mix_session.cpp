@@ -263,6 +263,7 @@ MixState MixSession::state() const
     now.master = masterWanted_;
     now.songs = projectSongs_;
     now.scenes = scenes_;
+    now.sharing = sharing_;
     return now;
 }
 
@@ -298,6 +299,7 @@ void MixSession::restore(const MixState& state)
     }
     projectSongs_ = state.songs;
     scenes_ = state.scenes;
+    sharing_ = state.sharing;
     resolve();
     applyMutes();
 }
@@ -411,6 +413,42 @@ void MixSession::update()
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
     followScene();
+    const auto shared = sharedSlots();
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        mixer_.setThin(s, shared[static_cast<size_t>(s)].thin);
+        mixer_.setTurn(s, shared[static_cast<size_t>(s)].turn);
+    }
+}
+
+project::Sharing MixSession::sharing(std::string_view stem) const
+{
+    for (const auto& x : sharing_)
+        if (x.stem == stem) return x;
+    return {std::string(stem)};
+}
+
+void MixSession::setSharing(const project::Sharing& sharing)
+{
+    std::erase_if(sharing_, [&](const auto& x) { return x.stem == sharing.stem; });
+    if (sharing.split || sharing.turnBars > 0) sharing_.push_back(sharing);
+}
+
+// The parts of each kind that are heard, in the order of the rows: the first one keeps its lows.
+std::array<MixSession::Shared, Mixer::kSlots> MixSession::sharedSlots() const
+{
+    std::array<Shared, Mixer::kSlots> all{};
+    for (const auto& share : sharing_) {
+        std::vector<int> parts;
+        for (const auto& row : projectSongs_)
+            for (int s = 0; s < Mixer::kSlots; ++s)
+                if (slot(s).used && song(slot(s).ticket) && !slot(s).mute && (solo_ < 0 || solo_ == s) && slot(s).wanted.song.hash == row.hash &&
+                    slot(s).wanted.stem == share.stem)
+                    parts.push_back(s);
+        const int count = static_cast<int>(parts.size());
+        for (int i = 0; count > 1 && i < count; ++i)
+            all[static_cast<size_t>(parts[static_cast<size_t>(i)])] = {share.split && i > 0, {share.turnBars, i, count}};
+    }
+    return all;
 }
 
 project::Scene MixSession::sceneOf() const
@@ -754,10 +792,13 @@ ExportJob MixSession::exportJob(int bars) const
 {
     ExportJob job;
     std::vector<std::string> titles;
+    const auto shared = sharedSlots();
     for (size_t s = 0; s < slots_.size(); ++s) {
         const auto& slot = slots_[s];
         job.gains[s] = slot.gain;
         job.mutes[s] = slot.mute;
+        job.thin[s] = shared[s].thin;
+        job.turns[s] = shared[s].turn;
         const auto* chosen = slot.used ? song(slot.ticket) : nullptr;
         if (chosen && !slot.mute && slot.gain > 0.0f) titles.push_back(chosen->title);
     }
@@ -775,6 +816,7 @@ project::Project MixSession::capture() const
     p.master = masterWanted_;
     p.songs = projectSongs_;
     p.scenes = scenes_;
+    p.sharing = sharing_;
     p.clicks = clicks_;
     p.matched = matched_;
     p.phraseBars = phraseBars_;
@@ -797,6 +839,7 @@ void MixSession::apply(const project::Project& p)
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
     scenes_ = p.scenes;
+    sharing_ = p.sharing;
     scene_ = {};
     error_.clear();
     setClicks(p.clicks);

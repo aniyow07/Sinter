@@ -60,6 +60,7 @@ private:
     void drawAlsoFits(Hardware& hw, session::MixSession& mix);
     void drawFaders(Hardware& hw, const Context& c);
     void drawScenes(Hardware& hw, const Context& c);
+    void drawTogether(Hardware& hw, session::MixSession& mix, const Box& key);
     void drawSections(Hardware& hw, const Context& c);
 
     int chosen_ = -1;  // the slot the section and mute keys are about

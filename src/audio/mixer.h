@@ -46,6 +46,7 @@
 #include "dsp/limiter.h"
 #include "dsp/linear_ramp.h"
 #include "dsp/low_cut.h"
+#include "dsp/slot_shaper.h"
 
 #include <array>
 #include <atomic>
@@ -92,6 +93,9 @@ public:
     // Live controls (any time, ramped on the audio thread).
     void setGain(int slot, float gain) noexcept;
     void setMute(int slot, bool muted) noexcept;
+    // Room between parts that play together (dsp/slot_shaper.h): without its lows; heard in turns.
+    void setThin(int slot, bool thin) noexcept;
+    void setTurn(int slot, dsp::Turn turn) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
     // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
@@ -228,6 +232,8 @@ private:
     uint32_t requestOrder_ = 0;             // main thread only
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
+    std::array<std::atomic<bool>, kSlots> thin_{};
+    std::array<std::atomic<std::uint32_t>, kSlots> turns_{};  // bars, index and count, 8 bits each
     std::atomic<float> masterGain_{1.0f};
     std::atomic<dsp::HoldEffects::Held> holdEffects_{0};
     std::atomic<double> stutterBeats_{0.125};
@@ -259,6 +265,7 @@ private:
     uint32_t seenGeneration_ = 0;
     bool primed_ = false;
     std::array<dsp::LinearRamp, kRings> slotRamps_;
+    std::array<dsp::SlotShaper, kSlots> shapers_;
     dsp::LinearRamp masterRamp_;  // master gain times the start/stop fade
     dsp::LowCut lowCut_;
     dsp::Limiter limiter_;

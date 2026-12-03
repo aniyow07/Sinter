@@ -23,6 +23,7 @@ add_library(sinter_dsp STATIC
   limiter.cpp
   limiter.h
   low_cut.h
+  slot_shaper.h
   loudness.cpp
   loudness.h
   linear_ramp.h

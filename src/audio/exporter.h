@@ -25,6 +25,8 @@ struct ExportJob {
     std::function<Mixer::Setup()> load;  // runs on the export thread; may throw
     std::array<float, Mixer::kSlots> gains{};
     std::array<bool, Mixer::kSlots> mutes{};
+    std::array<bool, Mixer::kSlots> thin{};
+    std::array<dsp::Turn, Mixer::kSlots> turns{};
     bool matched = true;       // loudness matching
     double sampleRate = 48000.0;
     int bars = 16;

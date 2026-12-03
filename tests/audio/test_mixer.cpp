@@ -537,3 +537,50 @@ TEST_CASE("mixer: a whole song put in after its own length joins in the middle o
     for (size_t i = static_cast<size_t>(8.6 * kRate); i < left.size(); ++i) peak = std::max<double>(peak, std::abs(left[i]));
     CHECK(peak > 0.05);  // without the round it would be silent: past its end
 }
+
+TEST_CASE("mixer: two slots take turns by bars, changing on the bar line without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 12.0));
+    setup.slots[1] = part(sine(100.0, 0.10, 12.0));
+    mixer.setTurn(0, {1, 0, 2});
+    mixer.setTurn(1, {1, 1, 2});
+    mixer.start(std::move(setup));
+    const auto left = play(mixer, 8.0);  // a 2 s count-in, then bars of 2 s
+    mixer.stop();
+    const auto peak = [&](double from, double to) {
+        float m = 0.0f;
+        for (auto i = static_cast<size_t>(from * kRate); i < static_cast<size_t>(to * kRate); ++i) m = std::max(m, std::abs(left[i]));
+        return m;
+    };
+    CHECK(peak(2.1, 3.9) == doctest::Approx(0.25).epsilon(0.02));
+    CHECK(peak(4.1, 5.9) == doctest::Approx(0.10).epsilon(0.02));
+    CHECK(peak(6.1, 7.9) == doctest::Approx(0.25).epsilon(0.02));
+    float jump = 0.0f;
+    for (size_t i = static_cast<size_t>(2.1 * kRate); i < left.size(); ++i) jump = std::max(jump, std::abs(left[i] - left[i - 1]));
+    CHECK(jump < 0.005f);
+}
+
+TEST_CASE("mixer: a thinned slot loses its lows and keeps its highs; off, nothing changes")
+{
+    const auto level = [](double hz, bool thin) {
+        Mixer mixer;
+        mixer.prepare(kRate, kBlock);
+        mixer.setClicks(false);
+        mixer.setThin(0, thin);
+        Mixer::Setup setup;
+        setup.slots[0] = part(sine(hz, 0.25, 10.0));
+        mixer.start(std::move(setup));
+        const auto left = play(mixer, 3.5);
+        mixer.stop();
+        float m = 0.0f;
+        for (auto i = static_cast<size_t>(2.5 * kRate); i < left.size(); ++i) m = std::max(m, std::abs(left[i]));
+        return m;
+    };
+    CHECK(level(100.0, false) == doctest::Approx(0.25).epsilon(0.02));
+    CHECK(level(100.0, true) < 0.04f);
+    CHECK(level(3000.0, true) == doctest::Approx(0.25).epsilon(0.06));
+}

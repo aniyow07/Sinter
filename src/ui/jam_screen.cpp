@@ -533,6 +533,47 @@ void JamScreen::drawScenes(Hardware& hw, const Context& c)
     }
 }
 
+// How the parts of the chosen one's column share the room. Several have to play.
+void JamScreen::drawTogether(Hardware& hw, session::MixSession& mix, const Box& key)
+{
+    const std::string stem(stemType(mix, chosen_));
+    int count = 0;
+    for (int s = 0; s < Mixer::kSlots; ++s) count += mix.slot(s).used && stemType(mix, s) == stem ? 1 : 0;
+    project::Sharing now = mix.sharing(stem);
+    const bool on = now.split || now.turnBars > 0;
+    if (hw.key("together", key, "Together", 19.0f, on ? Hardware::Key::Main : Hardware::Key::Plain)) hw.openList("together list");
+    hw.tip("How two or more " + stem + " share the room: split the tone, or take turns");
+
+    constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 384.0f;
+    const Box list{key.x, kSectionsY - 2.0f * kEdge - 4.0f * kLine - 6.0f, kWide, 2.0f * kEdge + 4.0f * kLine};
+    if (!hw.beginList("together list", list)) return;
+    const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
+    const Rgb ink = hw.theme().padText;
+    hw.text({list.x + kEdge, line(0), kWide - 2.0f * kEdge, kLine - 8.0f},
+            count > 1 ? capital(stem) + ": " + std::to_string(count) + " play together" : "Shift click a second pad in this column first", TextKind::Plain, 18.0f, ink);
+    if (hw.pad("split", {list.x + kEdge, line(1), kWide - 2.0f * kEdge, kLine - 8.0f}, now.split ? Hardware::Pad::On : Hardware::Pad::Off, false)) {
+        now.split = !now.split;
+        mix.setSharing(now);
+    }
+    hw.text({list.x + kEdge + 12.0f, line(1), kWide - 2.0f * kEdge - 24.0f, kLine - 11.0f}, "Split the tone: only the top song keeps its lows", TextKind::Plain, 16.0f,
+            now.split ? hw.litText() : ink);
+    hw.text({list.x + kEdge, line(2), kWide - 2.0f * kEdge, kLine - 8.0f}, "Take turns, changing every", TextKind::Plain, 18.0f, ink);
+    static constexpr std::pair<int, const char*> kTurns[] = {{0, "Off"}, {1, "1 bar"}, {2, "2 bars"}, {4, "4 bars"}};
+    const float w = (kWide - 2.0f * kEdge + 8.0f) / 4.0f - 8.0f;
+    for (int i = 0; i < 4; ++i) {
+        const auto& [bars, name] = kTurns[i];
+        const Box b{list.x + kEdge + static_cast<float>(i) * (w + 8.0f), line(3), w, kLine - 8.0f};
+        ImGui::PushID(i);
+        if (hw.pad("turns", b, now.turnBars == bars ? Hardware::Pad::On : Hardware::Pad::Off, false)) {
+            now.turnBars = bars;
+            mix.setSharing(now);
+        }
+        hw.text({b.x, b.y, b.w, b.h - 3.0f}, name, TextKind::Plain, 17.0f, now.turnBars == bars ? hw.litText() : ink, Hardware::Align::Centre);
+        ImGui::PopID();
+    }
+    hw.endList();
+}
+
 void JamScreen::drawSections(Hardware& hw, const Context& c)
 {
     auto& mix = c.mix;
@@ -547,7 +588,8 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     for (int i = 0; i < count; ++i) names.push_back(sectionTitle(*song, i));
 
     hw.text({kLeft, kSectionsY, 154.0f, 44.0f}, "Section", TextKind::Plain, 22.0f, hw.theme().text);
-    const Box key{kWell.x, kSectionsY, 280.0f, 44.0f};
+    const Box key{kWell.x, kSectionsY, 230.0f, 44.0f}, together{key.x + key.w + 10.0f, kSectionsY, 126.0f, 44.0f};
+    drawTogether(hw, mix, together);
     if (hw.key("sections", key, names[static_cast<size_t>(std::clamp(now, -1, count - 1) + 1)], 20.0f, now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
         hw.openList("section list");
     hw.downArrow(key.x + key.w - 24.0f, key.y + key.h * 0.5f, now >= 0 ? hw.litText() : hw.theme().keyText);
@@ -556,7 +598,7 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     const bool landed = std::isnan(c.mixer.pendingSectionBeat(chosen_)) && std::isnan(c.mixer.pendingSwapBeat(chosen_));
     const bool running = landed && part >= 0.0 && c.heard.beat >= 0.0;  // not in the count-in
     // How long it has played, the bar, how long until it starts again.
-    const float from = key.x + key.w + 12.0f, to = kWell.x + kWell.w;
+    const float from = together.x + together.w + 6.0f, to = kWell.x + kWell.w;
     constexpr float kTime = 66.0f;
     hw.progress({from + kTime + 10.0f, kSectionsY + 18.0f, to - from - 2.0f * (kTime + 10.0f), 8.0f}, running ? static_cast<float>(part) : 0.0f);
     if (const auto* lead = mix.master(); running && lead) {

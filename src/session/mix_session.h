@@ -19,6 +19,7 @@
 #include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sinter {
@@ -109,6 +110,10 @@ public:
     int sceneNow() const;   // the scene the mix is set up as, or -1
     bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
 
+    // --- parts of one kind together (one stem type: a column of pads) ---
+    project::Sharing sharing(std::string_view stem) const;
+    void setSharing(const project::Sharing& sharing);
+
     // Picks made while this is on wait, then land together on the next bar.
     void setHold(bool hold) { hold_ = hold; }
 
@@ -166,6 +171,11 @@ private:
     void applyMutes();
     void sendLevels();  // every slot's volume and mute to the mixer
     void followScene();
+    struct Shared {
+        bool thin = false;
+        dsp::Turn turn;
+    };
+    std::array<Shared, Mixer::kSlots> sharedSlots() const;
     project::Scene sceneOf() const;  // the mix as it is set up now
     Slot& at(int s) { return slots_[static_cast<size_t>(s)]; }
     bool joins(const library::SongEntry& song, int stem) const;  // plays the full "other"
@@ -200,6 +210,7 @@ private:
     };
     std::array<project::Scene, project::kScenes> scenes_;
     SceneChange scene_;
+    std::vector<project::Sharing> sharing_;
     bool hold_ = false;
     std::future<Mixer::Setup> loading_;
     std::string error_;
