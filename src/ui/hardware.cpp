@@ -217,7 +217,10 @@ bool Hardware::fader(const char* id, const Box& b, float& value, float low, floa
     area(id, b);
     bool changed = false;
     const float travel = b.h - 44.0f;
-    if (live && ImGui::IsItemActive()) {
+    if (live && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        changed = value != 1.0f;
+        value = 1.0f;
+    } else if (live && ImGui::IsItemActive() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] < 2) {
         const float t = std::clamp((ImGui::GetIO().MousePos.y - at(0.0f, b.y + 22.0f).y) / (travel * scale_), 0.0f, 1.0f);
         const float now = std::round((high - t * (high - low)) * 100.0f) / 100.0f;
         changed = now != value;

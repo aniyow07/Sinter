@@ -10,3 +10,4 @@ What the user is working on, without any UI, so any screen can show and change i
 | `mix_session.h/.cpp` | `MixSession`: the master song and the slots; play, live swaps and section changes, fit and suggestions, export job, project in and out. |
 | `pad_grid.h/.cpp` | The pads (a song times a column): which are lit, and what a press does. Plain functions on `MixSession`. |
 | `project_session.h/.cpp` | `ProjectSession`: the open project: open, new, rename, delete, autosave. |
+| `undo_history.h/.cpp` | `UndoHistory`: the states a mix was in (`MixState`), for undo and redo. |

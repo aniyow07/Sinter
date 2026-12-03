@@ -160,7 +160,7 @@ void Mixer::setClicks(bool on) noexcept { mutes_[kClickRing].store(!on); }
 
 void Mixer::setMasterGain(float gain) noexcept { masterGain_.store(std::max(0.0f, gain)); }
 
-void Mixer::setHoldEffect(dsp::HoldEffects::Effect effect) noexcept { holdEffect_.store(static_cast<int>(effect)); }
+void Mixer::setHoldEffects(dsp::HoldEffects::Held held) noexcept { holdEffects_.store(held); }
 
 void Mixer::setStutterBeats(double beats) noexcept { stutterBeats_.store(std::clamp(beats, 1.0 / 32.0, 1.0)); }
 
@@ -543,7 +543,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     }
     const bool active = active_.load(std::memory_order_acquire);
     masterRamp_.setTarget(active ? masterGain_.load(std::memory_order_relaxed) : 0.0f);
-    if (!active && masterRamp_.isSettled() && masterRamp_.current() == 0.0f) {
+    if (!active && masterRamp_.isSettled() && masterRamp_.current() == 0.0f && !effects_.active()) {
         for (auto& ring : rings_) ring->skipTo(ring->writePosition());  // discard what the stopped worker left
         return;
     }
@@ -595,11 +595,13 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         if (recordStems) recorder_.pushStem(r, slotLeft_.data(), slotRight_.data(), frames);
     }
     // Hold effects: the live mix keeps running underneath, so a release lands in time.
-    const auto held = active ? static_cast<dsp::HoldEffects::Effect>(holdEffect_.load(std::memory_order_relaxed))
-                             : dsp::HoldEffects::Effect::None;
+    const dsp::HoldEffects::Held held = active ? holdEffects_.load(std::memory_order_relaxed) : 0u;
     const double bpf = beatsPerFrame_.load(std::memory_order_relaxed);
-    effects_.process(busLeft_.data(), busRight_.data(), frames, held, bpf > 0.0 ? 1.0 / bpf : deviceRate_.load(),
-                     stutterBeats_.load(std::memory_order_relaxed));  // always: it keeps the history for the next press
+    dsp::EffectTime time;
+    time.framesPerBeat = bpf > 0.0 ? 1.0 / bpf : deviceRate_.load(std::memory_order_relaxed);
+    time.beat = startBeat_.load(std::memory_order_relaxed) + static_cast<double>(heardFrames_.load(std::memory_order_relaxed)) * bpf;
+    time.stutterBeats = stutterBeats_.load(std::memory_order_relaxed);
+    effects_.process(busLeft_.data(), busRight_.data(), frames, held, time, active);  // always: it keeps the past for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};
     lowCut_.process(bus, 2, frames);
     limiter_.process(bus, 2, frames);

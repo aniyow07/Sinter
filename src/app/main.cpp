@@ -9,6 +9,7 @@
 #include "session/app_settings.h"
 #include "ui/fonts.h"
 #include "ui/hardware.h"
+#include "ui/help_screen.h"
 #include "ui/jam_screen.h"
 #include "ui/library_screen.h"
 #include "ui/mix_screen.h"
@@ -97,7 +98,7 @@ int main(int, char**)
     const sinter::ui::Fonts fonts(std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts");
     const auto settingsFile = sinter::library::Library::defaultCacheDir() / "settings.json";
     sinter::session::AppSettings settings = sinter::session::loadSettings(settingsFile);
-    enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Panel };  // Panel: the debug panel, F12
+    enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Help, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
     Screen beforeLibrary = Screen::Start;  // where Back goes
     Screen beforePanel = Screen::Start;
@@ -107,17 +108,27 @@ int main(int, char**)
     sinter::ui::SongPicker songPicker;
     sinter::ui::LibraryScreen libraryScreen;
     sinter::ui::MixScreen mixScreen;
+    sinter::ui::HelpScreen helpScreen;
     sinter::ui::SettingsScreen settingsScreen;
     bool opened = false;  // a project was just opened: without songs, choose them first
 
     bool done = false;
     while (!done) {
         SDL_Event event;
+        bool dropped = false;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT) done = true;
+            if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr) {  // songs dropped on the window
+                panel.importFile(event.drop.data);
+                dropped = true;
+            }
             if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))
                 done = true;
+        }
+        if (dropped && screen != Screen::Library && screen != Screen::Panel) {  // the library shows how they come along
+            beforeLibrary = screen;
+            screen = Screen::Library;
         }
         player.update(); // finish loads and free old songs, even while minimized
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
@@ -126,6 +137,9 @@ int main(int, char**)
             continue;
         }
 
+        // On the pads Space plays: it must not also press the key used last.
+        if (screen == Screen::Jam) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        else io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -134,7 +148,8 @@ int main(int, char**)
         const sinter::session::AppSettings before = settings;
         panel.setSoundDelay(settings.soundDelayMs);
         panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Visuals || screen == Screen::Panel);
-        panel.setHeldOnScreen(screen == Screen::Mix ? mixScreen.heldEffect() : 0);
+        panel.setHeldOnScreen(screen == Screen::Mix ? mixScreen.heldEffects() : screen == Screen::Jam ? jamScreen.heldEffects() : 0u);
+        panel.mix().setDragging(ImGui::IsMouseDown(ImGuiMouseButton_Left));
         panel.update();
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) {
             if (screen == Screen::Panel) {
@@ -179,12 +194,14 @@ int main(int, char**)
                 using Action = sinter::ui::JamScreen::Action;
                 const auto& heard = panel.visualInput();
                 const Action action = jamScreen.draw(
-                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}});
+                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.heldEffects()});
                 if (action == Action::Projects) {
                     screen = Screen::Start;
                     startScreen.show();
                 } else if (action == Action::Mix) {
                     screen = Screen::Mix;
+                } else if (action == Action::Help) {
+                    screen = Screen::Help;
                 } else if (action == Action::Songs || (opened && !panel.projects().opening() && panel.mix().projectSongs().empty())) {
                     screen = Screen::Songs;
                 }
@@ -206,9 +223,11 @@ int main(int, char**)
                     screen = beforeLibrary;
                     if (screen == Screen::Start) startScreen.show();
                 }
+            } else if (screen == Screen::Help) {
+                if (helpScreen.draw(hw)) screen = Screen::Jam;
             } else if (screen == Screen::Mix) {
                 using Action = sinter::ui::MixScreen::Action;
-                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings});
+                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.heldEffects()});
                 if (action == Action::Back) screen = Screen::Jam;
                 if (action == Action::Visuals) screen = Screen::Visuals;
             } else if (settingsScreen.draw(hw, settings)) {

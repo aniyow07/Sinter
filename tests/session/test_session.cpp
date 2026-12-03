@@ -188,3 +188,82 @@ TEST_CASE_FIXTURE(Fixture, "project: autosaves after a second, switches, and kee
     CHECK(mix.slot(0).gain == 0.75f);
     CHECK(mix.master() != nullptr);
 }
+
+TEST_CASE_FIXTURE(Fixture, "mix: undo and redo of parts, volumes, removed slots and dropped songs")
+{
+    setUpMix();
+    projects.createFromMix();
+    frame(1.0);
+    const auto file = projects.file();
+    projects.createEmpty();
+    frame(2.0);
+    projects.open(file);
+    frame(3.0);
+    CHECK_FALSE(mix.canUndo());  // another project starts anew
+    const auto before = mix.capture();
+
+    mix.setGain(0, 0.3f);
+    frame(3.1);
+    mix.clearSlot(0);
+    frame(3.2);
+    mix.removeSlot(1);
+    frame(3.3);
+    const auto after = mix.capture();
+    mix.undo();
+    mix.undo();
+    frame(3.4);
+    CHECK(mix.slot(0).gain == 0.3f);
+    CHECK(mix.slot(0).ticket != 0);
+    mix.undo();
+    frame(3.5);
+    CHECK(mix.capture() == before);
+    CHECK_FALSE(mix.canUndo());
+    mix.redo();
+    mix.redo();
+    mix.redo();
+    frame(3.6);
+    CHECK(mix.capture() == after);
+    CHECK_FALSE(mix.canRedo());
+
+    mix.undo();
+    frame(3.7);
+    mix.setGain(2, 0.4f);  // a new change: nothing to redo
+    frame(3.8);
+    CHECK_FALSE(mix.canRedo());
+
+    REQUIRE(mix.dropSong(mix.master()->hash));
+    frame(3.9);
+    CHECK(mix.master() == nullptr);
+    mix.undo();
+    frame(4.0);
+    CHECK(mix.master() != nullptr);
+    CHECK(mix.projectSongs() == before.songs);
+}
+
+TEST_CASE_FIXTURE(Fixture, "mix: a drag is one undo step")
+{
+    setUpMix();
+    frame(1.0);
+    const float before = mix.slot(0).gain;
+    mix.setDragging(true);
+    for (const float g : {0.9f, 0.8f, 0.7f}) {
+        mix.setGain(0, g);
+        frame(1.1);
+    }
+    mix.setDragging(false);
+    frame(1.2);
+    mix.undo();
+    CHECK(mix.slot(0).gain == before);
+}
+
+TEST_CASE_FIXTURE(Fixture, "mix: solo is not part of the project, and ends with it")
+{
+    setUpMix();
+    frame(1.0);
+    const auto before = mix.capture();
+    mix.setSolo(0);
+    frame(1.1);
+    CHECK(mix.capture() == before);
+    mix.apply(before);
+    CHECK(mix.solo() == -1);
+}

@@ -6,6 +6,7 @@
 #include "audio/mixer.h"
 #include "session/app_settings.h"
 #include "session/mix_session.h"
+#include "ui/effect_keys.h"
 #include "ui/hardware.h"
 
 namespace sinter::ui {
@@ -18,16 +19,17 @@ public:
         Mixer& mixer;
         Exporter& exporter;
         const session::AppSettings& settings;  // the file format
+        dsp::HoldEffects::Held held;  // playing now
     };
     Action draw(Hardware& hw, const Context& c);
-    int heldEffect() const { return held_; }  // this frame: 1 stutter, 2 filter, 3 tape stop; 0 none
+    dsp::HoldEffects::Held heldEffects() const { return held_; }  // with the mouse, this frame
 
 private:
     void drawExport(Hardware& hw, const Context& c);
 
     int bars_ = 16;
     bool fade_ = true;
-    int held_ = 0;
+    dsp::HoldEffects::Held held_ = 0;
 };
 
 }  // namespace sinter::ui

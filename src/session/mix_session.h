@@ -12,6 +12,7 @@
 #include "library/suggestions.h"
 #include "project/project.h"
 #include "session/part_lock.h"
+#include "session/undo_history.h"
 
 #include <array>
 #include <cstdint>
@@ -63,6 +64,8 @@ public:
     void addSong(const library::SongEntry& song);
     // Its slots become empty too. False: it leads the mix, which has to stop first.
     bool dropSong(const std::string& hash);
+    // Moves a song in front of another one (`before` empty: to the end).
+    void moveSong(const std::string& hash, const std::string& before);
 
     // --- choices ---
     const library::SongEntry* master() const { return song(masterTicket_); }
@@ -81,6 +84,8 @@ public:
     void setSection(int s, int section);
     void setGain(int s, float gain);
     void setMute(int s, bool mute);
+    int solo() const { return solo_; }
+    void setSolo(int s);  // only this slot is heard; -1: none. For listening: not saved, not exported
     void songRemoved(std::int64_t ticket);  // its slots become empty (silent at the next bar line)
     std::vector<std::string> sectionLabels() const;  // of the songs in use
     void allToSection(const std::string& label);     // where a song has one: its first
@@ -91,6 +96,15 @@ public:
     void setMatched(bool on);
     int phraseBars() const { return phraseBars_; }
     void setPhraseBars(int bars);
+
+    // --- undo ---
+    // Of songs, pads, sections, volumes, mutes and the song order. A change while the user drags
+    // (`dragging`: the mouse button is down) becomes one step when they let go.
+    bool canUndo() const { return undo_.canUndo(); }
+    bool canRedo() const { return undo_.canRedo(); }
+    void undo();
+    void redo();
+    void setDragging(bool dragging) { dragging_ = dragging; }
 
     // Guitar and piano columns: shown when wanted, and for a mix that uses one of them. When not
     // shown, a song split in 6 plays its full "other" (other, guitar and piano together).
@@ -131,6 +145,10 @@ private:
         // its result dropped when ready.
         std::future<std::optional<PartSource>> swap;
     };
+    MixState state() const;
+    bool canRestore(const MixState& state) const;
+    void restore(const MixState& state);
+    void applyMutes();
     Slot& at(int s) { return slots_[static_cast<size_t>(s)]; }
     bool joins(const library::SongEntry& song, int stem) const;  // plays the full "other"
     void normalize(Slot& slot) const;
@@ -154,6 +172,9 @@ private:
     bool matched_ = true;
     int phraseBars_ = 4;
     bool guitarAndPiano_ = false;
+    int solo_ = -1;
+    UndoHistory undo_;
+    bool dragging_ = false;
     std::future<Mixer::Setup> loading_;
     std::string error_;
     std::vector<library::Suggestion> suggestions_;

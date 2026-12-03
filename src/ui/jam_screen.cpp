@@ -77,43 +77,52 @@ std::string sectionTitle(const library::SongEntry& song, int section)
 
 JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
 {
-    auto& [mix, projects, mixer, settings, heard] = c;
+    auto& [mix, projects, mixer, settings, heard, held] = c;
     Action action = Action::None;
     if (chosen_ >= 0 && !mix.song(mix.slot(chosen_).ticket)) chosen_ = -1;
     for (int s = 0; chosen_ < 0 && s < Mixer::kSlots; ++s)
         if (mix.slot(s).used && mix.song(mix.slot(s).ticket)) chosen_ = s;
 
+    if (mix.solo() >= 0) mix.setSolo(chosen_);  // solo follows the chosen part
+    held_ = 0;
+    useShortcuts(c);
+
     hw.logo(52.0f, 30.0f, 41.0f);
     drawScreen(hw, c);
-    if (hw.key("mute", {864.0f, 38.0f, 86.0f, 56.0f}, chosen_ >= 0 && mix.slot(chosen_).mute ? "Muted" : "Mute", 20.0f,
-               chosen_ >= 0 && mix.slot(chosen_).mute ? Hardware::Key::Main : Hardware::Key::Plain) &&
-        chosen_ >= 0)
-        mix.setMute(chosen_, !mix.slot(chosen_).mute);
-    if (hw.key("clicks", {958.0f, 38.0f, 86.0f, 56.0f}, "Clicks", 20.0f, mix.clicks() ? Hardware::Key::Main : Hardware::Key::Plain))
-        mix.setClicks(!mix.clicks());
+    const auto lit = [](bool on) { return on ? Hardware::Key::Main : Hardware::Key::Plain; };
+    const bool muted = chosen_ >= 0 && mix.slot(chosen_).mute;
+    if (hw.key("mute", {864.0f, 38.0f, 72.0f, 56.0f}, muted ? "Muted" : "Mute", 19.0f, lit(muted))) toggleMute(mix);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Mute the part you pressed last (M)");
+    if (hw.key("solo", {942.0f, 38.0f, 68.0f, 56.0f}, "Solo", 19.0f, lit(mix.solo() >= 0))) toggleSolo(mix);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Hear only the part you pressed last (S)");
+    if (hw.key("clicks", {1016.0f, 38.0f, 72.0f, 56.0f}, "Clicks", 19.0f, lit(mix.clicks()))) mix.setClicks(!mix.clicks());
 
     // Stack: two vocals (or more) at once.
-    if (hw.key("stack", {1052.0f, 38.0f, 86.0f, 56.0f}, "Stack", 20.0f, stack_ ? Hardware::Key::Main : Hardware::Key::Plain)) stack_ = !stack_;
+    if (hw.key("stack", {1094.0f, 38.0f, 68.0f, 56.0f}, "Stack", 19.0f, lit(stack_))) stack_ = !stack_;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("%s", stack_ ? "On: a pad plays along with the others in its column" : "Off: a pad replaces what its column plays");
 
-    if (hw.key("suggest", {1146.0f, 38.0f, 98.0f, 56.0f}, "Suggest", 20.0f, suggest_ ? Hardware::Key::Main : Hardware::Key::Plain))
+    if (hw.key("suggest", {1168.0f, 38.0f, 76.0f, 56.0f}, "Suggest", 18.0f, lit(suggest_)))
         suggest_ = !suggest_;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Show what would fit in place of the part you pressed last");
 
     drawPads(hw, mix);
     if (suggest_) drawAlsoFits(hw, mix);
-    else drawFaders(hw, mix);
+    else {
+        drawFaders(hw, mix);
+        hw.text({1010.0f, 436.0f, 234.0f, 26.0f}, "Hold for an effect", TextKind::Plain, 20.0f, hw.theme().text);
+        held_ = drawEffectKeys(hw, {1010.0f, 468.0f, 234.0f, 194.0f}, 3, 16.0f, c.held);
+    }
     drawSections(hw, mix);
 
     if (hw.key("projects", {52.0f, 692.0f, 130.0f, 54.0f}, "Projects", 22.0f)) action = Action::Projects;
+    if (hw.key("help", {188.0f, 692.0f, 28.0f, 54.0f}, "?", 20.0f) || ImGui::IsKeyPressed(ImGuiKey_F1, false)) action = Action::Help;
     if (hw.key("songs", {890.0f, 692.0f, 76.0f, 54.0f}, "Songs", 19.0f)) action = Action::Songs;
     if (hw.key("mix", {974.0f, 692.0f, 60.0f, 54.0f}, "Mix", 19.0f)) action = Action::Mix;  // export, effects, ...
     drawRecord(hw, c);
     const bool on = heard.playing || mix.loading();
     if (hw.key("play", {1140.0f, 692.0f, 104.0f, 54.0f}, mix.loading() ? "Loading" : on ? "Stop" : "Play", 26.0f, Hardware::Key::Dark)) {
-        if (heard.playing) mix.stop();
-        else mix.play();
+        togglePlay(c);
     }
 
     std::string note = mix.error().empty() ? projects.error() : mix.error();
@@ -128,12 +137,50 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     return action;
 }
 
+void JamScreen::useShortcuts(const Context& c)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || io.KeyAlt || io.KeySuper) return;
+    const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
+    auto& mix = c.mix;
+    if (io.KeyCtrl) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z)) io.KeyShift ? mix.redo() : mix.undo();
+        if (ImGui::IsKeyPressed(ImGuiKey_Y)) mix.redo();
+        return;
+    }
+    if (pressed(ImGuiKey_Space)) togglePlay(c);
+    if (pressed(ImGuiKey_M)) toggleMute(mix);
+    if (pressed(ImGuiKey_S)) toggleSolo(mix);
+    if (pressed(ImGuiKey_R)) toggleRecord(c);
+}
+
+void JamScreen::togglePlay(const Context& c)
+{
+    if (c.heard.playing) c.mix.stop();
+    else c.mix.play();
+}
+
+void JamScreen::toggleMute(session::MixSession& mix)
+{
+    if (chosen_ >= 0) mix.setMute(chosen_, !mix.slot(chosen_).mute);
+}
+
+void JamScreen::toggleSolo(session::MixSession& mix)
+{
+    mix.setSolo(mix.solo() >= 0 ? -1 : chosen_);
+}
+
 void JamScreen::drawRecord(Hardware& hw, const Context& c)
 {
+    const bool on = c.mixer.recorder().status().recording;
+    if (hw.key("record", {1042.0f, 692.0f, 90.0f, 54.0f}, on ? "Stop rec" : "Record", 19.0f, on ? Hardware::Key::Main : Hardware::Key::Warn))
+        toggleRecord(c);
+}
+
+void JamScreen::toggleRecord(const Context& c)
+{
     Recorder& recorder = c.mixer.recorder();
-    const bool on = recorder.status().recording;
-    if (!hw.key("record", {1042.0f, 692.0f, 90.0f, 54.0f}, on ? "Stop rec" : "Record", 19.0f, on ? Hardware::Key::Main : Hardware::Key::Warn)) return;
-    if (on) {
+    if (recorder.status().recording) {
         recorder.stop();
         savedUntil_ = ImGui::GetTime() + 6.0;
     } else if (c.mixer.sampleRate() > 0.0) {
@@ -145,9 +192,25 @@ void JamScreen::drawRecord(Hardware& hw, const Context& c)
     }
 }
 
+// A name dragged up or down: a line shows where the song goes, letting go puts it there.
+void JamScreen::drawReorder(Hardware& hw, session::MixSession& mix)
+{
+    if (moving_.empty()) return;
+    const auto songs = session::padSongs(mix);
+    const float step = kRowHeight + kGap, top = kWell.y + kGap * 0.5f;
+    const float mouse = (ImGui::GetIO().MousePos.y - hw.at(0.0f, 0.0f).y) / hw.scale();
+    const int last = std::min(kRows, static_cast<int>(songs.size()) - firstRow_);
+    const int row = std::clamp(static_cast<int>(std::lround((mouse - top) / step)), 0, std::max(0, last));
+    hw.well({34.0f, top + static_cast<float>(row) * step - 2.0f, 166.0f, 4.0f});
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+    const auto at = static_cast<size_t>(firstRow_ + row);
+    mix.moveSong(moving_, at < songs.size() ? songs[at]->hash : std::string());
+    moving_.clear();
+}
+
 void JamScreen::drawScreen(Hardware& hw, const Context& c) const
 {
-    auto& [mix, projects, mixer, settings, heard] = c;
+    auto& [mix, projects, mixer, settings, heard, held] = c;
     const Box b{250.0f, 28.0f, 470.0f, 84.0f};
     std::string part = "Press a pad";
     if (const auto* song = chosen_ >= 0 ? mix.song(mix.slot(chosen_).ticket) : nullptr) {
@@ -229,9 +292,11 @@ void JamScreen::drawPads(Hardware& hw, session::MixSession& mix)
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Take it out of this project. It stays in your library.");
         }
         // The name: click it to make the mix follow this song's tempo and key.
-        if (!asked && hw.area("master", {34.0f, y, over ? 116.0f : 166.0f, kRowHeight}) && !mix.loading() && mix.idle()) mix.setMaster(song.ticket);
-        if (!asked && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("%s\n%s", song.title.c_str(),
+        const bool named = !asked && hw.area("master", {34.0f, y, over ? 116.0f : 166.0f, kRowHeight});
+        if (named && moving_.empty() && mix.idle()) mix.setMaster(song.ticket);
+        if (!asked && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 8.0f)) moving_ = song.hash;
+        if (!asked && moving_.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s\n%s\nDrag: another row", song.title.c_str(),
                               mix.masterTicket() == song.ticket ? "The mix follows this song's tempo and key"
                               : mix.idle()                      ? "Click: the mix follows this song's tempo and key"
                                                                 : "Stop to let the mix follow this song");
@@ -260,6 +325,7 @@ void JamScreen::drawPads(Hardware& hw, session::MixSession& mix)
             break;
         }
     }
+    drawReorder(hw, mix);
     if (mix.idle()) note_.clear();
     if (count > kRows) {
         if (hw.key("up", {34.0f, 120.0f, 78.0f, 28.0f}, "Up", 16.0f)) --firstRow_;
@@ -328,10 +394,10 @@ void JamScreen::drawFaders(Hardware& hw, session::MixSession& mix)
         const float x = 1024.0f + static_cast<float>(c) * step;
         float gain = s >= 0 ? mix.slot(s).gain : 1.0f;
         ImGui::PushID(static_cast<int>(c));
-        if (hw.fader("volume", {x, 160.0f, 34.0f, 466.0f}, gain, 0.0f, project::kMaxGain, s >= 0)) mix.setGain(s, gain);
+        if (hw.fader("volume", {x, 156.0f, 34.0f, 236.0f}, gain, 0.0f, project::kMaxGain, s >= 0)) mix.setGain(s, gain);
         ImGui::PopID();
         const float room = std::min(48.0f, step - 6.0f);
-        hw.text({x + 17.0f - room * 0.5f, 636.0f, room, 26.0f}, capital(std::string_view(columns[c]).substr(0, columns.size() > 4 ? 2 : 3)), TextKind::Plain, 18.0f, t.text,
+        hw.text({x + 17.0f - room * 0.5f, 400.0f, room, 26.0f}, capital(std::string_view(columns[c]).substr(0, columns.size() > 4 ? 2 : 3)), TextKind::Plain, 18.0f, t.text,
                 Hardware::Align::Centre);
     }
 }

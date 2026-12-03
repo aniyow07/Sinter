@@ -41,11 +41,12 @@ SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
 
     const Theme& t = hw.theme();
     Action action = Action::None;
+    const bool searched = list_.searching();  // then Esc empties the search, and does not leave
     list_.drawBar(hw, 52.0f, 132.0f, 1176.0f);
     const int picked = static_cast<int>(mix.projectSongs().size());
     hw.logo(52.0f, 44.0f, 40.0f);
     hw.screen({340.0f, 28.0f, 470.0f, 84.0f}, "Choose the songs", picked == 1 ? "1 song chosen" : std::to_string(picked) + " songs chosen");
-    if (hw.key("done", {1024.0f, 38.0f, 204.0f, 56.0f}, "Start", 26.0f, Hardware::Key::Main)) {
+    if (hw.key("done", {1024.0f, 38.0f, 204.0f, 56.0f}, "Start", 26.0f, Hardware::Key::Main) || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
         action = Action::Done;
         note_.clear();
     }

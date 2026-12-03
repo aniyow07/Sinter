@@ -46,7 +46,7 @@ public:
     bool key(const char* id, const Box& box, std::string_view label, float size = 20.0f, Key kind = Key::Plain);
     bool area(const char* id, const Box& box);  // an invisible button
     bool slider(const char* id, const Box& box, float& value, float low, float high);
-    bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim
+    bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim; double-click: 1
     enum class Pad { None, Off, Waiting, On, Hint };  // None: nothing to play here; Hint: a lit edge, fits well
     bool pad(const char* id, const Box& box, Pad state, bool chosen);
     void led(const Box& box, bool on);

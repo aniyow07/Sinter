@@ -1,10 +1,14 @@
 # sinter_ui: ImGui panels (the library map) and the beat visuals (SDL GPU shaders). UI thread only.
 
 add_library(sinter_ui STATIC
+  effect_keys.cpp
+  effect_keys.h
   fonts.cpp
   fonts.h
   hardware.cpp
   hardware.h
+  help_screen.cpp
+  help_screen.h
   jam_screen.cpp
   jam_screen.h
   library_map.cpp

@@ -980,47 +980,48 @@ void DevPanel::drawExport(bool ready)
 
 void DevPanel::updateHoldKeys()
 {
-    static constexpr std::array<ImGuiKey, 3> kKeys = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3};
+    using Effects = dsp::HoldEffects;
     const ImGuiIO& io = ImGui::GetIO();
-    const bool typing = io.WantTextInput || !holdKeys_;
-    for (int k = 0; k < 3; ++k)  // a new press takes over
-        if (!typing && ImGui::IsKeyPressed(kKeys[static_cast<size_t>(k)], false)) holdKey_ = k + 1;
-    if (holdKey_ > 0 && (typing || !ImGui::IsKeyDown(kKeys[static_cast<size_t>(holdKey_ - 1)]))) {
-        holdKey_ = 0;  // released: fall back to another key still held
-        for (int k = 0; k < 3 && !typing; ++k)
-            if (ImGui::IsKeyDown(kKeys[static_cast<size_t>(k)])) holdKey_ = k + 1;
+    const bool keys = holdKeys_ && !io.WantTextInput && !io.KeyCtrl;
+    Effects::Held held = screenHold_;
+    for (int k = 0; k < Effects::kCount; ++k) {
+        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + k);
+        const Effects::Held bit = Effects::bit(Effects::kEffects[static_cast<size_t>(k)].kind);
+        if (keys && ImGui::IsKeyPressed(key, false)) pressed_ |= bit;
+        if (!ImGui::IsKeyDown(key) || !holdKeys_ || io.WantTextInput) pressed_ &= ~bit;
     }
-    if (!mixer_.playing()) holdKey_ = 0;
-    const int held = holdKey_ != 0 ? holdKey_ : mixer_.playing() ? screenHold_ : 0;
-    if (held == 1) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
-    mixer_.setHoldEffect(static_cast<dsp::HoldEffects::Effect>(held));
+    held |= pressed_;
+    if (!mixer_.playing()) held = pressed_ = 0;
+    const Effects::Held stutter = Effects::bit(Effects::Kind::Stutter);
+    if ((held & stutter) != 0) mixer_.setStutterBeats(io.KeyShift ? 0.25 : 0.125);
+    held_ = held;
+    mixer_.setHoldEffects(held);
     mixer_.holdChanges(held != 0);  // picks made during a hold land together after it
 }
 
 void DevPanel::releaseHold()
 {
-    holdKey_ = 0;
-    screenHold_ = 0;
-    mixer_.setHoldEffect(dsp::HoldEffects::Effect::None);
+    held_ = screenHold_ = pressed_ = 0;
+    mixer_.setHoldEffects(0);
     mixer_.holdChanges(false);
 }
 
 void DevPanel::drawHoldEffects()
 {
     if (!mixer_.playing()) return;
-    static constexpr std::array<const char*, 3> kNames = {"1 stutter", "2 filter", "3 tape stop"};
     ImGui::TextDisabled("Hold:");
-    for (int k = 0; k < 3; ++k) {
-        ImGui::SameLine();
-        if (holdKey_ == k + 1) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "[%s]", kNames[static_cast<size_t>(k)]);
-        else ImGui::TextDisabled(" %s ", kNames[static_cast<size_t>(k)]);
+    for (int k = 0; k < dsp::HoldEffects::kCount; ++k) {
+        const auto& effect = dsp::HoldEffects::kEffects[static_cast<size_t>(k)];
+        if (k != 5) ImGui::SameLine();  // two lines
+        const bool on = (held_ & dsp::HoldEffects::bit(effect.kind)) != 0;
+        if (on) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "[%d %s]", k + 1, effect.name);
+        else ImGui::TextDisabled(" %d %s ", k + 1, effect.name);
+        ImGui::SetItemTooltip("%s", effect.help);
     }
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
-    ImGui::SetItemTooltip("Hold a key for an effect on the whole mix; let go and the music is back on the beat.\n"
-                          "1 repeats the last 1/8 beat (with Shift: 1/4), 2 sweeps a low-pass down over 2 beats,\n"
-                          "3 slows the mix to a stop over 1 beat.\n"
-                          "Picks made while holding wait, then land together on the next bar.");
+    ImGui::SetItemTooltip("Hold a key for an effect on the whole mix, or several together; let go and the music is\n"
+                          "back on the beat. Picks made while holding wait, then land together on the next bar.");
     if (const int waiting = mixer_.heldChanges(); waiting > 0) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "%d %s waiting", waiting, waiting == 1 ? "pick" : "picks");

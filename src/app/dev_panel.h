@@ -46,8 +46,10 @@ public:
     library::Library& library() noexcept { return library_; }
     Exporter& exporter() noexcept { return exporter_; }
     void chooseImports() { openImportDialog(); }
-    void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1, 2, 3; off where numbers are typed
-    void setHeldOnScreen(int effect) noexcept { screenHold_ = effect; }  // each frame: 1..3, 0 none
+    void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1 to 9; off where numbers are typed
+    void setHeldOnScreen(dsp::HoldEffects::Held held) noexcept { screenHold_ = held; }  // each frame
+    dsp::HoldEffects::Held heldEffects() const noexcept { return held_; }  // keys and screen
+    void importFile(const std::string& path) { library_.import(path); }
     void setSoundDelay(float ms) noexcept { syncCalibrationMs_ = ms; }
     float soundDelay() const noexcept { return syncCalibrationMs_; }
     session::MixSession& mix() noexcept { return mix_; }
@@ -68,7 +70,7 @@ private:
     void drawExport(bool ready);
     void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
     void drawSync();    // the heard beat flashing, slot levels, latency calibration
-    void updateHoldKeys();  // once per frame: keys 1/2/3 held -> Mixer::setHoldEffect
+    void updateHoldKeys();  // once per frame: keys 1 to 9 held -> Mixer::setHoldEffects
     void drawHoldEffects();
     void openImportDialog();
     static void onImportChosen(void* userdata, const char* const* files, int filter);
@@ -105,10 +107,10 @@ private:
     double syncBpm_ = 0.0;
     ui::VisualInput visualInput_;
     bool visualsOn_ = true;
-    // Hold-to-play effects: the key held most recently wins (0 none, 1 stutter, 2 filter, 3 tape stop).
-    int holdKey_ = 0;
+    dsp::HoldEffects::Held held_ = 0;        // what the mixer was told
+    dsp::HoldEffects::Held screenHold_ = 0;  // held with the mouse
+    dsp::HoldEffects::Held pressed_ = 0;     // pressed while playing: only those count while down
     bool holdKeys_ = true;
-    int screenHold_ = 0;  // held with the mouse
     std::string visualsStatus_;
 
     // Recording the mixer to files (Mixer::recorder()).

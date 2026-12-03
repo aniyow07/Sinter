@@ -93,9 +93,9 @@ public:
     void setMute(int slot, bool muted) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
-    // Hold-to-play effect on the whole mix (before the limiter), from the next audio block:
-    // the effect whose key is held now, None on release. See dsp/hold_effects.h.
-    void setHoldEffect(dsp::HoldEffects::Effect effect) noexcept;
+    // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
+    // ones held now, 0 on release. See dsp/hold_effects.h.
+    void setHoldEffects(dsp::HoldEffects::Held held) noexcept;
     void setStutterBeats(double beats) noexcept;  // stutter slice: 0.125 or 0.25 beat (clamped 1/32..1)
     // Loudness matching on (each part's matchGain) or off (raw). Ramped; heard after the
     // ~100 ms the worker renders ahead.
@@ -216,7 +216,7 @@ private:
     std::array<std::atomic<float>, kRings> gains_{};
     std::array<std::atomic<bool>, kRings> mutes_{};
     std::atomic<float> masterGain_{1.0f};
-    std::atomic<int> holdEffect_{0};          // dsp::HoldEffects::Effect
+    std::atomic<dsp::HoldEffects::Held> holdEffects_{0};
     std::atomic<double> stutterBeats_{0.125};
     std::atomic<bool> matched_{true};
     std::atomic<float> peak_{0.0f};         // audio -> main, reset by status()

@@ -10,7 +10,9 @@ add_library(sinter_session STATIC
   part_lock.cpp
   part_lock.h
   project_session.cpp
-  project_session.h)
+  project_session.h
+  undo_history.cpp
+  undo_history.h)
 sinter_configure_target(sinter_session)
 
 target_link_libraries(sinter_session

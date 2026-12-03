@@ -37,17 +37,10 @@ MixScreen::Action MixScreen::draw(Hardware& hw, const Context& c)
 
     drawExport(hw, c);
 
-    hw.text({kLeft, 350.0f, 800.0f, 34.0f}, "Hold for an effect (or keys 1, 2, 3)", TextKind::Plain, 24.0f, t.text);
-    held_ = 0;
-    static constexpr const char* kEffects[] = {"1 Stutter", "2 Filter", "3 Tape stop"};
-    for (int i = 0; i < 3; ++i) {
-        ImGui::PushID(i);
-        hw.key("effect", {kLeft + static_cast<float>(i) * 382.0f, 394.0f, 364.0f, 96.0f}, kEffects[i], 26.0f);
-        if (ImGui::IsItemActive()) held_ = i + 1;
-        ImGui::PopID();
-    }
+    hw.text({kLeft, 322.0f, 1128.0f, 34.0f}, "Hold for an effect, or several together with keys 1 to 9", TextKind::Plain, 24.0f, t.text);
+    held_ = drawEffectKeys(hw, {kLeft, 366.0f, 1128.0f, 168.0f}, 5, 22.0f, c.held);
 
-    hw.text({kLeft, 550.0f, 800.0f, 34.0f}, "How it plays", TextKind::Plain, 24.0f, t.text);
+    hw.text({kLeft, 556.0f, 800.0f, 34.0f}, "How it plays", TextKind::Plain, 24.0f, t.text);
     if (hw.key("matched", {kLeft, 594.0f, 555.0f, 70.0f}, c.mix.matched() ? "Same loudness: on" : "Same loudness: off", 22.0f,
                lit(c.mix.matched())))
         c.mix.setMatched(!c.mix.matched());

@@ -1,5 +1,5 @@
-// HoldEffects: stutter, low-pass sweep and tape stop while a key is held; on release the live
-// signal comes back exactly, without a click.
+// HoldEffects: what each effect does while its key is held; on release the live signal comes back
+// exactly, without a click, and tails end by themselves.
 
 #include "dsp/hold_effects.h"
 #include "common/realtime_guard.h"
@@ -12,7 +12,9 @@
 #include <vector>
 
 using sinter::dsp::HoldEffects;
-using Effect = HoldEffects::Effect;
+using sinter::dsp::EffectTime;
+using Kind = HoldEffects::Kind;
+using Held = HoldEffects::Held;
 
 namespace {
 
@@ -31,8 +33,8 @@ std::vector<float> sine(double hz, double amplitude, size_t frames)
 
 // Runs `input` (mono, the same in both channels) through the effects in blocks; `held(frame)`
 // says which key is down at the start of each block.
-std::vector<float> run(const std::vector<float>& input, const std::function<Effect(size_t)>& held,
-                       double stutterBeats = 0.125)
+std::vector<float> run(const std::vector<float>& input, const std::function<Held(size_t)>& held,
+                       double stutterBeats = 0.125, bool sameSides = true)
 {
     HoldEffects fx;
     fx.prepare(kRate);
@@ -40,9 +42,9 @@ std::vector<float> run(const std::vector<float>& input, const std::function<Effe
     for (size_t at = 0; at < input.size(); at += kBlock) {
         const int n = static_cast<int>(std::min<size_t>(kBlock, input.size() - at));
         [[maybe_unused]] const sinter::rt::ScopedRealtime realtime;  // debug builds: no allocation
-        fx.process(out.data() + at, right.data() + at, n, held(at), kFramesPerBeat, stutterBeats);
+        fx.process(out.data() + at, right.data() + at, n, held(at), EffectTime{kFramesPerBeat, static_cast<double>(at) / kFramesPerBeat, stutterBeats});
     }
-    for (size_t i = 0; i < out.size(); ++i) REQUIRE(out[i] == right[i]);  // both channels alike
+    for (size_t i = 0; sameSides && i < out.size(); ++i) REQUIRE(out[i] == right[i]);
     return out;
 }
 
@@ -65,7 +67,7 @@ double rms(const std::vector<float>& x, size_t from, size_t to)
 TEST_CASE("hold effects: nothing held passes the signal through untouched")
 {
     const auto in = sine(220.0, 0.5, 48000);
-    const auto out = run(in, [](size_t) { return Effect::None; });
+    const auto out = run(in, [](size_t) { return 0u; });
     CHECK(out == in);
 }
 
@@ -74,7 +76,7 @@ TEST_CASE("hold effects: stutter repeats the 1/8 beat before the press, then lan
     std::vector<float> in(96000);
     for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<float>(i) * 1e-5f;  // every frame its own value
     constexpr size_t kPress = 24000, kRelease = 48000;
-    const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? Effect::Stutter : Effect::None; });
+    const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(Kind::Stutter) : 0u; });
 
     constexpr size_t kSlice = 3000;  // 1/8 of 24000
     for (size_t f = kPress + kFade; f < kRelease; f += 97) {
@@ -91,7 +93,7 @@ TEST_CASE("hold effects: stutter, press and release never click")
     const auto in = sine(220.0, 0.5, 96000);
     const float natural = maxStep(in, 0, in.size());
     for (double beats : {0.125, 0.25}) {
-        const auto out = run(in, [](size_t f) { return f >= 12000 && f < 60000 ? Effect::Stutter : Effect::None; }, beats);
+        const auto out = run(in, [](size_t f) { return f >= 12000 && f < 60000 ? HoldEffects::bit(Kind::Stutter) : 0u; }, beats);
         CAPTURE(beats);
         CHECK(maxStep(out, 0, out.size()) < natural + 0.012f);
     }
@@ -101,7 +103,7 @@ TEST_CASE("hold effects: the filter sweeps down to 300 Hz over 2 beats and lets 
 {
     const auto high = sine(5000.0, 0.5, 96000);
     const auto low = sine(100.0, 0.5, 96000);
-    auto heldFromStart = [](size_t) { return Effect::Filter; };
+    auto heldFromStart = [](size_t) { return HoldEffects::bit(Kind::Filter); };
     const auto outHigh = run(high, heldFromStart);
     const auto outLow = run(low, heldFromStart);
     // At first the filter is wide open; after 2 beats (48000 frames) it sits at 300 Hz.
@@ -116,7 +118,7 @@ TEST_CASE("hold effects: tape stop slows to half speed halfway, to silence after
 {
     const auto in = sine(1000.0, 0.5, 96000);
     constexpr size_t kPress = 12000, kRelease = 60000;
-    const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? Effect::TapeStop : Effect::None; });
+    const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(Kind::TapeStop) : 0u; });
 
     // Halfway through the stop the pitch is about half: count zero crossings over 20 ms.
     const size_t mid = kPress + 12000;
@@ -135,11 +137,99 @@ TEST_CASE("hold effects: switching from one effect to another crossfades without
 {
     const auto in = sine(220.0, 0.5, 96000);
     const auto out = run(in, [](size_t f) {
-        if (f < 12000) return Effect::None;
-        if (f < 36000) return Effect::Filter;
-        if (f < 60000) return Effect::Stutter;
-        return Effect::None;
+        if (f < 12000) return 0u;
+        if (f < 36000) return HoldEffects::bit(Kind::Filter);
+        if (f < 60000) return HoldEffects::bit(Kind::Stutter);
+        return 0u;
     });
     CHECK(maxStep(out, 0, out.size()) < maxStep(in, 0, in.size()) + 0.012f);
     for (size_t f = 60000 + kFade; f < in.size(); ++f) REQUIRE(out[f] == in[f]);
+}
+
+TEST_CASE("hold effects: the replacing effects give the live signal back exactly, without a click")
+{
+    const auto in = sine(220.0, 0.5, 96000);
+    constexpr size_t kPress = 12000, kRelease = 60000;
+    for (const Kind k : {Kind::BassCut, Kind::Reverse, Kind::Gate, Kind::Crush}) {
+        const auto out = run(in, [&](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(k) : 0u; });
+        CAPTURE(static_cast<int>(k));
+        for (size_t f = 0; f < kPress; ++f) REQUIRE(out[f] == in[f]);
+        for (size_t f = kRelease + kFade; f < in.size(); ++f) REQUIRE(out[f] == in[f]);
+        if (k != Kind::Crush) CHECK(maxStep(out, 0, out.size()) < maxStep(in, 0, in.size()) + 0.012f);
+        double change = 0.0;
+        for (size_t f = kPress + kFade; f < kRelease; ++f) change = std::max<double>(change, std::abs(out[f] - in[f]));
+        CHECK(change > 0.01);  // it does something
+    }
+}
+
+TEST_CASE("hold effects: bass cut takes the lows and keeps the highs")
+{
+    const auto low = sine(60.0, 0.5, 96000), high = sine(5000.0, 0.5, 96000);
+    const auto held = [](size_t) { return HoldEffects::bit(Kind::BassCut); };
+    const auto outLow = run(low, held), outHigh = run(high, held);
+    CHECK(20.0 * std::log10(rms(outLow, 60000, 96000) / rms(low, 60000, 96000)) < -35.0);
+    CHECK(rms(outHigh, 60000, 96000) > 0.9 * rms(high, 60000, 96000));
+}
+
+TEST_CASE("hold effects: reverse plays the last beat backwards")
+{
+    std::vector<float> in(96000);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<float>(i) * 1e-5f;
+    constexpr size_t kPress = 48000;
+    const auto out = run(in, [&](size_t f) { return f >= kPress ? HoldEffects::bit(Kind::Reverse) : 0u; });
+    for (size_t k = 1000; k < 23000; k += 97) CHECK(out[kPress + k] == doctest::Approx(in[kPress - 1 - k]).epsilon(1e-5));
+}
+
+TEST_CASE("hold effects: the gate follows the master grid, not the press")
+{
+    const std::vector<float> in(48000, 0.5f);
+    const auto out = run(in, [](size_t f) { return f >= 7200 ? HoldEffects::bit(Kind::Gate) : 0u; });  // off the grid
+    for (size_t step = 2; step < 8; ++step) {  // steps of 6000 frames: on for 3000, off for 3000
+        CHECK(out[step * 6000 + 1500] == doctest::Approx(0.5f));
+        CHECK(out[step * 6000 + 4500] == 0.0f);
+    }
+}
+
+TEST_CASE("hold effects: echo repeats every 3/4 beat, then is silent by itself")
+{
+    std::vector<float> in(30 * 48000, 0.0f);
+    for (size_t i = 0; i < 2400; ++i) in[12000 + i] = static_cast<float>(0.5 * std::sin(0.03 * static_cast<double>(i)));
+    const auto out = run(in, [](size_t f) { return f < 24000 ? HoldEffects::bit(Kind::Echo) : 0u; });
+    CHECK(rms(out, 30000, 32400) > 0.1);  // the first repeat (18000 frames later), after the release
+    CHECK(rms(out, 48000, 50400) > 0.05);
+    CHECK(rms(out, 33000, 47900) < 1e-3);  // quiet between them
+    for (size_t f = 20 * 48000; f < in.size(); ++f) REQUIRE(out[f] == 0.0f);
+}
+
+TEST_CASE("hold effects: reverb rings on, dies away and ends without a step")
+{
+    auto in = sine(500.0, 0.5, 8 * 48000);
+    std::fill(in.begin() + 48000, in.end(), 0.0f);
+    const auto out = run(in, [](size_t f) { return f < 48000 ? HoldEffects::bit(Kind::Reverb) : 0u; }, 0.125, false);
+    CHECK(rms(out, 49000, 60000) > 0.01);
+    CHECK(rms(out, 4 * 48000, 5 * 48000) < 0.1 * rms(out, 49000, 60000));
+    for (size_t f = 7 * 48000; f < out.size(); ++f) REQUIRE(out[f] == 0.0f);
+    CHECK(maxStep(out, 5 * 48000, out.size()) < 1e-3f);
+    float top = 0.0f;
+    for (const float x : out) top = std::max(top, std::abs(x));
+    CHECK(top < 2.0f);
+}
+
+TEST_CASE("hold effects: several at once, and a stop fades the tails out")
+{
+    const auto in = sine(220.0, 0.5, 96000);
+    Held all = 0;
+    for (const auto& e : HoldEffects::kEffects) all |= HoldEffects::bit(e.kind);
+    const auto out = run(in, [&](size_t f) { return f >= 12000 && f < 60000 ? all : 0u; }, 0.125, false);
+    for (const float x : out) REQUIRE(std::isfinite(x));
+
+    HoldEffects fx;
+    fx.prepare(kRate);
+    std::vector<float> l(in.begin(), in.begin() + 24000), r = l;
+    fx.process(l.data(), r.data(), 24000, HoldEffects::bit(Kind::Echo), EffectTime{6000.0, 0.0, 0.125});
+    CHECK(fx.active());
+    std::vector<float> left(4800, 0.0f), right(4800, 0.0f);
+    fx.process(left.data(), right.data(), 4800, 0u, EffectTime{6000.0, 0.0, 0.125}, false);
+    CHECK_FALSE(fx.active());
+    CHECK(left[kFade + 1] == 0.0f);
 }

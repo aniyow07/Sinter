@@ -253,3 +253,17 @@ TEST_CASE_FIXTURE(Fixture, "pads: the song that leads stays while the mix plays;
     CHECK_FALSE(mix.inProject(song(1).hash));
     CHECK(state(1, "vocals") == PadState::Off);
 }
+
+TEST_CASE_FIXTURE(Fixture, "pads: songs move to another row")
+{
+    mix.addSong(song(0));
+    mix.addSong(song(1));
+    const std::string a = mix.projectSongs()[0].hash, b = mix.projectSongs()[1].hash;
+    mix.moveSong(b, a);
+    CHECK(mix.projectSongs()[0].hash == b);
+    mix.moveSong(b, "");
+    CHECK(mix.projectSongs()[0].hash == a);
+    mix.moveSong(a, a);
+    CHECK(mix.projectSongs()[0].hash == a);
+    CHECK(mix.projectSongs().size() == 2);
+}

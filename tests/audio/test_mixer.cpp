@@ -393,7 +393,7 @@ TEST_CASE("mixer: a held effect plays on the mix, and the mix is back on release
     // 2 s count-in, then the part. Tape stop held from 3.0 s to 4.0 s of playback (1 beat = 0.5 s).
     const auto left = play(mixer, 5.0, [&](size_t frame) {
         const double t = static_cast<double>(frame) / kRate;
-        mixer.setHoldEffect(t >= 3.0 && t < 4.0 ? dsp::HoldEffects::Effect::TapeStop : dsp::HoldEffects::Effect::None);
+        mixer.setHoldEffects(t >= 3.0 && t < 4.0 ? dsp::HoldEffects::bit(dsp::HoldEffects::Kind::TapeStop) : 0u);
     });
     const auto status = mixer.status();
     mixer.stop();

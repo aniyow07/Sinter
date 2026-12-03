@@ -58,6 +58,7 @@ MixSession::MixSession(Mixer& mixer, Player& player, const library::Library& lib
     : mixer_(mixer), player_(player), library_(library)
 {
     for (const library::Role role : library::kRoles) addSlot(role);
+    undo_.restart(state());
 }
 
 std::vector<const library::SongEntry*> MixSession::songs() const
@@ -114,6 +115,18 @@ bool MixSession::dropSong(const std::string& hash)
     return true;
 }
 
+void MixSession::moveSong(const std::string& hash, const std::string& before)
+{
+    const auto find = [&](const std::string& h) {
+        return std::find_if(projectSongs_.begin(), projectSongs_.end(), [&](const auto& s) { return s.hash == h; });
+    };
+    const auto from = find(hash);
+    if (from == projectSongs_.end() || hash == before) return;
+    const project::SongRef moved = *from;
+    projectSongs_.erase(from);
+    projectSongs_.insert(before.empty() ? projectSongs_.end() : find(before), moved);
+}
+
 int MixSession::usedSlots() const
 {
     return static_cast<int>(std::count_if(slots_.begin(), slots_.end(), [](const Slot& s) { return s.used; }));
@@ -134,7 +147,7 @@ void MixSession::addSlot(library::Role role)
         at(s) = fresh;
         playing_[static_cast<size_t>(s)] = {};
         mixer_.setGain(s, fresh.gain);
-        mixer_.setMute(s, fresh.mute);
+        applyMutes();
         return;
     }
 }
@@ -204,7 +217,87 @@ void MixSession::setGain(int s, float gain)
 void MixSession::setMute(int s, bool mute)
 {
     at(s).mute = mute;
-    mixer_.setMute(s, mute);
+    applyMutes();
+}
+
+void MixSession::setSolo(int s)
+{
+    if (s == solo_) return;
+    solo_ = s;
+    applyMutes();
+}
+
+void MixSession::applyMutes()
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) mixer_.setMute(s, slot(s).mute || (solo_ >= 0 && s != solo_));
+}
+
+MixState MixSession::state() const
+{
+    MixState now;
+    for (size_t s = 0; s < slots_.size(); ++s) {
+        const auto& slot = slots_[s];
+        if (!slot.used) continue;
+        project::Slot kept = slot.wanted;
+        kept.role = library::roleKey(slot.role);
+        kept.gain = slot.gain;
+        kept.mute = slot.mute;
+        now.slots[s] = std::move(kept);
+    }
+    now.master = masterWanted_;
+    now.songs = projectSongs_;
+    return now;
+}
+
+// A slot that was removed while its part was decoding is busy until that ends.
+bool MixSession::canRestore(const MixState& state) const
+{
+    for (int s = 0; s < Mixer::kSlots; ++s)
+        if (state.slots[static_cast<size_t>(s)] && !slot(s).used && slotLoading(s)) return false;
+    return true;
+}
+
+void MixSession::restore(const MixState& state)
+{
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto& wanted = state.slots[static_cast<size_t>(s)];
+        if (!wanted) {
+            if (slot(s).used) removeSlot(s);
+            continue;
+        }
+        if (!slot(s).used) playing_[static_cast<size_t>(s)] = {};
+        Slot back;  // its song is looked up by resolve()
+        back.used = true;
+        back.role = library::roleFromKey(wanted->role).value_or(library::Role::Texture);
+        back.gain = wanted->gain;
+        back.mute = wanted->mute;
+        back.wanted = *wanted;
+        at(s) = std::move(back);
+        mixer_.setGain(s, wanted->gain);
+    }
+    if (idle()) {  // what plays keeps its tempo and key
+        masterWanted_ = state.master;
+        masterTicket_ = 0;
+    }
+    projectSongs_ = state.songs;
+    resolve();
+    applyMutes();
+}
+
+void MixSession::undo()
+{
+    if (dragging_ || !canUndo() || !canRestore(undo_.undoTo())) return;
+    const MixState to = undo_.undoTo();
+    restore(to);
+    undo_.undone(state());
+}
+
+void MixSession::redo()
+{
+    if (dragging_ || !canRedo() || !canRestore(undo_.redoTo())) return;
+    const MixState to = undo_.redoTo();
+    restore(to);
+    undo_.redone(state());
 }
 
 void MixSession::songRemoved(std::int64_t ticket)
@@ -296,6 +389,7 @@ void MixSession::normalize(Slot& slot) const
 void MixSession::update()
 {
     resolve();
+    if (!dragging_) undo_.observe(state());
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
 }
@@ -566,6 +660,7 @@ project::Project MixSession::capture() const
 void MixSession::apply(const project::Project& p)
 {
     for (int s = 0; s < Mixer::kSlots; ++s) removeSlot(s);
+    solo_ = -1;
     masterTicket_ = 0;
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
@@ -581,6 +676,7 @@ void MixSession::apply(const project::Project& p)
         setMute(s, saved.mute);
     }
     resolve();
+    undo_.restart(state());
 }
 
 }  // namespace sinter::session
