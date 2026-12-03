@@ -41,7 +41,17 @@ std::string percent(const char* what, double part)
     return text;
 }
 
-std::string facts(const library::SongEntry& song)
+// Songs are worked on one at a time, and a delete waits for its turn.
+bool othersBusy(const library::Library& library)
+{
+    using State = library::SongEntry::State;
+    for (const auto& s : library.songs())
+        if (s.splittingSix || s.state == State::Queued || s.state == State::Checking || s.state == State::Splitting || s.state == State::Analyzing)
+            return true;
+    return false;
+}
+
+std::string facts(const library::SongEntry& song, const library::Library& library)
 {
     switch (song.state) {
     case State::Queued: return "Waiting";
@@ -51,7 +61,7 @@ std::string facts(const library::SongEntry& song)
     case State::Failed: return "Failed: " + song.error;
     case State::Ready: break;
     }
-    if (song.removing) return "Deleting";
+    if (song.removing) return othersBusy(library) ? "Will be deleted after the songs being added" : "Deleting...";
     if (song.splittingSix) return percent("Splitting in 6", song.progress);
     if (!song.removeError.empty()) return "Not deleted: " + song.removeError;
     if (!song.sixError.empty()) return "Split in 6 failed: " + song.sixError;
@@ -112,11 +122,10 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
     const int count = static_cast<int>(songs.size());
     const bool searched = list_.searching();  // then Esc empties the search, and does not leave
     list_.drawBar(hw, 52.0f, 132.0f, 1176.0f);
-    hw.logo(52.0f, 44.0f, 40.0f);
-    hw.screen({340.0f, 28.0f, 470.0f, 84.0f}, count == 1 ? "1 song" : std::to_string(count) + " songs",
+    hw.header(count == 1 ? "1 song" : std::to_string(count) + " songs",
               note_.empty() ? "Press a song to open it" : note_);
-    if (hw.key("import", {850.0f, 38.0f, 220.0f, 56.0f}, "Add songs", 20.0f, Hardware::Key::Main)) action = Action::Import;
-    if (hw.key("back", {1098.0f, 38.0f, 130.0f, 56.0f}, "Back", 20.0f) || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+    if (hw.key("import", {900.0f, 42.0f, 180.0f, 56.0f}, "Add songs", 20.0f)) action = Action::Import;
+    if (hw.backKey() || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
         hush(c);
         open_ = Open::None;
         action = Action::Back;
@@ -140,13 +149,13 @@ void LibraryScreen::drawRow(Hardware& hw, const Context& c, const library::SongE
 {
     const Theme& t = hw.theme();
     const bool opened = song.ticket == song_;
-    const std::string info = facts(song);
+    const std::string info = facts(song, c.library);
     hw.row(b);
     if (hw.area("open", {b.x, b.y, b.w, SongListView::kRowHeight})) {
         song_ = opened ? 0 : song.ticket;
         open_ = Open::None;
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s\n%s", info.c_str(), song.path.c_str());
+    hw.tip(info + "\n" + song.path);
     const float h = SongListView::kRowHeight - 2.0f;
     hw.text({b.x + 18.0f, b.y, 560.0f, h}, song.title, TextKind::Plain, 22.0f, opened ? t.lit.top : t.padText);
     hw.text({b.x + 596.0f, b.y, b.w - 596.0f - 150.0f, h}, info, TextKind::Plain, 18.0f, t.padText);
@@ -183,7 +192,7 @@ void LibraryScreen::drawFix(Hardware& hw, const Context& c, const library::SongE
     library::Overrides o = song.overrides;
     const auto key = [&](const char* id, float x, float w, const char* label, const char* help) {
         const bool pressed = hw.key(id, {kPartX + x, y + 12.0f, w, 44.0f}, label, 16.0f);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", help);
+        hw.tip(help);
         return pressed;
     };
     if (key("one-", 0.0f, 58.0f, "< 1", "Beat 1 one beat earlier")) --o.beatOneShift;
@@ -221,8 +230,7 @@ void LibraryScreen::drawMore(Hardware& hw, const Context& c, const library::Song
     }
     if (c.library.canSplitInSix(song)) {
         if (hw.key("six", {kPartX, y + 12.0f, 160.0f, 44.0f}, "Split in 6", 18.0f)) c.library.splitInSix(song.ticket);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-            ImGui::SetTooltip("Also take guitar and piano out of \"other\" (about a minute on the GPU)");
+        hw.tip("Also take guitar and piano out of \"other\" (about a minute on the GPU)");
     } else {
         hw.text({kPartX, y, 160.0f, kControls}, library::hasSixStems(song.stems) ? "Already in 6" : "", TextKind::Plain, 18.0f,
                 t.padText);

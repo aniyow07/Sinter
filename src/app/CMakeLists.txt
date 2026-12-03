@@ -4,7 +4,8 @@ add_executable(sinter WIN32
   main.cpp
   dev_panel.cpp
   dev_panel_project.cpp
-  dev_panel.h)
+  dev_panel.h
+  sinter.rc)  # the icon (tools/make_icon.py)
 sinter_configure_target(sinter)
 
 target_link_libraries(sinter PRIVATE sinter_audio sinter_analysis sinter_library sinter_session sinter_ui imgui)

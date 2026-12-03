@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -21,6 +22,9 @@ struct Box {  // in faceplate units
 class Hardware {
 public:
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
+    // Every screen keeps to these edges, and starts its content below the header.
+    static constexpr float kLeft = 52.0f, kRight = 1228.0f, kTop = 128.0f;
+    enum class Icon { Play, Stop, Record, Undo, Redo, Help };
     enum class Align { Left, Centre, Right };
     enum class Key { Plain, Main, Dark, Warn };  // Main: the lit colour
 
@@ -38,18 +42,39 @@ public:
 
     // Text shrinks to fit `box.w`, is centred in its height, and ends in "..." when far too long.
     void text(const Box& box, std::string_view text, TextKind kind, float size, Rgb colour, Align align = Align::Left);
+    // The widest of the sizes up to `size` at which all these labels fit `width` without shrinking
+    // on their own: for a row of keys that should look alike.
+    float fit(std::span<const std::string_view> labels, TextKind kind, float size, float width) const;
+    // The logo and the little screen, the same on every screen but the start.
+    void header(std::string_view first, std::string_view second);
+    static constexpr Box kHeaderScreen{250.0f, 28.0f, 470.0f, 84.0f};
+    static constexpr Box kMessageLine{kLeft, 764.0f, 740.0f, 26.0f};
+    bool backKey();  // in the header's corner; also Esc
     void logo(float x, float y, float size) { text({x, y, 420.0f, size}, "sinter", TextKind::Logo, size, theme_.text); }
     void screen(const Box& box, std::string_view first, std::string_view second);  // the little screen
+    void panel(const Box& box);             // an empty little screen
     void well(const Box& box);              // the dark recess behind pads and rows
     void row(const Box& box);               // a raised strip in a well
     void nameLabel(const Box& box, std::string_view name, float size, float tilt = 0.0f, bool onRow = false);
     bool key(const char* id, const Box& box, std::string_view label, float size = 20.0f, Key kind = Key::Plain);
+    bool iconKey(const char* id, const Box& box, Icon icon, Key kind = Key::Plain, bool live = true);  // not live: dim
+    void tip(std::string_view text);  // when the mouse rests on the last key or pad: in the line at the bottom
+    bool tipShown() const { return tipShown_; }
+    void meter(const Box& box, float level);  // upright; level: peak, 1 = full scale
+    void progress(const Box& box, float part);  // 0 to 1
+    void progress(const Box& box, float part, Rgb colour);
     bool area(const char* id, const Box& box);  // an invisible button
     bool slider(const char* id, const Box& box, float& value, float low, float high);
     bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim; double-click: 1
-    enum class Pad { None, Off, Waiting, On, Hint };  // None: nothing to play here; Hint: a lit edge, fits well
+    enum class Pad { None, Off, Waiting, On, Muted, Hint };  // None: nothing to play here; Muted: on, not heard; Hint: a lit edge, fits well
     bool pad(const char* id, const Box& box, Pad state, bool chosen);
     void led(const Box& box, bool on);
+    void downArrow(float x, float y, Rgb c) { draw_->AddTriangleFilled(at(x - 7.0f, y - 4.0f), at(x + 7.0f, y - 4.0f), at(x, y + 5.0f), colour(c)); }
+    void lamp(const Box& box, Rgb colour);  // a round light of any colour
+    // A list over the screen, from the click that opens it until a click beside it.
+    void openList(const char* id);
+    bool beginList(const char* id, const Box& box);  // endList() only if true
+    void endList();
     bool input(const char* id, const Box& box, char* buffer, size_t size, float textSize, bool focus,
                bool search = false);  // true on Enter; search: Esc empties it
     void swatch(const Box& box, const Theme& theme);  // a tiny faceplate
@@ -58,12 +83,19 @@ private:
     ImU32 colour(Rgb c, float alpha = 1.0f) const;
     void rect(const Box& box, Rgb c, float round);
     void bevel(const Box& box, const Bevel& b, float round);
+    Rgb face(const Box& box, Key kind, bool live);  // draws the last area as a key; its ink
+    enum class Ease : ImGuiID { Hover = 1, Down, Lit };
+    float eased(Ease what, float target) const;  // of the last area: moves there in a few frames
+    float pixels(TextKind kind, float size) const;
 
     const Fonts& fonts_;
     const Theme& theme_;
     const FontSet& set_;
     float textSize_;
     float scale_ = 1.0f;
+    bool tipShown_ = false;
+    ImDrawList* under_ = nullptr;  // the screen's, while a list is drawn
+    float keyDown_ = 0.0f;  // how far the key drawn last is pressed
     ImVec2 origin_{0.0f, 0.0f};
     ImDrawList* draw_ = nullptr;
 };

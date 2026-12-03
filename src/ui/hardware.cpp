@@ -101,11 +101,45 @@ void Hardware::end()
     draw_ = nullptr;
 }
 
+float Hardware::pixels(TextKind kind, float size) const
+{
+    const float bigger = kind == TextKind::Logo ? 1.0f : textSize_;
+    return size * set_.faces[static_cast<size_t>(kind)].scale * bigger * scale_;
+}
+
+float Hardware::fit(std::span<const std::string_view> labels, TextKind kind, float size, float width) const
+{
+    ImFont* font = fonts_.font(set_, kind);
+    const float px = pixels(kind, size);
+    float widest = 0.0f;
+    for (const auto label : labels)
+        widest = std::max(widest, font->CalcTextSizeA(px, FLT_MAX, 0.0f, label.data(), label.data() + label.size()).x);
+    const float room = width * scale_;
+    return widest > room ? size * room / widest : size;
+}
+
+void Hardware::header(std::string_view first, std::string_view second)
+{
+    logo(kLeft, 44.0f, 40.0f);
+    screen(kHeaderScreen, first, second);
+}
+
+bool Hardware::backKey()
+{
+    return key("back", {kRight - 130.0f, 42.0f, 130.0f, 56.0f}, "Back", 20.0f, Key::Main);
+}
+
+float Hardware::eased(Ease what, float target) const
+{
+    float* now = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID() + static_cast<ImGuiID>(what), target);
+    *now += (target - *now) * std::min(1.0f, ImGui::GetIO().DeltaTime * 22.0f);
+    return *now;
+}
+
 void Hardware::text(const Box& box, std::string_view text, TextKind kind, float size, Rgb c, Align align)
 {
     ImFont* font = fonts_.font(set_, kind);
-    const float bigger = kind == TextKind::Logo ? 1.0f : textSize_;
-    float px = size * set_.faces[static_cast<size_t>(kind)].scale * bigger * scale_;
+    float px = pixels(kind, size);
     const float room = box.w * scale_;
     const char* first = text.data();
     const auto measure = [&](std::string_view s) { return font->CalcTextSizeA(px, FLT_MAX, 0.0f, s.data(), s.data() + s.size()); };
@@ -132,11 +166,16 @@ void Hardware::text(const Box& box, std::string_view text, TextKind kind, float 
 
 void Hardware::screen(const Box& b, std::string_view first, std::string_view second)
 {
+    panel(b);
+    const float line = (b.h - 24.0f) * 0.5f;
+    text({b.x + 22.0f, b.y + 9.0f, b.w - 44.0f, line}, first, TextKind::Lcd, 24.0f, theme_.lcdText);
+    text({b.x + 22.0f, b.y + 9.0f + line, b.w - 44.0f, line}, second, TextKind::Lcd, 24.0f, theme_.lcdText);
+}
+
+void Hardware::panel(const Box& b)
+{
     rect(b, kShell, 4.0f);
     rect({b.x + 8.0f, b.y + 8.0f, b.w - 16.0f, b.h - 16.0f}, theme_.lcd, 1.0f);
-    const float line = (b.h - 24.0f) * 0.5f;
-    text({b.x + 22.0f, b.y + 12.0f, b.w - 44.0f, line}, first, TextKind::Lcd, 24.0f, theme_.lcdText);
-    text({b.x + 22.0f, b.y + 12.0f + line, b.w - 44.0f, line}, second, TextKind::Lcd, 24.0f, theme_.lcdText);
 }
 
 void Hardware::well(const Box& b)
@@ -152,14 +191,32 @@ void Hardware::row(const Box& b)
 void Hardware::nameLabel(const Box& b, std::string_view name, float size, float tilt, bool onRow)
 {
     const float pad = 12.0f;
-    if (theme_.label == Theme::Label::Printed) {
-        text({b.x + pad, b.y, b.w - 2.0f * pad, b.h}, name, TextKind::Name, size, onRow ? theme_.padText : theme_.labelText);
-        return;
+    const bool printed = theme_.label == Theme::Label::Printed;
+    if (!printed) {
+        const float t = theme_.label == Theme::Label::Tape ? tilt : 0.0f;
+        draw_->AddQuadFilled(at(b.x, b.y + t), at(b.x + b.w, b.y - t), at(b.x + b.w, b.y + b.h - t), at(b.x, b.y + b.h + t),
+                             colour(theme_.labelFace));
     }
-    const float t = theme_.label == Theme::Label::Tape ? tilt : 0.0f;
-    draw_->AddQuadFilled(at(b.x, b.y + t), at(b.x + b.w, b.y - t), at(b.x + b.w, b.y + b.h - t), at(b.x, b.y + b.h + t),
-                         colour(theme_.labelFace));
-    text({b.x + pad, b.y, b.w - 2.0f * pad, b.h}, name, TextKind::Name, size, theme_.labelText);
+    const Rgb ink = printed && onRow ? theme_.padText : theme_.labelText;
+    // A long name takes two lines where there is room for them.
+    const auto width = [&](std::string_view s, float at) {
+        const float px = pixels(TextKind::Name, at);
+        return fonts_.font(set_, TextKind::Name)->CalcTextSizeA(px, FLT_MAX, 0.0f, s.data(), s.data() + s.size()).x / scale_;
+    };
+    const float room = b.w - 2.0f * pad;
+    const float two = std::min(size, 17.0f);
+    if (b.h >= 44.0f && width(name, size) > room) {
+        size_t cut = std::string_view::npos;
+        for (size_t i = name.find(' '); i != std::string_view::npos; i = name.find(' ', i + 1))
+            if (width(name.substr(0, i), two) <= room) cut = i;
+        if (cut != std::string_view::npos) {
+            const float line = (b.h - 4.0f) * 0.5f;
+            text({b.x + pad, b.y + 2.0f, room, line}, name.substr(0, cut), TextKind::Name, two, ink);
+            text({b.x + pad, b.y + 2.0f + line, room, line}, name.substr(cut + 1), TextKind::Name, two, ink);
+            return;
+        }
+    }
+    text({b.x + pad, b.y, room, b.h}, name, TextKind::Name, size, ink);
 }
 
 bool Hardware::area(const char* id, const Box& b)
@@ -168,10 +225,8 @@ bool Hardware::area(const char* id, const Box& b)
     return ImGui::InvisibleButton(id, {b.w * scale_, b.h * scale_});
 }
 
-bool Hardware::key(const char* id, const Box& b, std::string_view label, float size, Key kind)
+Rgb Hardware::face(const Box& b, Key kind, bool live)
 {
-    const bool clicked = area(id, b);
-    const bool held = ImGui::IsItemActive(), hovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     Rgb face = theme_.key, edge = theme_.keyEdge, ink = theme_.keyText;
     if (kind == Key::Main) {
         face = theme_.lit.face;
@@ -184,13 +239,108 @@ bool Hardware::key(const char* id, const Box& b, std::string_view label, float s
     } else if (kind == Key::Warn) {
         ink = theme_.warn;
     }
-    if (hovered) face = mix(face, 0xffffff, 0.12f);
-    const float down = held ? 3.0f : 0.0f;  // pressed: sinks into the faceplate
+    if (!live) ink = mix(face, ink, 0.35f);
+    const bool hovered = live && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
+    face = mix(face, 0xffffff, 0.12f * eased(Ease::Hover, hovered ? 1.0f : 0.0f));
+    const float down = 3.0f * eased(Ease::Down, live && ImGui::IsItemActive() ? 1.0f : 0.0f);  // sinks into the faceplate
     rect({b.x, b.y + 4.0f, b.w, b.h}, edge, 4.0f);
     rect({b.x, b.y + down, b.w, b.h}, mix(face, 0xffffff, 0.35f), 4.0f);
     rect({b.x, b.y + down + 1.0f, b.w, b.h - 1.0f}, face, 4.0f);
-    text({b.x + 8.0f, b.y + down, b.w - 16.0f, b.h}, label, TextKind::Plain, size, ink, Align::Centre);
+    keyDown_ = down;
+    return ink;
+}
+
+bool Hardware::key(const char* id, const Box& b, std::string_view label, float size, Key kind)
+{
+    const bool clicked = area(id, b);
+    const Rgb ink = face(b, kind, true);
+    text({b.x + 6.0f, b.y + keyDown_, b.w - 12.0f, b.h}, label, TextKind::Plain, size, ink, Align::Centre);
     return clicked;
+}
+
+bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool live)
+{
+    const bool clicked = area(id, b);
+    const Rgb ink = face(b, kind, live);
+    const float x = b.x + b.w * 0.5f, y = b.y + b.h * 0.5f + keyDown_, r = 9.0f;
+    const ImU32 c = colour(ink);
+    switch (icon) {
+    case Icon::Play: draw_->AddTriangleFilled(at(x - r * 0.8f, y - r), at(x - r * 0.8f, y + r), at(x + r, y), c); break;
+    case Icon::Stop: draw_->AddRectFilled(at(x - r * 0.85f, y - r * 0.85f), at(x + r * 0.85f, y + r * 0.85f), c); break;
+    case Icon::Record: draw_->AddCircleFilled(at(x, y), r * scale_, c); break;
+    case Icon::Help: text(Box{b.x, b.y + keyDown_, b.w, b.h}, "?", TextKind::Plain, 24.0f, ink, Align::Centre); break;
+    case Icon::Undo:
+    case Icon::Redo: {  // an arrow that curves back
+        const float side = icon == Icon::Undo ? -1.0f : 1.0f;
+        draw_->PathClear();
+        draw_->PathLineTo(at(x - side * 8.0f, y + 8.0f));
+        draw_->PathBezierCubicCurveTo(at(x - side * 12.0f, y - 8.0f), at(x - side * 2.0f, y - 6.0f), at(x + side * 5.0f, y - 4.0f));
+        draw_->PathStroke(c, 0, 3.0f * scale_);
+        const ImVec2 tip = at(x + side * 12.0f, y - 3.0f), top = at(x + side * 3.0f, y - 11.0f), low = at(x + side * 3.0f, y + 5.0f);
+        if (side > 0.0f) draw_->AddTriangleFilled(top, tip, low, c);
+        else draw_->AddTriangleFilled(top, low, tip, c);
+        break;
+    }
+    }
+    return live && clicked;
+}
+
+void Hardware::tip(std::string_view text)
+{
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) return;
+    std::string line;
+    for (const char c : text) {
+        if (c == '\n') line += "   ";
+        else line += c;
+    }
+    this->text(kMessageLine, line, TextKind::Plain, 17.0f, theme_.text);
+    tipShown_ = true;
+}
+
+void Hardware::openList(const char* id) { ImGui::OpenPopup(id); }
+
+bool Hardware::beginList(const char* id, const Box& b)
+{
+    ImGui::SetNextWindowPos(at(b.x, b.y));
+    ImGui::SetNextWindowSize({b.w * scale_, b.h * scale_});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(0, 0, 0, 0));
+    const bool open = ImGui::BeginPopup(id, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    if (!open) return false;
+    under_ = draw_;
+    draw_ = ImGui::GetWindowDrawList();
+    well(b);
+    return true;
+}
+
+void Hardware::endList()
+{
+    ImGui::EndPopup();
+    draw_ = under_;
+}
+
+void Hardware::meter(const Box& b, float level)
+{
+    constexpr int kSteps = 16;
+    constexpr float kLowDb = -42.0f, kGap = 2.0f;
+    const float db = 20.0f * std::log10(std::max(level, 1e-6f));
+    const int lit = static_cast<int>(std::lround(std::clamp(1.0f - db / kLowDb, 0.0f, 1.0f) * kSteps));
+    const float h = (b.h + kGap) / kSteps - kGap;
+    for (int i = 0; i < kSteps; ++i) {  // from the bottom
+        const Rgb on = i >= kSteps - 2 ? theme_.warn : theme_.lit.face;
+        rect({b.x, b.y + b.h - static_cast<float>(i + 1) * (h + kGap) + kGap, b.w, h}, i < lit ? on : kShell, 0.0f);
+    }
+}
+
+void Hardware::progress(const Box& b, float part) { progress(b, part, theme_.lit.face); }
+
+void Hardware::progress(const Box& b, float part, Rgb c)
+{
+    rect(b, kShell, 2.0f);
+    if (part > 0.0f) rect({b.x, b.y, b.w * std::min(part, 1.0f), b.h}, c, 2.0f);
 }
 
 bool Hardware::slider(const char* id, const Box& b, float& value, float low, float high)
@@ -242,9 +392,11 @@ bool Hardware::pad(const char* id, const Box& b, Pad state, bool chosen)
         return false;
     }
     const bool clicked = area(id, b);
-    Bevel v = state == Pad::On ? theme_.lit : theme_.pad;
+    const auto blend = [](const Bevel& x, const Bevel& y, float t) { return Bevel{mix(x.top, y.top, t), mix(x.face, y.face, t), mix(x.bottom, y.bottom, t)}; };
+    Bevel v = blend(theme_.pad, theme_.lit, eased(Ease::Lit, state == Pad::On ? 1.0f : 0.0f));
     if (state == Pad::Waiting) v = {mix(theme_.waiting, 0xffffff, 0.2f), theme_.waiting, mix(theme_.waiting, 0x000000, 0.35f)};
-    if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) v.face = mix(v.face, 0xffffff, 0.1f);
+    if (state == Pad::Muted) v = blend(theme_.pad, theme_.lit, 0.35f);
+    v.face = mix(v.face, 0xffffff, 0.1f * eased(Ease::Hover, ImGui::IsItemHovered() || ImGui::IsItemFocused() ? 1.0f : 0.0f));
     if (ImGui::IsItemActive()) v.top = v.face;
     if (state == Pad::Hint) {
         rect(b, theme_.lit.top, 4.0f);
@@ -261,6 +413,12 @@ void Hardware::led(const Box& b, bool on)
 {
     rect({b.x - 2.0f, b.y - 2.0f, b.w + 4.0f, b.h + 4.0f}, kShell, b.h * 0.5f + 2.0f);
     rect(b, on ? 0xff3b1f : 0x5a1d14, b.h * 0.5f);
+}
+
+void Hardware::lamp(const Box& b, Rgb c)
+{
+    rect({b.x - 2.0f, b.y - 2.0f, b.w + 4.0f, b.h + 4.0f}, kShell, b.h * 0.5f + 2.0f);
+    rect(b, c, b.h * 0.5f);
 }
 
 bool Hardware::input(const char* id, const Box& b, char* buffer, size_t size, float textSize, bool focus, bool search)

@@ -15,8 +15,7 @@ namespace {
 // What Sinter is made with, and the terms (docs/DESIGN.md, model weight licences).
 bool drawCredits(Hardware& hw)
 {
-    hw.logo(52.0f, 44.0f, 40.0f);
-    hw.screen({340.0f, 28.0f, 470.0f, 84.0f}, "Credits", "Made with");
+    hw.header("Credits", "Made with");
     static constexpr const char* kLines[] = {
         "Song sections: SongFormer (CC BY 4.0), with its encoders MuQ (weights CC BY-NC 4.0)",
         "and MusicFM (weights for non-commercial use). Sinter is free and non-commercial.",
@@ -29,10 +28,10 @@ bool drawCredits(Hardware& hw)
     };
     float y = 160.0f;
     for (const char* line : kLines) {
-        hw.text({76.0f, y, 1128.0f, 36.0f}, line, TextKind::Plain, 21.0f, hw.theme().text);
+        hw.text({Hardware::kLeft, y, Hardware::kRight - Hardware::kLeft, 36.0f}, line, TextKind::Plain, 21.0f, hw.theme().text);
         y += 46.0f;
     }
-    return hw.key("back", {1098.0f, 38.0f, 130.0f, 56.0f}, "Back", 20.0f, Hardware::Key::Main) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    return hw.backKey() || ImGui::IsKeyPressed(ImGuiKey_Escape);
 }
 
 }  // namespace
@@ -44,9 +43,8 @@ bool SettingsScreen::draw(Hardware& hw, session::AppSettings& settings)
         return false;
     }
     const Theme& t = hw.theme();
-    hw.logo(52.0f, 44.0f, 40.0f);
-    hw.screen({340.0f, 28.0f, 470.0f, 84.0f}, "Settings", themeById(settings.theme).name);
-    const bool back = hw.key("back", {1098.0f, 38.0f, 130.0f, 56.0f}, "Back", 20.0f, Hardware::Key::Main);
+    hw.header("Settings", themeById(settings.theme).name);
+    const bool back = hw.backKey();
 
     hw.text({52.0f, 136.0f, 400.0f, 30.0f}, "Theme", TextKind::Plain, 22.0f, t.text);
     hw.well({52.0f, 172.0f, 1176.0f, 286.0f});

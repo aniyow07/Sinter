@@ -19,6 +19,8 @@ add_library(sinter_ui STATIC
   map_layout.h
   mix_screen.cpp
   mix_screen.h
+  notice.cpp
+  notice.h
   settings_screen.cpp
   settings_screen.h
   song_list_view.cpp

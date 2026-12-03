@@ -8,7 +8,9 @@
 #include "session/project_session.h"
 #include "ui/effect_keys.h"
 #include "ui/hardware.h"
+#include "ui/notice.h"
 
+#include <span>
 #include <string>
 
 namespace sinter::ui {
@@ -32,6 +34,8 @@ public:
         const session::AppSettings& settings;  // how to record
         Heard heard;
         dsp::HoldEffects::Held held;  // the effects playing now
+        std::span<const float> levels;  // each slot's, falling slowly
+        Notice& notice;
     };
 
     Action draw(Hardware& hw, const Context& c);
@@ -39,32 +43,32 @@ public:
 
 private:
     void drawScreen(Hardware& hw, const Context& c) const;
-    void drawRecord(Hardware& hw, const Context& c);
     void toggleRecord(const Context& c);
     void togglePlay(const Context& c);
     void toggleMute(session::MixSession& mix);
     void toggleSolo(session::MixSession& mix);
     void useShortcuts(const Context& c);
     void drawReorder(Hardware& hw, session::MixSession& mix);
-    void drawPads(Hardware& hw, session::MixSession& mix);
+    void drawPads(Hardware& hw, const Context& c);
+    void drawEmpty(Hardware& hw, const Context& c);
+    void drawHeaderKeys(Hardware& hw, const Context& c);
+    Action drawTransport(Hardware& hw, const Context& c);
+    void undo(const Context& c);
+    void redo(const Context& c);
     // Suggest is on: what fits in place of the chosen part, from the whole library.
     const library::Suggestion* fitOf(session::MixSession& mix, std::int64_t song) const;
     void drawAlsoFits(Hardware& hw, session::MixSession& mix);
-    void drawFaders(Hardware& hw, session::MixSession& mix);
-    void drawSections(Hardware& hw, session::MixSession& mix);
+    void drawFaders(Hardware& hw, const Context& c);
+    void drawSections(Hardware& hw, const Context& c);
 
     int chosen_ = -1;  // the slot the section and mute keys are about
     bool stack_ = false;  // a press adds to its column
-    std::string removing_;  // hash of the song whose x was pressed once
-    std::string note_;      // why a song could not be taken out
     bool suggest_ = false;
-    double savedUntil_ = 0.0;  // the screen says where the recording went until then
+    bool songsWanted_ = false;  // the empty page's key was pressed
+    bool wasRecording_ = false;
     int firstRow_ = 0;
     std::string moving_;  // hash of the song whose name is dragged to another row
     dsp::HoldEffects::Held held_ = 0;
-    int sectionPage_ = 0;
-    int sectionsOf_ = -1;  // the chosen slot and song the section page belongs to
-    std::int64_t sectionsSong_ = 0;
 };
 
 }  // namespace sinter::ui

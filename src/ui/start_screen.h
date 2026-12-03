@@ -17,17 +17,26 @@ class StartScreen {
 public:
     enum class Action { None, OpenedProject, Library, Settings };
 
-    void show() { listed_ = false; }  // read the project list again
+    void show()  // read the project list again
+    {
+        listed_ = false;
+        naming_ = false;
+    }
     Action draw(Hardware& hw, session::ProjectSession& projects);
 
 private:
     enum class Panel { None, More, Rename, Delete };
+    void startNaming();
+    Action drawNaming(Hardware& hw, session::ProjectSession& projects);
     void drawPanel(Hardware& hw, session::ProjectSession& projects);
     const project::ProjectStore::Entry* selected() const;
     void refresh(const session::ProjectSession& projects);
 
     std::vector<project::ProjectStore::Entry> list_;
+    std::vector<project::ProjectStore::Entry> shown_;  // all, or those whose name matches the one typed
     bool listed_ = false;
+    bool naming_ = false;  // a new project is asked for: its name, next to the projects like it
+    std::array<char, 80> newName_{};
     int page_ = 0;
     Panel panel_ = Panel::None;  // what the row of `file_` shows instead of its name
     std::filesystem::path file_;

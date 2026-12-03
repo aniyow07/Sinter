@@ -49,6 +49,7 @@ public:
     void setHoldKeys(bool on) noexcept { holdKeys_ = on; }  // keys 1 to 9; off where numbers are typed
     void setHeldOnScreen(dsp::HoldEffects::Held held) noexcept { screenHold_ = held; }  // each frame
     dsp::HoldEffects::Held heldEffects() const noexcept { return held_; }  // keys and screen
+    const std::array<float, Mixer::kSlots>& slotLevels() const noexcept { return slotMeters_; }
     void importFile(const std::string& path) { library_.import(path); }
     void setSoundDelay(float ms) noexcept { syncCalibrationMs_ = ms; }
     float soundDelay() const noexcept { return syncCalibrationMs_; }

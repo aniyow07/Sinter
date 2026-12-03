@@ -13,6 +13,7 @@
 #include "ui/jam_screen.h"
 #include "ui/library_screen.h"
 #include "ui/mix_screen.h"
+#include "ui/notice.h"
 #include "ui/settings_screen.h"
 #include "ui/song_picker.h"
 #include "ui/start_screen.h"
@@ -28,15 +29,78 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 namespace {
+
+#ifdef NDEBUG
+constexpr bool kGpuChecks = false;
+#else
+constexpr bool kGpuChecks = true;  // SDL checks every call, and stops the app on a mistake
+#endif
 
 int fail(const char* what)
 {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Sinter", (std::string(what) + ": " + SDL_GetError()).c_str(), nullptr);
     return 1;
+}
+
+// On every page but the library: how the songs being added come along.
+void drawImports(sinter::ui::Hardware& hw, const sinter::library::Library& library)
+{
+    using sinter::ui::Hardware;
+    using State = sinter::library::SongEntry::State;
+    const sinter::library::SongEntry* now = nullptr;
+    int waiting = 0;
+    for (const auto& song : library.songs()) {
+        if (song.state == State::Queued) ++waiting;
+        else if (song.state == State::Checking || song.state == State::Splitting || song.state == State::Analyzing) now = &song;
+    }
+    if (now == nullptr) return;
+    std::string text = "Adding " + now->title;
+    if (waiting > 0) text += " (" + std::to_string(waiting) + " more)";
+    const bool splitting = now->state == State::Splitting;
+    const std::string part = splitting ? std::to_string(static_cast<int>(now->progress * 100.0)) + "%" : std::string();
+    constexpr float kWidth = 400.0f, x = Hardware::kRight - kWidth;
+    hw.text({x, 760.0f, kWidth - 60.0f, 24.0f}, text, sinter::ui::TextKind::Plain, 16.0f, hw.theme().text);
+    hw.text({Hardware::kRight - 56.0f, 760.0f, 56.0f, 24.0f}, part, sinter::ui::TextKind::Plain, 16.0f, hw.theme().text, Hardware::Align::Right);
+    hw.progress({x, 785.0f, kWidth, 6.0f}, now->state == State::Analyzing ? 1.0f : splitting ? static_cast<float>(now->progress) : 0.0f);
+}
+
+// Says which songs were just deleted, or could not be. `deleting`: the ones being deleted, last frame.
+void sayDeleted(sinter::ui::Notice& notice, const sinter::library::Library& library, std::map<std::int64_t, std::string>& deleting)
+{
+    for (auto it = deleting.begin(); it != deleting.end();) {
+        const auto& songs = library.songs();
+        const auto song = std::find_if(songs.begin(), songs.end(), [&](const auto& s) { return s.ticket == it->first; });
+        if (song != songs.end() && song->removing) {
+            ++it;
+            continue;
+        }
+        notice.say((song == songs.end() ? "Deleted " : "Not deleted: ") + it->second);
+        it = deleting.erase(it);
+    }
+    for (const auto& song : library.songs())
+        if (song.removing) deleting.emplace(song.ticket, song.title);
+}
+
+// Says which songs have just become ready. `adding`: the ones that were not, last frame.
+void sayReady(sinter::ui::Notice& notice, const sinter::library::Library& library, std::set<std::int64_t>& adding)
+{
+    using State = sinter::library::SongEntry::State;
+    for (const auto& song : library.songs()) {
+        if (song.state == State::Ready) {
+            if (adding.erase(song.ticket) > 0) notice.say("Ready: " + song.title);
+        } else if (song.state == State::Failed) {
+            if (adding.erase(song.ticket) > 0) notice.say("Could not add " + song.title);
+        } else {
+            adding.insert(song.ticket);
+        }
+    }
 }
 
 } // namespace
@@ -50,13 +114,19 @@ int main(int, char**)
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (window == nullptr) return fail("SDL_CreateWindow");
     SDL_Rect usable;  // not larger than the screen
-    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
-        SDL_SetWindowSize(window, std::min(static_cast<int>(1280 * scale), usable.w * 9 / 10),
-                          std::min(static_cast<int>(800 * scale), usable.h * 9 / 10));
+    const auto settingsFile = sinter::library::Library::defaultCacheDir() / "settings.json";
+    sinter::session::AppSettings settings = sinter::session::loadSettings(settingsFile);
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) {
+        const bool kept = settings.windowWidth > 0;
+        SDL_SetWindowSize(window, std::min(kept ? settings.windowWidth : static_cast<int>(1280 * scale), usable.w * (kept ? 10 : 9) / 10),
+                          std::min(kept ? settings.windowHeight : static_cast<int>(800 * scale), usable.h * (kept ? 10 : 9) / 10));
+    }
+    SDL_SetWindowMinimumSize(window, 640, 400);
     SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (settings.maximized) SDL_MaximizeWindow(window);
     SDL_ShowWindow(window);
 
-    SDL_GPUDevice* gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, true, nullptr);
+    SDL_GPUDevice* gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, kGpuChecks, nullptr);
     if (gpu == nullptr) return fail("SDL_CreateGPUDevice");
     if (!SDL_ClaimWindowForGPUDevice(gpu, window)) return fail("SDL_ClaimWindowForGPUDevice");
     SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
@@ -96,8 +166,6 @@ int main(int, char**)
 
     // Development layout, as the models: the fonts are read from the source tree.
     const sinter::ui::Fonts fonts(std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts");
-    const auto settingsFile = sinter::library::Library::defaultCacheDir() / "settings.json";
-    sinter::session::AppSettings settings = sinter::session::loadSettings(settingsFile);
     enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Help, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
     Screen beforeLibrary = Screen::Start;  // where Back goes
@@ -109,6 +177,10 @@ int main(int, char**)
     sinter::ui::LibraryScreen libraryScreen;
     sinter::ui::MixScreen mixScreen;
     sinter::ui::HelpScreen helpScreen;
+    sinter::ui::Notice notice;
+    std::set<std::int64_t> adding;
+    std::map<std::int64_t, std::string> deleting;
+    bool fullScreen = false;
     sinter::ui::SettingsScreen settingsScreen;
     bool opened = false;  // a project was just opened: without songs, choose them first
 
@@ -151,6 +223,10 @@ int main(int, char**)
         panel.setHeldOnScreen(screen == Screen::Mix ? mixScreen.heldEffects() : screen == Screen::Jam ? jamScreen.heldEffects() : 0u);
         panel.mix().setDragging(ImGui::IsMouseDown(ImGuiMouseButton_Left));
         panel.update();
+        if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
+            fullScreen = !fullScreen;
+            SDL_SetWindowFullscreen(window, fullScreen);
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_F12, false)) {
             if (screen == Screen::Panel) {
                 screen = beforePanel;
@@ -181,6 +257,8 @@ int main(int, char**)
             if (screen == Screen::Start) {
                 using Action = sinter::ui::StartScreen::Action;
                 const Action action = startScreen.draw(hw, panel.projects());
+                if (mixer.playing() && hw.key("stop", {sinter::ui::Hardware::kLeft, 692.0f, 420.0f, 56.0f}, "Stop the music", 20.0f, sinter::ui::Hardware::Key::Dark))
+                    panel.mix().stop();
                 if (action == Action::OpenedProject) {
                     screen = Screen::Jam;
                     opened = true;
@@ -194,7 +272,7 @@ int main(int, char**)
                 using Action = sinter::ui::JamScreen::Action;
                 const auto& heard = panel.visualInput();
                 const Action action = jamScreen.draw(
-                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.heldEffects()});
+                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.heldEffects(), panel.slotLevels(), notice});
                 if (action == Action::Projects) {
                     screen = Screen::Start;
                     startScreen.show();
@@ -234,7 +312,16 @@ int main(int, char**)
                 screen = Screen::Start;
                 startScreen.show();
             }
+            sayReady(notice, panel.library(), adding);
+            sayDeleted(notice, panel.library(), deleting);
+            if (screen != Screen::Library) drawImports(hw, panel.library());
+            notice.draw(hw);
             hw.end();
+        }
+        const SDL_WindowFlags shape = SDL_GetWindowFlags(window);
+        if ((shape & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) == 0) {
+            settings.maximized = (shape & SDL_WINDOW_MAXIMIZED) != 0;
+            if (!settings.maximized) SDL_GetWindowSize(window, &settings.windowWidth, &settings.windowHeight);
         }
         settingsChanged = settingsChanged || settings != before;
         if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
@@ -256,6 +343,9 @@ int main(int, char**)
                 visualState.update(panel.visualInput(), io.DeltaTime, static_cast<float>(SDL_GetTicks()) / 1000.0f);
                 visualState.setSize(static_cast<float>(width), static_cast<float>(height));
             }
+            // Laid out for the size before (the window just changed): leave this one frame empty.
+            const bool fits = static_cast<Uint32>(drawData->DisplaySize.x * drawData->FramebufferScale.x + 0.5f) == width &&
+                              static_cast<Uint32>(drawData->DisplaySize.y * drawData->FramebufferScale.y + 0.5f) == height;
             ImGui_ImplSDLGPU3_PrepareDrawData(drawData, cmd);
             SDL_GPUColorTargetInfo target = {};
             target.texture = swapchain;
@@ -264,7 +354,7 @@ int main(int, char**)
             target.store_op = SDL_GPU_STOREOP_STORE;
             SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
             if (showVisuals) visuals->draw(cmd, pass, visualState.params());
-            ImGui_ImplSDLGPU3_RenderDrawData(drawData, cmd, pass);
+            if (fits) ImGui_ImplSDLGPU3_RenderDrawData(drawData, cmd, pass);
             SDL_EndGPURenderPass(pass);
         }
         SDL_SubmitGPUCommandBuffer(cmd);

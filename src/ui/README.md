@@ -11,6 +11,7 @@ ImGui panels (see `docs/DESIGN.md`, Features 3) and the beat visuals (Features 9
 | `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems), volumes, sections, play. |
 | `effect_keys.h/.cpp` | The hold effects as keys, on the jam and mix screens. |
 | `help_screen.h/.cpp` | `HelpScreen`: the keys and mouse moves. |
+| `notice.h/.cpp` | `Notice`: a short message for a moment, on any screen. |
 | `library_screen.h/.cpp` | `LibraryScreen`: all songs: listen, fix, split in 6, delete, add. |
 | `mix_screen.h/.cpp` | `MixScreen`: record, export, hold effects, how the mix plays. |
 | `song_list_view.h/.cpp` | `SongListView`: search box, Sort key, folding groups, scrolling. |
