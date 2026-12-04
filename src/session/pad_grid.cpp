@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 
 namespace sinter::session {
 
@@ -88,7 +89,9 @@ int pressPad(MixSession& mix, const library::SongEntry& song, std::string_view s
         return -1;
     }
     int s = add ? -1 : columnSlot(mix, stem);
-    const library::PartRef part{song.ticket, index, -1};
+    // The section this pad played last, if the song still has it.
+    const int last = mix.lastSection(song.ticket, index);
+    const library::PartRef part{song.ticket, index, last < std::ssize(song.sections) ? last : -1};
     if (s >= 0)
         if (const int now = mix.bringIn(s, -1, part); now >= 0) return now;
     const bool fresh = s < 0;

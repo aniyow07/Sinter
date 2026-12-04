@@ -2,7 +2,8 @@
 
 // The pads: a row is a song, a column a kind of stem. A lit pad is a slot of the mix that plays
 // that stem of that song. Pressing a pad puts it in place of what its column plays (at the next
-// bar line while playing), pressing a lit one turns it off.
+// bar line while playing), pressing a lit one turns it off. A pad comes back with the section it
+// played last.
 
 #include "session/mix_session.h"
 

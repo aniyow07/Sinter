@@ -63,6 +63,15 @@ std::string minutes(double seconds)
     return text;
 }
 
+// "125 BPM, A minor": what the mix locks to when this song leads it.
+std::string tempoAndKey(const library::SongEntry& song)
+{
+    if (!song.beats) return "its tempo";
+    char text[24];
+    std::snprintf(text, sizeof(text), "%.0f BPM", analysis::medianBpm(song.beats->beats));
+    return std::string(text) + (song.key ? ", " + analysis::keyName(song.key->key) : "");
+}
+
 std::string percent(const library::Suggestion& fit)
 {
     return std::to_string(static_cast<int>(fit.score.total * 100.0)) + "%";
@@ -392,6 +401,8 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
             if (slot >= 0) {
                 ImGui::PushID(static_cast<int>(c));
                 hw.area("volume", {volume.x - 8.0f, volume.y - 2.0f, volume.w + 16.0f, volume.h + 5.0f});  // with the handle at either end
+                // Touching the volume chooses the pad too, and it keeps playing.
+                if (ImGui::IsItemActivated() || ImGui::IsItemClicked(ImGuiMouseButton_Right)) chosen_ = slot;
                 if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     mix.setGain(slot, 1.0f);
                 } else if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
@@ -402,6 +413,8 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
                 ImGui::PopID();
             }
             const bool pressed = hw.pad(columns[c], box, state, slot >= 0 && slot == chosen_);
+            if (!mix.master() && !fit && state != Hardware::Pad::None) hw.tip("This sets the tempo and key: " + tempoAndKey(song));
+            else if (slot >= 0) hw.tip("Click: turn it off. Right-click or its volume bar: choose it, it keeps playing");
             bool counting = false;
             if (slot >= 0 && ctx.heard.playing) {  // beats until what was pressed is heard
                 double lands = ctx.mixer.pendingSwapBeat(slot);
@@ -654,8 +667,9 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     auto& mix = c.mix;
     const auto* song = chosen_ >= 0 ? mix.song(mix.slot(chosen_).ticket) : nullptr;
     if (!song) {
-        if (!mix.songs().empty())
-            hw.text({kWell.x, kSectionsY, kWell.w, 44.0f}, "Press a pad to choose its section here", TextKind::Plain, 18.0f, hw.theme().text);
+        const char* hint = !mix.master() ? "The first pad you press sets the tempo and key. Or click a song's name first."
+                                         : "Press or right-click a pad to choose its section here";
+        if (!mix.songs().empty()) hw.text({kWell.x, kSectionsY, kWell.w, 44.0f}, hint, TextKind::Plain, 18.0f, hw.theme().text);
         return;
     }
     const int count = static_cast<int>(song->sections.size()), now = mix.slot(chosen_).section;

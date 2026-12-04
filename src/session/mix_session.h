@@ -12,6 +12,7 @@
 #include "library/suggestions.h"
 #include "project/project.h"
 #include "session/part_lock.h"
+#include "session/section_memory.h"
 #include "session/undo_history.h"
 
 #include <array>
@@ -93,6 +94,8 @@ public:
     std::vector<std::string> sectionLabels() const;  // of the songs in use
     void allToSection(const std::string& label);     // where a song has one: its first
     void allToWholeSongs();
+    // The section a song's stem played last in this sitting (-1: the whole song, or not played).
+    int lastSection(std::int64_t ticket, int stem) const { return sections_.recall(ticket, stem); }
     bool clicks() const { return clicks_; }
     void setClicks(bool on);
     bool matched() const { return matched_; }
@@ -239,6 +242,7 @@ private:
     bool guitarAndPiano_ = false;
     int solo_ = -1;
     UndoHistory undo_;
+    SectionMemory sections_;  // what each pad played last
     bool dragging_ = false;
     struct SceneChange {
         bool holding = false;  // its parts are being loaded

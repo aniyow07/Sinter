@@ -18,7 +18,7 @@ struct EffectControls {
     int page = 0;
     bool latch = false;        // a press turns an effect on until the next press
     int chosen = 0;            // in kEffects: the one the amount is about
-    double rollBeats = 0.125;  // the length Stutter repeats
+    double rollBeats = 0.5;    // the length Stutter repeats: 1/8 (1/32 buzzes)
     std::array<float, dsp::HoldEffects::kCount> amounts;  // by kind
 };
 

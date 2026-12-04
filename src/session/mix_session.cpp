@@ -421,6 +421,8 @@ void MixSession::update()
     finishLoading();
     followScene();
     followMoves();
+    for (const auto& slot : slots_)
+        if (slot.used) sections_.remember(slot.ticket, slot.stem, slot.section);
     const auto shared = sharedSlots();
     for (int s = 0; s < Mixer::kSlots; ++s) {
         mixer_.setThin(s, shared[static_cast<size_t>(s)].thin);
@@ -969,6 +971,7 @@ void MixSession::apply(const project::Project& p)
     for (int s = 0; s < Mixer::kSlots; ++s) removeSlot(s);
     solo_ = -1;
     masterTicket_ = 0;
+    sections_.clear();
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
     scenes_ = p.scenes;
