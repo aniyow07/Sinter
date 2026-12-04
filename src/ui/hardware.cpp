@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace sinter::ui {
 
@@ -46,6 +47,11 @@ void Hardware::bevel(const Box& b, const Bevel& v, float round)
 
 void Hardware::begin(const char* id)
 {
+    begin(id, Faceplate{});
+}
+
+void Hardware::begin(const char* id, const Faceplate& face)
+{
     const ImGuiViewport* view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
@@ -56,9 +62,10 @@ void Hardware::begin(const char* id)
                                   ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PopStyleVar(3);
     draw_ = ImGui::GetWindowDrawList();
-    scale_ = std::min(view->Size.x / kWidth, view->Size.y / kHeight);
-    origin_ = {std::floor(view->Pos.x + (view->Size.x - kWidth * scale_) * 0.5f),
-               std::floor(view->Pos.y + (view->Size.y - kHeight * scale_) * 0.5f)};
+    scale_ = std::min(view->Size.x / face.width, view->Size.y / face.height);
+    origin_ = {std::floor(view->Pos.x + (view->Size.x - face.width * scale_) * 0.5f),
+               std::floor(view->Pos.y + (view->Size.y - face.height * scale_) * 0.5f)};
+    tipLine_ = face.tipLine;
 
     // The faceplate fills the whole window, whatever its shape.
     const ImVec2 far(view->Pos.x + view->Size.x, view->Pos.y + view->Size.y);
@@ -281,6 +288,19 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
         else draw_->AddTriangleFilled(top, low, tip, c);
         break;
     }
+    case Icon::Detach:
+    case Icon::Attach: {  // a window, with an arrow out of it or into it
+        const float t = 2.0f * scale_;
+        draw_->AddRect(at(x - 9.0f, y - 4.0f), at(x + 4.0f, y + 9.0f), c, 0.0f, 0, t);
+        const bool out = icon == Icon::Detach;
+        const ImVec2 from = at(out ? x - 1.0f : x + 9.0f, out ? y + 1.0f : y - 9.0f), to = at(out ? x + 9.0f : x - 1.0f, out ? y - 9.0f : y + 1.0f);
+        draw_->AddLine(from, to, c, t);
+        const ImVec2 head = to;
+        const float d = 6.0f * scale_ * (out ? 1.0f : -1.0f);
+        draw_->AddLine(head, {head.x - d, head.y}, c, t);
+        draw_->AddLine(head, {head.x, head.y + d}, c, t);
+        break;
+    }
     }
     return live && clicked;
 }
@@ -293,7 +313,7 @@ void Hardware::tip(std::string_view text)
         if (c == '\n') line += "   ";
         else line += c;
     }
-    this->text(kMessageLine, line, TextKind::Plain, 17.0f, theme_.text);
+    this->text(tipLine_, line, TextKind::Plain, 17.0f, theme_.text);
     tipShown_ = true;
 }
 
@@ -392,6 +412,43 @@ bool Hardware::fader(const char* id, const Box& b, float& value, float low, floa
     rect({x - 14.0f, y, 28.0f, 44.0f}, 0x2b2e2f, 3.0f);
     rect({x - 14.0f, y + 20.0f, 28.0f, 4.0f}, live ? 0xffffff : 0x6a6e70, 0.0f);
     return changed;
+}
+
+bool Hardware::knob(const char* id, const Box& b, float& value)
+{
+    area(id, b);
+    const float before = value;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        value = 0.0f;
+    } else if (ImGui::IsItemActive() && io.MouseClickedLastCount[ImGuiMouseButton_Left] < 2) {
+        // Where the drag has taken it, kept apart from the value: else the catch in the middle
+        // would swallow every small move.
+        ImGuiStorage* storage = ImGui::GetStateStorage();
+        const ImGuiID item = ImGui::GetItemID();
+        float raw = ImGui::IsItemActivated() ? value : storage->GetFloat(item, value);
+        raw = std::clamp(raw + (io.MouseDelta.x - io.MouseDelta.y) / (150.0f * scale_), -1.0f, 1.0f);
+        storage->SetFloat(item, raw);
+        value = std::abs(raw) < 0.04f ? 0.0f : raw;  // the middle catches it: off
+    }
+    const float radius = std::min(b.w, b.h) * 0.5f - 6.0f;
+    const ImVec2 middle = at(b.x + b.w * 0.5f, b.y + b.h * 0.5f);
+    const float r = radius * scale_;
+    // The scale around it: a tick at each end and in the middle.
+    for (const float t : {-1.0f, 0.0f, 1.0f}) {
+        const float a = (t * 135.0f - 90.0f) * std::numbers::pi_v<float> / 180.0f;
+        draw_->AddLine({middle.x + std::cos(a) * (r + 2.0f * scale_), middle.y + std::sin(a) * (r + 2.0f * scale_)},
+                       {middle.x + std::cos(a) * (r + 6.0f * scale_), middle.y + std::sin(a) * (r + 6.0f * scale_)}, colour(theme_.text, 0.6f),
+                       1.5f * scale_);
+    }
+    draw_->AddCircleFilled({middle.x, middle.y + 3.0f * scale_}, r, colour(0x0c0d0d));
+    draw_->AddCircleFilled(middle, r, colour(0x2b2e2f));
+    draw_->AddCircle(middle, r - 1.0f * scale_, colour(0xffffff, 0.12f), 0, 1.0f * scale_);
+    const float a = (value * 135.0f - 90.0f) * std::numbers::pi_v<float> / 180.0f;
+    draw_->AddLine({middle.x + std::cos(a) * r * 0.25f, middle.y + std::sin(a) * r * 0.25f},
+                   {middle.x + std::cos(a) * (r - 3.0f * scale_), middle.y + std::sin(a) * (r - 3.0f * scale_)},
+                   colour(value != 0.0f ? theme_.lit.face : 0xffffff), 3.0f * scale_);
+    return value != before;
 }
 
 bool Hardware::pad(const char* id, const Box& b, Pad state, bool chosen)

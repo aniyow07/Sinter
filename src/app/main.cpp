@@ -2,11 +2,14 @@
 // this file only creates them and wires them together.
 
 #include "app/dev_panel.h"
+#include "app/effects_window.h"
 #include "audio/audio_output.h"
 #include "audio/mixer.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
 #include "session/app_settings.h"
+#include "ui/effect_keys.h"
+#include "ui/effect_tabs.h"
 #include "ui/fonts.h"
 #include "ui/hardware.h"
 #include "ui/help_screen.h"
@@ -162,10 +165,17 @@ int main(int, char**)
     audio.addSource(player);
     audio.addSource(mixer);
     sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
+    panel.effectControls().tabs = sinter::ui::EffectTabs::fromIds(settings.effectTabs);
     panel.setVisualsStatus(visuals->status());
 
     // Development layout, as the models: the fonts are read from the source tree.
-    const sinter::ui::Fonts fonts(std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts");
+    const auto fontFolder = std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts";
+    const sinter::ui::Fonts fonts(fontFolder);
+    // The effect keys can have a window of their own (on another screen).
+    sinter::EffectsWindow effectsWindow(gpu, fontFolder);
+    panel.effectControls().apart = settings.effectsApart;
+    if (settings.effectToggles) panel.effectControls().toggles = sinter::ui::EffectTabs::togglesFromIds(*settings.effectToggles);
+    sinter::dsp::HoldEffects::Held heldApart = 0;  // with the mouse, in that window
     enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Help, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
     Screen beforeLibrary = Screen::Start;  // where Back goes
@@ -189,6 +199,7 @@ int main(int, char**)
         SDL_Event event;
         bool dropped = false;
         while (SDL_PollEvent(&event)) {
+            if (effectsWindow.handle(event, window)) continue;
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_QUIT) done = true;
             if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr) {  // songs dropped on the window
@@ -220,7 +231,7 @@ int main(int, char**)
         const sinter::session::AppSettings before = settings;
         panel.setSoundDelay(settings.soundDelayMs);
         panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Visuals || screen == Screen::Panel);
-        panel.setHeldOnScreen(screen == Screen::Mix ? mixScreen.heldEffects() : screen == Screen::Jam ? jamScreen.heldEffects() : 0u);
+        panel.setHeldOnScreen((screen == Screen::Mix ? mixScreen.heldEffects() : screen == Screen::Jam ? jamScreen.heldEffects() : 0u) | heldApart);
         panel.mix().setDragging(ImGui::IsMouseDown(ImGuiMouseButton_Left));
         panel.update();
         if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
@@ -302,7 +313,7 @@ int main(int, char**)
                     if (screen == Screen::Start) startScreen.show();
                 }
             } else if (screen == Screen::Help) {
-                if (helpScreen.draw(hw)) screen = Screen::Jam;
+                if (helpScreen.draw(hw, panel.effectControls().tabs)) screen = Screen::Jam;
             } else if (screen == Screen::Mix) {
                 using Action = sinter::ui::MixScreen::Action;
                 const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.effectControls(), panel.heldEffects()});
@@ -322,6 +333,34 @@ int main(int, char**)
         if ((shape & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) == 0) {
             settings.maximized = (shape & SDL_WINDOW_MAXIMIZED) != 0;
             if (!settings.maximized) SDL_GetWindowSize(window, &settings.windowWidth, &settings.windowHeight);
+        }
+        if (auto& effects = panel.effectControls(); settings.effectTabs != before.effectTabs) {  // put back in Settings
+            effects.tabs = sinter::ui::EffectTabs::fromIds(settings.effectTabs);
+        } else if (effects.arranged) {  // the families are kept as none, so new effects find theirs
+            settings.effectTabs = effects.tabs == sinter::ui::EffectTabs{} ? decltype(settings.effectTabs){} : effects.tabs.ids();
+        }
+        panel.effectControls().arranged = false;
+        if (auto& effects = panel.effectControls(); effects.togglesChanged) {
+            settings.effectToggles = sinter::ui::EffectTabs::toggleIds(effects.toggles);
+            effects.togglesChanged = false;
+        } else if (settings.effectToggles != before.effectToggles) {  // put back in Settings
+            effects.toggles = settings.effectToggles ? sinter::ui::EffectTabs::togglesFromIds(*settings.effectToggles)
+                                                     : sinter::ui::EffectTabs::defaultToggles();
+        }
+        {  // the effects' own window opens and closes here
+            auto& effects = panel.effectControls();
+            if (effectsWindow.closeWanted()) effects.apart = false;
+            const sinter::EffectsWindow::Place was{settings.effectsX, settings.effectsY, settings.effectsWidth, settings.effectsHeight};
+            if (effects.apart && !effectsWindow.isOpen() && !effectsWindow.open(was)) effects.apart = false;
+            if (!effects.apart && effectsWindow.isOpen()) effectsWindow.close();
+            if (!effectsWindow.isOpen()) heldApart = 0;
+            settings.effectsApart = effects.apart;
+            if (const auto now = effectsWindow.place(); now.w > 0) {
+                settings.effectsX = now.x;
+                settings.effectsY = now.y;
+                settings.effectsWidth = now.w;
+                settings.effectsHeight = now.h;
+            }
         }
         settingsChanged = settingsChanged || settings != before;
         if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
@@ -358,9 +397,13 @@ int main(int, char**)
             SDL_EndGPURenderPass(pass);
         }
         SDL_SubmitGPUCommandBuffer(cmd);
+
+        effectsWindow.frame(sinter::ui::themeById(settings.theme), sinter::ui::fontSetById(settings.fonts), settings.textSize,
+                            [&](sinter::ui::Hardware& face) { heldApart = sinter::ui::drawEffectsWindow(face, panel.heldEffects(), panel.effectControls()); });
     }
 
     audio.close(); // stop the audio thread before the sources are destroyed
+    effectsWindow.close();  // before the GPU device goes
 
     SDL_WaitForGPUIdle(gpu);
     visuals.reset();

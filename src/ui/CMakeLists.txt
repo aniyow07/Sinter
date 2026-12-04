@@ -3,6 +3,8 @@
 add_library(sinter_ui STATIC
   effect_keys.cpp
   effect_keys.h
+  effect_tabs.cpp
+  effect_tabs.h
   fonts.cpp
   fonts.h
   hardware.cpp

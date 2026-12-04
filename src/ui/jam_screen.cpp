@@ -31,6 +31,7 @@ constexpr float kLeft = Hardware::kLeft, kRight = Hardware::kRight;
 constexpr Box kWell{216.0f, 160.0f, 764.0f, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 6 at the least height
 constexpr float kSide = 996.0f;  // the right panel
 constexpr float kSideWidth = kRight - kSide, kFader = 164.0f;
+constexpr float kKnob = 54.0f;  // the filter knob beside the tone keys
 constexpr float kScenesY = 572.0f, kSectionsY = 634.0f, kBottomY = 700.0f, kBottomHeight = 54.0f;
 
 float rowHeight(int songs)
@@ -119,9 +120,14 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     } else {
         drawFaders(hw, c);
         drawTone(hw, mix);
-        hw.text({kSide, 420.0f, kSideWidth, 28.0f}, "Effects", TextKind::Plain, 22.0f, hw.theme().text);
-        held_ = drawEffectKeys(hw, {kSide, 452.0f, kSideWidth, 168.0f}, 3, 17.0f, c.held, c.effects);
-        drawEffectControls(hw, {kSide, 630.0f, kSideWidth, 60.0f}, c.effects);
+        drawFilterKnob(hw, mix, {kRight - kKnob, 356.0f, kKnob, 58.0f});
+        if (c.effects.apart) {
+            drawEffectsAway(hw, {kSide, 420.0f, kSideWidth, 160.0f}, c.effects);
+        } else {
+            held_ = drawEffectKeys(hw, {kSide, 420.0f, kSideWidth - 38.0f, 26.0f}, {kSide, 456.0f, kSideWidth, 164.0f}, 3, 17.0f, c.held, c.effects);
+            drawDetachKey(hw, {kRight - 32.0f, 420.0f, 32.0f, 26.0f}, c.effects);
+            drawEffectControls(hw, {kSide, 630.0f, kSideWidth, 60.0f}, c.effects);
+        }
     }
     drawScenes(hw, c);
     drawSections(hw, c);
@@ -158,7 +164,15 @@ void JamScreen::drawHeaderKeys(Hardware& hw, const Context& c)
     const char* tips[] = {"Mute the part you pressed last (M)", "Hear only the part you pressed last (S)", "The metronome",
                           stack_ ? "On: a pad plays along with the others in its column" : "Off: a pad replaces what its column plays",
                           "Show what would fit in place of the part you pressed last"};
-    const float left = 742.0f, gap = 8.0f, w = (kRight - left + gap) / 5.0f - gap;
+    // The key of the mix, a semitone up or down: two small keys stacked, left of the others.
+    const Box up{742.0f, 42.0f, 50.0f, 26.0f}, down{742.0f, 72.0f, 50.0f, 26.0f};
+    if (hw.key("key up", up, "Key+", 13.0f, mix.keyShift() > 0 ? Hardware::Key::Main : Hardware::Key::Plain) && mix.master())
+        mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() + 1);
+    hw.tip("The whole mix a semitone higher (Ctrl-click: back to the song's key). Right-click a song's name: the key follows it");
+    if (hw.key("key down", down, "Key-", 13.0f, mix.keyShift() < 0 ? Hardware::Key::Main : Hardware::Key::Plain) && mix.master())
+        mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() - 1);
+    hw.tip("The whole mix a semitone lower (Ctrl-click: back to the song's key). Right-click a song's name: the key follows it");
+    const float left = 800.0f, gap = 8.0f, w = (kRight - left + gap) / 5.0f - gap;
     const float size = hw.fit(kLabels, TextKind::Plain, 20.0f, w - 14.0f);
     for (int i = 0; i < 5; ++i) {
         ImGui::PushID(i);
@@ -243,7 +257,7 @@ void JamScreen::useShortcuts(const Context& c)
     if (pressed(ImGuiKey_M)) toggleMute(mix);
     if (pressed(ImGuiKey_S)) toggleSolo(mix);
     if (pressed(ImGuiKey_R)) toggleRecord(c);
-    if (pressed(ImGuiKey_Tab)) c.effects.page = (c.effects.page + 1) % EffectControls::kPages;
+    if (pressed(ImGuiKey_Tab)) c.effects.tab = (c.effects.tab + 1) % EffectTabs::kTabs;
 }
 
 void JamScreen::togglePlay(const Context& c)
@@ -311,7 +325,10 @@ void JamScreen::drawScreen(Hardware& hw, const Context& c) const
         char text[16];
         std::snprintf(text, sizeof(text), "%.0f BPM", analysis::medianBpm(lead->beats->beats));
         bpm = text;
-        if (lead->key) key = analysis::keyName(lead->key->key);
+        if (const auto now = mix.mixKey()) {
+            key = analysis::keyName(*now);
+            if (mix.keyShift() != 0) key += (mix.keyShift() > 0 ? " +" : " ") + std::to_string(mix.keyShift());
+        }
     }
     hw.screen(b, "", "");
     const Rgb ink = hw.theme().lcdText;
@@ -320,6 +337,12 @@ void JamScreen::drawScreen(Hardware& hw, const Context& c) const
     hw.text({left + 310.0f, y, 116.0f, line}, bpm, TextKind::Lcd, 24.0f, ink, Hardware::Align::Right);
     hw.text({left, y + line, 300.0f, line}, part, TextKind::Lcd, 20.0f, ink);
     hw.text({left + 310.0f, y + line, 116.0f, line}, key, TextKind::Lcd, 20.0f, ink, Hardware::Align::Right);
+    if (mix.master()) {  // the key: click it to move the whole mix up a semitone, right-click down
+        hw.area("key", {left + 300.0f, y + line, 126.0f, line});
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() + 1);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) mix.setKeyShift(mix.keyShift() - 1);
+        hw.tip("The key of the mix. Click: a semitone up. Right-click: down. Ctrl-click: back to the song's key");
+    }
 
     const int bar = std::clamp(heard.beatsPerBar, 1, 4);  // room for 4 lights
     const int beat = static_cast<int>(((static_cast<long long>(std::floor(heard.beat)) % bar) + bar) % bar);
@@ -382,13 +405,18 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
         }
         // The name: click it to make the mix follow this song's tempo and key.
         if (hw.area("master", {kLeft, y, over ? 104.0f : 154.0f, high}) && moving_.empty() && mix.idle()) mix.setMaster(song.ticket);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && song.key)  // the key alone, also while playing
+            mix.setKeyTicket(mix.keyTicket() == song.ticket ? 0 : song.ticket);
         if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 8.0f)) moving_ = song.hash;
         if (moving_.empty())
             hw.tip(song.title + (mix.masterTicket() == song.ticket ? "\nThe mix follows this song's tempo and key"
                                  : mix.idle()                      ? "\nClick: the mix follows this song's tempo and key"
-                                                                   : "\nStop to let the mix follow this song") + "\nDrag: another row");
+                                                                   : "\nStop to let the mix follow this song") +
+                     (mix.keyTicket() == song.ticket ? "\nThe key follows this song (right-click: not any more)"
+                                                     : "\nRight-click: only the key follows this song") + "\nDrag: another row");
         hw.nameLabel({kLeft, middle - 24.0f, over ? 102.0f : 142.0f, 48.0f}, song.title, 20.0f, kTilts[i]);
         hw.led({kLeft + 148.0f, middle - 5.0f, 10.0f, 10.0f}, mix.masterTicket() == song.ticket);
+        if (mix.keyTicket() == song.ticket) hw.lamp({kLeft + 148.0f, middle + 9.0f, 10.0f, 10.0f}, hw.theme().lit.face);  // the key's song
         for (size_t c = 0; c < columns.size(); ++c) {
             const int slot = session::padSlot(mix, song, columns[c]);
             const Box box{columnX(c), y, width, high};
@@ -550,13 +578,26 @@ void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
     hw.endList();
 }
 
+// The DJ filter on the whole mix: lows only to the left, highs only to the right, off in the middle.
+void JamScreen::drawFilterKnob(Hardware& hw, session::MixSession& mix, const Box& box)
+{
+    float position = mix.djFilter();
+    if (hw.knob("filter", box, position)) mix.setDjFilter(position);
+    hw.tip(position == 0.0f ? "Filter on the whole mix: drag left or down for the lows only, right or up for the highs only"
+                            : std::string(position < 0.0f ? "Low-pass " : "High-pass ") + std::to_string(static_cast<int>(std::lround(std::abs(position) * 100.0f))) +
+                                  "%. Double-click: off");
+    const Rgb ink = hw.theme().text;
+    hw.text({box.x - 4.0f, box.y + box.h - 14.0f, 18.0f, 14.0f}, "LP", TextKind::Plain, 11.0f, ink);
+    hw.text({box.x + box.w - 14.0f, box.y + box.h - 14.0f, 18.0f, 14.0f}, "HP", TextKind::Plain, 11.0f, ink, Hardware::Align::Right);
+}
+
 // Takes the lows, mids or highs out of the whole mix; and the dip on every kick.
 void JamScreen::drawTone(Hardware& hw, session::MixSession& mix)
 {
     static constexpr std::array<const char*, 4> kNames{"Low", "Mid", "High", "Duck"};
     static constexpr std::array<const char*, 4> kTips{"Take the lows out of the whole mix", "Take the mids out of the whole mix",
                                                       "Take the highs out of the whole mix", "The other parts dip each time the drums hit"};
-    const float w = (kSideWidth + 8.0f) / 4.0f - 8.0f;
+    const float w = (kSideWidth - kKnob + 8.0f) / 4.0f - 8.0f;  // the filter knob to the right
     for (int i = 0; i < 4; ++i) {
         const auto n = static_cast<size_t>(i);
         const std::uint32_t bit = 1u << n;

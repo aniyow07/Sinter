@@ -5,6 +5,8 @@ add_executable(sinter WIN32
   dev_panel.cpp
   dev_panel_project.cpp
   dev_panel.h
+  effects_window.cpp
+  effects_window.h
   sinter.rc)  # the icon (tools/make_icon.py)
 sinter_configure_target(sinter)
 

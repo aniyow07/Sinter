@@ -24,15 +24,22 @@ public:
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
     // Every screen keeps to these edges, and starts its content below the header.
     static constexpr float kLeft = 52.0f, kRight = 1228.0f, kTop = 128.0f;
-    enum class Icon { Play, Stop, Record, Undo, Redo, Help };
+    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Detach, Attach };  // Detach: out to a window of its own; Attach: back
     enum class Align { Left, Centre, Right };
     enum class Key { Plain, Main, Dark, Warn };  // Main: the lit colour
 
     Hardware(const Fonts& fonts, const Theme& theme, const FontSet& set, float textSize)
         : fonts_(fonts), theme_(theme), set_(set), textSize_(textSize) {}
 
+    static constexpr Box kMessageLine{kLeft, 764.0f, 740.0f, 26.0f};
+    // The drawing area: its size (scaled to fit the window) and where tips are written.
+    struct Faceplate {
+        float width = kWidth, height = kHeight;
+        Box tipLine = kMessageLine;
+    };
     // A window over the whole app with the faceplate. end() always follows begin().
-    void begin(const char* id);
+    void begin(const char* id);  // the app's faceplate
+    void begin(const char* id, const Faceplate& face);
     void end();
 
     const Theme& theme() const { return theme_; }
@@ -48,7 +55,6 @@ public:
     // The logo and the little screen, the same on every screen but the start.
     void header(std::string_view first, std::string_view second);
     static constexpr Box kHeaderScreen{250.0f, 28.0f, 470.0f, 84.0f};
-    static constexpr Box kMessageLine{kLeft, 764.0f, 740.0f, 26.0f};
     bool backKey();  // in the header's corner; also Esc
     void logo(float x, float y, float size) { text({x, y, 420.0f, size}, "sinter", TextKind::Logo, size, theme_.text); }
     void screen(const Box& box, std::string_view first, std::string_view second);  // the little screen
@@ -67,6 +73,9 @@ public:
     bool slider(const char* id, const Box& box, float& value, float low, float high);
     void strip(const Box& box, float part);  // a small lying fader, 0 to 1; only drawn
     bool fader(const char* id, const Box& box, float& value, float low, float high, bool live);  // upright; not live: dim; double-click: 1
+    // A round knob, -1 to 1 with 0 straight up: drag up or right to turn it right. Near the
+    // middle it snaps to 0; double-click: 0. A lamp under it lights when it is off the middle.
+    bool knob(const char* id, const Box& box, float& value);
     enum class Pad { None, Off, Waiting, On, Muted, Hint };  // None: nothing to play here; Muted: on, not heard; Hint: a lit edge, fits well
     bool pad(const char* id, const Box& box, Pad state, bool chosen);
     // Upright bars, 0 to 1 high, around the middle of the box; the part already played is brighter.
@@ -96,6 +105,7 @@ private:
     const FontSet& set_;
     float textSize_;
     float scale_ = 1.0f;
+    Box tipLine_ = kMessageLine;
     bool tipShown_ = false;
     ImDrawList* under_ = nullptr;  // the screen's, while a list is drawn
     float keyDown_ = 0.0f;  // how far the key drawn last is pressed

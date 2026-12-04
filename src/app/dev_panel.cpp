@@ -983,27 +983,34 @@ void DevPanel::updateHoldKeys()
     using Effects = dsp::HoldEffects;
     const ImGuiIO& io = ImGui::GetIO();
     const bool keys = holdKeys_ && !io.WantTextInput && !io.KeyCtrl;
-    constexpr int kPerPage = ui::EffectControls::kPerPage;
-    for (int i = 0; i < Effects::kCount; ++i) {
-        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + i % kPerPage);
-        const Effects::Held bit = Effects::bit(Effects::kEffects[static_cast<size_t>(i)].kind);
-        if (keys && i / kPerPage == effects_.page && ImGui::IsKeyPressed(key, false)) {
-            pressed_ |= bit;
-            effects_.chosen = i;
+    // A number key plays the effect at its place on the tab shown, until that key is let go
+    // (even if the tab changed meanwhile).
+    for (int slot = 0; slot < ui::EffectTabs::kPerTab; ++slot) {
+        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + slot);
+        const std::optional<int> effect = effects_.tabs.at(effects_.tab, slot);
+        if (keys && effect && ImGui::IsKeyPressed(key, false)) {
+            pressed_ |= Effects::bit(Effects::kEffects[static_cast<size_t>(*effect)].kind);
+            pressedWith_[static_cast<size_t>(*effect)] = slot;
+            effects_.chosen = *effect;
         }
-        if (!ImGui::IsKeyDown(key) || !holdKeys_ || io.WantTextInput) pressed_ &= ~bit;
+    }
+    for (int i = 0; i < Effects::kCount; ++i) {
+        const auto key = static_cast<ImGuiKey>(ImGuiKey_1 + pressedWith_[static_cast<size_t>(i)]);
+        if (!ImGui::IsKeyDown(key) || !holdKeys_ || io.WantTextInput) pressed_ &= ~Effects::bit(Effects::kEffects[static_cast<size_t>(i)].kind);
     }
     const Effects::Held down = pressed_ | screenHold_;
-    if (effects_.latch) latched_ ^= down & ~before_;  // a new press turns it on or off
-    else latched_ = 0;
+    // A toggle key (or every key, with Latch) turns on with a press and off with the next.
+    const Effects::Held toggling = effects_.latch ? ~Effects::Held{0} : effects_.toggles;
+    latched_ ^= down & ~before_ & toggling;
+    latched_ &= toggling;  // set back to Hold: it lets go
     before_ = down;
-    Effects::Held held = effects_.latch ? latched_ : down;
+    Effects::Held held = latched_ | (down & ~toggling);
     if (!mixer_.playing()) held = pressed_ = latched_ = 0;
     mixer_.setStutterBeats(io.KeyShift ? std::min(1.0, effects_.rollBeats * 2.0) : effects_.rollBeats);
     for (size_t k = 0; k < effects_.amounts.size(); ++k) mixer_.setEffectAmount(static_cast<Effects::Kind>(k), effects_.amounts[k]);
     held_ = held;
     mixer_.setHoldEffects(held);
-    mix_.setHold(held != 0 && !effects_.latch);  // picks made during a hold land together after it
+    mix_.setHold((down & ~toggling) != 0 && mixer_.playing());  // picks made during a hold land together after it
 }
 
 void DevPanel::releaseHold()

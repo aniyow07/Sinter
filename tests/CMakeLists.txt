@@ -14,6 +14,7 @@ add_executable(sinter_tests
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
   dsp/test_beat_warp.cpp
+  dsp/test_dj_filter.cpp
   dsp/test_echo_out.cpp
   dsp/test_hold_effects.cpp
   dsp/test_limiter.cpp
@@ -39,6 +40,7 @@ add_executable(sinter_tests
   project/test_project.cpp
   session/test_app_settings.cpp
   session/test_pad_grid.cpp
+  session/test_part_lock.cpp
   session/test_scene_chain.cpp
   session/test_section_memory.cpp
   session/test_session.cpp
@@ -46,6 +48,7 @@ add_executable(sinter_tests
   separation/test_stft.cpp
   separation/test_host.cpp
   separation/test_six_stems.cpp
+  ui/test_effect_tabs.cpp
   ui/test_theme.cpp
   ui/test_map_layout.cpp
   ui/test_visual_state.cpp

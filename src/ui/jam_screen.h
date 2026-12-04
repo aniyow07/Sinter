@@ -61,6 +61,7 @@ private:
     void drawAlsoFits(Hardware& hw, session::MixSession& mix);
     void drawChange(Hardware& hw, session::MixSession& mix);
     void drawTone(Hardware& hw, session::MixSession& mix);
+    void drawFilterKnob(Hardware& hw, session::MixSession& mix, const Box& box);
     void drawFaders(Hardware& hw, const Context& c);
     void drawScenes(Hardware& hw, const Context& c);
     void drawTogether(Hardware& hw, session::MixSession& mix, const Box& key);

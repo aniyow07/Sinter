@@ -103,6 +103,11 @@ bool SettingsScreen::draw(Hardware& hw, session::AppSettings& settings)
         const auto folder = Recorder::defaultFolder().u8string();
         SDL_OpenURL(std::string(folder.begin(), folder.end()).c_str());
     }
+    if (hw.key("effects", {1000.0f, 706.0f, 228.0f, 48.0f}, "Effect keys as new", 18.0f)) {
+        settings.effectTabs.clear();
+        settings.effectToggles.reset();
+    }
+    hw.tip(settings.effectTabs.empty() ? "The effect keys are in their families" : "Puts every effect key back in its family, and back to Hold or Toggle as new");
     return back || ImGui::IsKeyPressed(ImGuiKey_Escape);
 }
 

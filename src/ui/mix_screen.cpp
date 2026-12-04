@@ -36,9 +36,15 @@ MixScreen::Action MixScreen::draw(Hardware& hw, const Context& c)
 
     drawExport(hw, c);
 
-    hw.text({kLeft, 312.0f, kWide, 34.0f}, "Effects: hold one, or several together with keys 1 to 8", TextKind::Plain, 24.0f, t.text);
-    held_ = drawEffectKeys(hw, {kLeft, 356.0f, kWide - 260.0f, 218.0f}, 3, 20.0f, c.held, c.effects);
-    drawEffectControls(hw, {Hardware::kRight - 244.0f, 356.0f, 244.0f, 100.0f}, c.effects);
+    hw.text({kLeft, 312.0f, kWide, 34.0f}, "Effects: hold one, or several together with keys 1 to 6", TextKind::Plain, 24.0f, t.text);
+    held_ = 0;
+    if (c.effects.apart) {
+        drawEffectsAway(hw, {kLeft, 356.0f, 300.0f, 160.0f}, c.effects);
+    } else {
+        held_ = drawEffectKeys(hw, {kLeft, 356.0f, kWide - 302.0f, 32.0f}, {kLeft, 400.0f, kWide - 260.0f, 174.0f}, 3, 20.0f, c.held, c.effects);
+        drawDetachKey(hw, {kLeft + kWide - 294.0f, 356.0f, 34.0f, 32.0f}, c.effects);
+        drawEffectControls(hw, {Hardware::kRight - 244.0f, 356.0f, 244.0f, 100.0f}, c.effects);
+    }
 
     hw.text({kLeft, 606.0f, kWide, 34.0f}, "How it plays", TextKind::Plain, 24.0f, t.text);
     const float half = (kWide - 16.0f) * 0.5f;
