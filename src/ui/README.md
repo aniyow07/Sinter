@@ -9,6 +9,7 @@ ImGui panels (see `docs/DESIGN.md`, Features 3) and the beat visuals (Features 9
 | `hardware.h/.cpp` | `Hardware`: draws and clicks the sampler's parts (faceplate, keys, little screen, labels) on a 1280 x 800 faceplate scaled to the window. |
 | `start_screen.h/.cpp` | `StartScreen`: continue, new, open, rename, delete a project. |
 | `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems), volumes, sections, play. |
+| `scene_keys.h/.cpp` | The scene row of the jam screen: go to, save and empty scenes; play them in order by themselves. |
 | `effect_keys.h/.cpp` | The hold effects as keys, on the jam and mix screens. |
 | `help_screen.h/.cpp` | `HelpScreen`: the keys and mouse moves. |
 | `notice.h/.cpp` | `Notice`: a short message for a moment, on any screen. |

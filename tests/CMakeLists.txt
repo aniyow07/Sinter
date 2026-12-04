@@ -38,6 +38,7 @@ add_executable(sinter_tests
   project/test_project.cpp
   session/test_app_settings.cpp
   session/test_pad_grid.cpp
+  session/test_scene_chain.cpp
   session/test_section_memory.cpp
   session/test_session.cpp
   separation/test_onnx_model.cpp

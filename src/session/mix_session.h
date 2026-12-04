@@ -12,6 +12,7 @@
 #include "library/suggestions.h"
 #include "project/project.h"
 #include "session/part_lock.h"
+#include "session/scene_chain.h"
 #include "session/section_memory.h"
 #include "session/undo_history.h"
 
@@ -113,9 +114,17 @@ public:
     bool hasScene(int n) const { return !scenes_[static_cast<size_t>(n)].slots.empty(); }
     bool saveScene(int n);  // false: nothing to keep
     void clearScene(int n);
-    bool goToScene(int n);  // false: it is empty
+    // `notBefore`: while playing, heard no earlier than this beat (a bar line).
+    bool goToScene(int n, double notBefore = 0.0);  // false: it is empty
     int sceneNow() const;   // the scene the mix is set up as, or -1
     bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
+
+    // Auto-play: the kept scenes in order, chain().bars() each, round and round if chain().loop().
+    // Turns off when playing stops.
+    SceneChain& chain() { return chain_; }
+    const SceneChain& chain() const { return chain_; }
+    bool startChain();  // false: no scene kept
+    void stopChain() { chain_.stop(); }
 
     // --- how a pad's part comes in while playing ---
     enum class Change { Cut, Fade, Sweep };
@@ -248,7 +257,12 @@ private:
         bool holding = false;  // its parts are being loaded
         bool landing = false;  // it is heard from `beat` on; until then the volumes wait
         double beat = 0.0;
+        double notBefore = 0.0;  // holding: let go no earlier than the bar line before this beat
     };
+    std::array<bool, project::kScenes> keptScenes() const;
+    void followChain();
+    SceneChain chain_;
+    bool wasPlaying_ = false;
     std::array<project::Scene, project::kScenes> scenes_;
     SceneChange scene_;
     ChangeStyle change_;

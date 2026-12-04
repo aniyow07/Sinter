@@ -21,6 +21,8 @@ add_library(sinter_ui STATIC
   mix_screen.h
   notice.cpp
   notice.h
+  scene_keys.cpp
+  scene_keys.h
   settings_screen.cpp
   settings_screen.h
   song_list_view.cpp

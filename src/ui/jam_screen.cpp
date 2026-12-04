@@ -6,6 +6,7 @@
 #include "library/pad_wave.h"
 #include "library/suggestions.h"
 #include "session/pad_grid.h"
+#include "ui/scene_keys.h"
 
 #include <algorithm>
 #include <array>
@@ -596,29 +597,7 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
 // Press: go there. Shift and press, or an empty one: keep the mix as it is now. Right-click: empty it.
 void JamScreen::drawScenes(Hardware& hw, const Context& c)
 {
-    auto& mix = c.mix;
-    hw.text({kLeft, kScenesY, 154.0f, 44.0f}, "Scenes", TextKind::Plain, 22.0f, hw.theme().text);
-    const float gap = 8.0f, w = (kWell.w + gap) / static_cast<float>(project::kScenes) - gap;
-    const int now = mix.sceneNow();
-    for (int n = 0; n < project::kScenes; ++n) {
-        const std::string number = std::to_string(n + 1);
-        const bool kept = mix.hasScene(n);
-        ImGui::PushID(n);
-        const bool pressed = hw.key("scene", {kWell.x + static_cast<float>(n) * (w + gap), kScenesY, w, 44.0f}, kept ? number : "+", 20.0f,
-                                    n == now ? Hardware::Key::Main : kept ? Hardware::Key::Dark : Hardware::Key::Plain);
-        const bool emptied = kept && ImGui::IsItemClicked(ImGuiMouseButton_Right);
-        hw.tip(kept ? "Go to scene " + number + " on the next bar. Shift click: save over it. Right-click: empty it"
-                    : "Save what plays now as scene " + number);
-        ImGui::PopID();
-        if (emptied) {
-            mix.clearScene(n);
-            c.notice.say("Scene " + number + " emptied");
-        } else if (pressed && (!kept || ImGui::GetIO().KeyShift)) {
-            c.notice.say(mix.saveScene(n) ? "Saved scene " + number : "Turn on some pads first");
-        } else if (pressed && mix.goToScene(n)) {
-            c.notice.say(mix.sceneWaiting() ? "Scene " + number + " on the next bar" : "Scene " + number);
-        }
-    }
+    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, c.notice);
 }
 
 // How the parts of the chosen one's column share the room. Several have to play.

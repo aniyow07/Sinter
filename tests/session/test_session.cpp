@@ -353,6 +353,44 @@ TEST_CASE_FIXTURE(Fixture, "mix: while playing, a scene's parts and volumes land
     mix.stop();
 }
 
+TEST_CASE_FIXTURE(Fixture, "mix: a scene asked for early waits for its bar line; the chain stops with playing")
+{
+    mixer.prepare(48000.0, 512);
+    setUpMix();
+    mix.setMute(0, false);
+    frame(0.0);
+    REQUIRE(mix.saveScene(0));
+    mix.setSong(1, library.songs()[0].ticket);
+    mix.setStem(1, 0);
+    frame(0.0);
+    REQUIRE(mix.saveScene(1));
+    frame(0.1);
+    mix.play();
+    std::vector<float> left(512), right(512);
+    float* out[] = {left.data(), right.data()};
+    const auto run = [&](auto until) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!until() && std::chrono::steady_clock::now() < deadline) {
+            mixer.render(out, 2, 512);
+            frame(1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(until());
+    };
+    run([&] { return mixer.masterBeat() > 0.0 && mixer.playing(); });
+    REQUIRE(mix.goToScene(0, 8.0));  // two bars ahead
+    run([&] { return !mix.sceneWaiting(); });
+    CHECK(mixer.masterBeat() >= 8.0);
+    CHECK(mixer.masterBeat() < 8.5);
+
+    mix.chain().setBars(4);
+    REQUIRE(mix.startChain());
+    CHECK(mix.chain().on());
+    mix.stop();
+    frame(0.0);
+    CHECK_FALSE(mix.chain().on());
+}
+
 TEST_CASE_FIXTURE(Fixture, "mix: sharing is kept per kind of stem, saved, and undone")
 {
     setUpMix();

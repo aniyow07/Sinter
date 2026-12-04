@@ -419,6 +419,7 @@ void MixSession::update()
     if (!dragging_) undo_.observe(state());
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
+    followChain();
     followScene();
     followMoves();
     for (const auto& slot : slots_)
@@ -620,13 +621,13 @@ int MixSession::sceneNow() const
     return -1;
 }
 
-bool MixSession::goToScene(int n)
+bool MixSession::goToScene(int n, double notBefore)
 {
     if (!hasScene(n) || loading()) return false;
     const auto parts = scenes_[static_cast<size_t>(n)].slots;
     cancelMoves();
     const bool live = mixer_.playing();
-    if (live) scene_ = {true, false, 0.0};
+    if (live) scene_ = {true, false, 0.0, notBefore};
     solo_ = -1;
 
     // What already plays stays in its slot; the rest takes the places that become free.
@@ -669,6 +670,39 @@ bool MixSession::goToScene(int n)
     return true;
 }
 
+std::array<bool, project::kScenes> MixSession::keptScenes() const
+{
+    std::array<bool, project::kScenes> kept{};
+    for (int n = 0; n < project::kScenes; ++n) kept[static_cast<size_t>(n)] = hasScene(n);
+    return kept;
+}
+
+bool MixSession::startChain()
+{
+    const bool live = mixer_.playing();
+    double from = 0.0;  // stopped: the first scene is there when play starts
+    if (live) {  // a bar from now, so its parts can load
+        const double bar = std::max(1, mixer_.beatClock().beatsPerBar);
+        from = (std::ceil(mixer_.masterBeat() / bar) + 1.0) * bar;
+    }
+    const auto first = chain_.start(keptScenes(), from, mixer_.beatClock().beatsPerBar);
+    if (!first) return false;
+    goToScene(first->scene, first->beat);
+    wasPlaying_ = live;
+    return true;
+}
+
+// The chain asks for the next scene two bars early; the scene holds until its bar line.
+void MixSession::followChain()
+{
+    const bool live = mixer_.playing();
+    if (wasPlaying_ && !live) chain_.stop();
+    wasPlaying_ = live;
+    if (!live || !chain_.on()) return;
+    const double lead = 2.0 * std::max(1, mixer_.beatClock().beatsPerBar);
+    if (const auto step = chain_.due(keptScenes(), mixer_.masterBeat(), lead)) goToScene(step->scene, step->beat);
+}
+
 // A scene waits until all its parts are loaded, then everything is let go at once for one bar line.
 void MixSession::followScene()
 {
@@ -680,7 +714,8 @@ void MixSession::followScene()
         const BeatClock clock = mixer_.beatClock();
         const double bar = std::max(1, clock.beatsPerBar);
         const double ahead = clock.beatsPerFrame * clock.sampleRate * 0.13;  // what the mixer has rendered already
-        scene_ = {false, true, std::ceil((mixer_.masterBeat() + ahead) / bar) * bar};
+        const double line = std::ceil((mixer_.masterBeat() + ahead) / bar) * bar;
+        if (line + 0.5 >= scene_.notBefore) scene_ = {false, true, line};  // else: loaded early, still waits
     }
     mixer_.holdChanges(hold_ || scene_.holding);
     if (!scene_.landing) return;
@@ -972,6 +1007,7 @@ void MixSession::apply(const project::Project& p)
     solo_ = -1;
     masterTicket_ = 0;
     sections_.clear();
+    chain_.stop();
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
     scenes_ = p.scenes;

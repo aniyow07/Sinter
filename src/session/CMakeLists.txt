@@ -11,6 +11,8 @@ add_library(sinter_session STATIC
   part_lock.h
   project_session.cpp
   project_session.h
+  scene_chain.cpp
+  scene_chain.h
   section_memory.cpp
   section_memory.h
   undo_history.cpp
