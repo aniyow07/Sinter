@@ -95,13 +95,14 @@ Planar takeSource(std::vector<Planar>& out, const DemucsConfig& config, const st
 }  // namespace
 
 std::optional<Stems> StemSplitter::split(const Planar& mix, const std::filesystem::path& modelsDir,
-                                         DevicePreference device, const std::function<bool(int, double)>& report)
+                                         DevicePreference device, const std::function<bool(int, double)>& report,
+                                         const std::string& vocalModel)
 {
     const auto started = std::chrono::steady_clock::now();
     Stems stems;
 
-    // 1. Vocals with BS-RoFormer.
-    const RoformerModel roformer = loadRoformerModel(modelsDir / "bs_roformer_viperx.json");
+    // 1. Vocals with the RoFormer.
+    const RoformerModel roformer = loadRoformerModel(modelsDir / (vocalModel + ".json"));
     if (static_cast<int>(mix.size()) != roformer.config.channels) throw std::runtime_error("the song must be stereo");
     {
         auto model = openModel(roformer.onnx, device, stems);
@@ -192,7 +193,7 @@ std::optional<SixStems> StemSplitter::splitSix(const Planar& instrumental, const
 
 std::string StemSplitter::stepName(int step)
 {
-    static const char* names[] = {"vocals (BS-RoFormer)", "drums network (htdemucs_ft)", "bass network (htdemucs_ft)",
+    static const char* names[] = {"vocals (RoFormer)", "drums network (htdemucs_ft)", "bass network (htdemucs_ft)",
                                   "other network (htdemucs_ft)", "vocals network (htdemucs_ft)"};
     return step >= 0 && step < 5 ? names[step] : "step " + std::to_string(step);
 }

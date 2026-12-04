@@ -21,7 +21,7 @@ Ort::SessionOptions baseOptions()
 {
     Ort::SessionOptions options;
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-    // Required for BS-RoFormer on the GPU: with the memory pattern on, its memory use
+    // Required for RoFormer on the GPU: with the memory pattern on, its memory use
     // balloons from the second chunk and each chunk takes ~60 s instead of ~2 s.
     options.DisableMemPattern();
     return options;

@@ -1,4 +1,4 @@
-"""Host-side BS-RoFormer code: everything around the exported ONNX network.
+"""Host-side RoFormer code (BS or Mel-Band, same network interface): everything around the exported ONNX network.
 
 Written in plain numpy to be ported line by line to C++, like demucs_host.py:
 
@@ -11,7 +11,7 @@ Written in plain numpy to be ported line by line to C++, like demucs_host.py:
         Hamming-weighted overlap-add
 
 It mirrors audio-separator 0.49.0 `MDXCSeparator.demix` for RoFormer models with the
-model's own settings (dim_t 801, num_overlap 4), and BSRoformer.forward.
+model's own settings (dim_t 801, num_overlap 4), and the models' torch forward().
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def chunk_starts(length: int, chunk: int, step: int) -> list[int]:
 
 def features(chunk: np.ndarray, cfg: RoformerConfig) -> tuple[np.ndarray, np.ndarray]:
     """chunk (S, chunk_samples) -> (network input (1, T, F*S*2) float32, spectrogram (S, F, T) complex).
-    Feature order is [freq][channel][re, im], as BSRoformer packs it."""
+    Feature order is [freq][channel][re, im], as the RoFormer models pack it."""
     z = stft(chunk, cfg.nfft, cfg.hop, normalized=False)  # (S, F, T)
     x = np.stack([z.real, z.imag], axis=-1)  # (S, F, T, 2)
     x = np.transpose(x, (2, 1, 0, 3))  # (T, F, S, 2)

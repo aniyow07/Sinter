@@ -26,14 +26,14 @@ inline constexpr std::array<const char*, 4> kStemTypes{"vocals", "drums", "bass"
 
 // Which separation produced the stems. Change it when the models or the pipeline change:
 // stems made by another version are split again.
-inline constexpr const char* kStemModelVersion = "bs_roformer_viperx_ep317+htdemucs_ft/1";
+inline constexpr const char* kStemModelVersion = "mel_band_roformer_kim+htdemucs_ft/1";
 
 // The opt-in 6-stem split (separation::StemSplitter::splitSix) adds these to the four ...
 inline constexpr std::array<const char*, 2> kSixStemTypes{"guitar", "piano"};
 // ... and replaces "other" with what is left of it, in other_6s.flac (other.flac stays, so the
 // song can go back to 4 stems). Those three stems carry this version; it starts with the 4-stem
 // version, so a new 4-stem split makes them outdated too.
-inline constexpr const char* kSixStemModelVersion = "bs_roformer_viperx_ep317+htdemucs_ft/1+htdemucs_6s/1 (wiener on other)";
+inline constexpr const char* kSixStemModelVersion = "mel_band_roformer_kim+htdemucs_ft/1+htdemucs_6s/1 (wiener on other)";
 static_assert(std::string_view(kSixStemModelVersion).starts_with(kStemModelVersion));
 inline constexpr const char* kSixOtherFile = "other_6s.flac";
 

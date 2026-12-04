@@ -17,7 +17,7 @@ from demucs_host import istft, stft
 
 CFG = host.RoformerConfig()
 MODELS = Path(__file__).resolve().parents[2] / "models"
-HAVE_CHECKPOINT = (MODELS / "model_bs_roformer_ep_317_sdr_12.9755.ckpt").exists()
+HAVE_CHECKPOINT = (MODELS / "MelBandRoformer.ckpt").exists()
 
 
 def rel_err(a, b) -> float:
@@ -71,12 +71,12 @@ class ChunkingTests(unittest.TestCase):
             self.assertLess(rel_err(out, mix), 1e-6)
 
 
-@unittest.skipUnless(HAVE_CHECKPOINT, "BS-RoFormer checkpoint not in models/")
+@unittest.skipUnless(HAVE_CHECKPOINT, "Mel-Band RoFormer (Kim) checkpoint not in models/")
 class ModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from export_roformer import load
-        cls.model, cls.cfg = load(MODELS)
+        cls.model, cls.cfg, _ = load("kim", MODELS)
 
     def test_config_matches_the_model(self):
         self.assertEqual(self.cfg, CFG)

@@ -1,5 +1,5 @@
 # sinter_separation: splits a song into stems with the exported ONNX networks
-# (BS-RoFormer viperx -> vocals, htdemucs_ft -> drums, bass, other; opt-in htdemucs_6s -> guitar,
+# (Mel-Band RoFormer Kim -> vocals, htdemucs_ft -> drums, bass, other; opt-in htdemucs_6s -> guitar,
 # piano). Background threads only.
 # ONNX Runtime stays private to this module: public headers must not include it.
 

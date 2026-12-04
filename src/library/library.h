@@ -125,7 +125,7 @@ public:
         SixSplitFunction splitSix;       // empty: no "split in 6"
     };
 
-    // The real splitter: BS-RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
+    // The real splitter: Mel-Band RoFormer + htdemucs_ft from `modelsDir`, GPU if possible.
     static SplitFunction stemSplitter(std::filesystem::path modelsDir);
     // The real 6-stem split: htdemucs_6s from `modelsDir`, GPU if possible.
     static SixSplitFunction sixStemSplitter(std::filesystem::path modelsDir);

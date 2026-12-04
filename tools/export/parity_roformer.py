@@ -1,14 +1,14 @@
-"""Parity test: the exported ONNX BS-RoFormer + roformer_host.py vs PyTorch.
+"""Parity test: an exported ONNX RoFormer + roformer_host.py vs PyTorch.
 
-    uv run --project tools tools/export/parity_roformer.py [--song PATH] [--seconds N]
+    uv run --project tools tools/export/parity_roformer.py [--model kim] [--song PATH] [--seconds N]
 
-Run export_roformer.py first. Two checks, both on the CPU:
+Run export_roformer.py --model <same> first. Two checks, both on the CPU:
   1. Network only: ONNX vs PyTorch on identical inputs (random noise and a real chunk).
   2. Whole song: roformer_host.separate() with the ONNX network vs the reference,
      a straight copy of audio-separator's RoFormer demix in torch (our trimmed model
      gives bit-identical output to audio-separator's own model class).
-Writes the ONNX-path vocals to data/parity/<song>/roformer_onnx/ and a report to
-data/reports/parity_roformer.md.
+Writes the ONNX-path vocals to data/parity/<song>/<model name>_onnx/ and a report to
+data/reports/parity_<model name>.md.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import roformer_host as host  # noqa: E402
-from export_roformer import NAME, load  # noqa: E402
+from export_roformer import DEFAULT, MODELS, load  # noqa: E402
 from parity_htdemucs import db, load_song  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -55,17 +55,19 @@ def reference_separate(model, mix: np.ndarray, cfg: host.RoformerConfig) -> np.n
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", choices=MODELS, default=DEFAULT)
     parser.add_argument("--song", type=Path, default=None, help="default: first file in data/songs")
     parser.add_argument("--seconds", type=float, default=None, help="only the first N seconds")
     args = parser.parse_args()
 
-    onnx_path = REPO / "models" / f"{NAME}.onnx"
+    spec = MODELS[args.model]
+    onnx_path = REPO / "models" / f"{spec.name}.onnx"
     if not onnx_path.exists():
-        print(f"missing {onnx_path}; run tools/export/export_roformer.py first")
+        print(f"missing {onnx_path}; run tools/export/export_roformer.py --model {args.model} first")
         return 2
     song = args.song or sorted((REPO / "data" / "songs").glob("*.*"))[0]
 
-    model, cfg = load()
+    model, cfg, _ = load(args.model)
     session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
 
     def onnx_network(x):
@@ -75,7 +77,7 @@ def main() -> int:
         with torch.no_grad():
             return model.core(torch.from_numpy(x)).numpy()
 
-    lines = ["# BS-RoFormer (viperx) ONNX parity", "",
+    lines = [f"# {spec.title} ONNX parity", "",
              f"- ONNX file: `{onnx_path.name}`, onnxruntime {ort.__version__} (CPU)",
              f"- torch {torch.__version__}, reference: audio-separator's RoFormer demix on the CPU",
              f"- song: `{song.name}`" + (f" (first {args.seconds:g} s)" if args.seconds else ""), ""]
@@ -122,14 +124,14 @@ def main() -> int:
               f"| vocals | {d:.1f} dB | {'PASS' if passed else 'FAIL'} |", "",
               f"Pass mark: below {SONG_MAX_DB:g} dB.", ""]
 
-    out_dir = REPO / "data" / "parity" / song.stem / "roformer_onnx"
+    out_dir = REPO / "data" / "parity" / song.stem / f"{spec.name}_onnx"
     out_dir.mkdir(parents=True, exist_ok=True)
     sf.write(str(out_dir / "vocals.wav"), ours.T.astype(np.float32), cfg.sample_rate, subtype="FLOAT")
     sf.write(str(out_dir / "instrumental.wav"), (mixture - ours).T.astype(np.float32), cfg.sample_rate,
              subtype="FLOAT")
-    lines += [f"Stems to listen to: `data/parity/{song.stem}/roformer_onnx/`", "",
+    lines += [f"Stems to listen to: `data/parity/{song.stem}/{spec.name}_onnx/`", "",
               f"**Overall: {'PASS' if ok else 'FAIL'}**"]
-    report = REPO / "data" / "reports" / "parity_roformer.md"
+    report = REPO / "data" / "reports" / f"parity_{spec.name}.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"overall: {'PASS' if ok else 'FAIL'}; report: {report}")

@@ -2,7 +2,7 @@
 
 // StemSplitter: splits one song into vocals, drums, bass and other on a background thread.
 //
-//   1. BS-RoFormer (viperx) -> vocals; instrumental = mix - vocals
+//   1. RoFormer (kVocalModel) -> vocals; instrumental = mix - vocals
 //   2. htdemucs_ft (4 networks, one at a time) on the instrumental -> drums, bass, other
 //   3. vocals += the voice htdemucs_ft still finds in the instrumental
 //
@@ -31,6 +31,12 @@
 
 namespace sinter::separation {
 
+// The vocal model split() uses unless told otherwise: models/<name>.json (+ its .onnx). Any RoFormer
+// exported by tools/export/export_roformer.py works (they share one network interface).
+// Mel-Band RoFormer, Kimberley Jensen's vocal model (MIT). Changing it changes the stems: bump
+// library/stem_cache.h kStemModelVersion.
+inline constexpr const char* kVocalModel = "mel_band_roformer_kim";
+
 struct Stems {
     Planar vocals, drums, bass, other;
     Device device = Device::Cpu;  // where the networks ran
@@ -55,7 +61,7 @@ public:
 
     struct Progress {
         State state = State::Idle;
-        int step = 0;           // 0 = vocals (BS-RoFormer), 1..4 = htdemucs_ft networks
+        int step = 0;           // 0 = vocals (RoFormer), 1..4 = htdemucs_ft networks
         double fraction = 0.0;  // 0..1 over the whole split
         std::string error;      // when Failed
     };
@@ -77,8 +83,10 @@ public:
 
     // Runs the whole split on the calling thread (used by start() and by tools/tests).
     // `report(step, fraction)` returns false to stop; throws std::runtime_error on errors.
+    // `vocalModel`: see kVocalModel.
     static std::optional<Stems> split(const Planar& mix, const std::filesystem::path& modelsDir,
-                                      DevicePreference device, const std::function<bool(int, double)>& report);
+                                      DevicePreference device, const std::function<bool(int, double)>& report,
+                                      const std::string& vocalModel = kVocalModel);
 
     // The 6-stem split (see above) on the calling thread: `instrumental` is the song minus its
     // vocals stem, `other` its 4-stem "other" (both stereo, 44.1 kHz, same length).

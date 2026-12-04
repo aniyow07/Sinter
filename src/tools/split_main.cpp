@@ -1,12 +1,13 @@
 // sinter_split: song -> stems with the C++ separation pipeline, for timing and exactness tests.
 //
-//   sinter_split <song> [--out <dir>] [--seconds N] [--cpu] [--six]
+//   sinter_split <song> [--out <dir>] [--seconds N] [--cpu] [--six] [--vocals <model>]
 //
 // Decodes the song, converts it to 44.1 kHz stereo, runs StemSplitter::split with the
 // models in <repo>/models, and writes vocals.wav, drums.wav, bass.wav, other.wav
 // (32-bit float) to --out (default data/stems/<song name>/). --six then runs the 6-stem split
 // (StemSplitter::splitSix on the song minus vocals) and also writes guitar.wav and piano.wav,
-// with other.wav what is left of "other".
+// with other.wav what is left of "other". --vocals picks the vocal model (models/<model>.json,
+// default separation::kVocalModel).
 
 #include "audio/audio_file.h"
 #include "separation/stem_splitter.h"
@@ -34,7 +35,7 @@ std::string utf8(const fs::path& p)
 
 int usage()
 {
-    std::fprintf(stderr, "usage: sinter_split <song> [--out <dir>] [--seconds N] [--cpu] [--six]\n");
+    std::fprintf(stderr, "usage: sinter_split <song> [--out <dir>] [--seconds N] [--cpu] [--six] [--vocals <model>]\n");
     return 2;
 }
 
@@ -49,6 +50,7 @@ int wmain(int argc, wchar_t** argv)  // wide arguments: song names may be non-AS
     fs::path out;
     double seconds = 0.0;
     bool six = false;
+    std::string vocalModel = separation::kVocalModel;
     auto device = separation::DevicePreference::Auto;
     for (int i = 2; i < argc; ++i) {
         const std::wstring arg = argv[i];
@@ -56,6 +58,7 @@ int wmain(int argc, wchar_t** argv)  // wide arguments: song names may be non-AS
         else if (arg == L"--seconds" && i + 1 < argc) seconds = std::stod(argv[++i]);
         else if (arg == L"--cpu") device = separation::DevicePreference::CpuOnly;
         else if (arg == L"--six") six = true;
+        else if (arg == L"--vocals" && i + 1 < argc) vocalModel = utf8(fs::path(argv[++i]));
         else return usage();
     }
     if (out.empty()) out = repo / "data" / "stems" / song.stem();
@@ -87,7 +90,7 @@ int wmain(int argc, wchar_t** argv)  // wide arguments: song names may be non-AS
                 lastPercent = percent;
             }
             return true;
-        });
+        }, vocalModel);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "split failed: %s\n", e.what());
         return 1;

@@ -1,7 +1,7 @@
 #pragma once
 
 // Reads the settings the export scripts write next to each model
-// (models/bs_roformer_viperx.json, models/htdemucs_ft.json). Throws std::runtime_error
+// (models/mel_band_roformer_kim.json, models/htdemucs_ft.json). Throws std::runtime_error
 // with a readable message if a file is missing or malformed.
 
 #include "separation/demucs.h"

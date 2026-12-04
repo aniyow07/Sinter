@@ -7,7 +7,7 @@ appears in this module's public headers.
 
 | File | What it is |
 | --- | --- |
-| `stem_splitter.h/.cpp` | `StemSplitter::split` (BS-RoFormer -> vocals, htdemucs_ft -> drums, bass, other) and `splitSix` (htdemucs_6s on the instrumental, then `wienerShare` of "other" into other, guitar, piano). |
+| `stem_splitter.h/.cpp` | `StemSplitter::split` (RoFormer, Mel-Band Kim by default -> vocals, htdemucs_ft -> drums, bass, other) and `splitSix` (htdemucs_6s on the instrumental, then `wienerShare` of "other" into other, guitar, piano). |
 | `wiener_share.h/.cpp` | `wienerShare`: splits one stem among parts by soft masks from estimates of those parts (block-wise STFT; the parts add up to the stem). |
 | `onnx_model.h/.cpp` | `OnnxModel`: opens one `.onnx` network on the GPU (CUDA, TF32 off, memory pattern off), falling back to the CPU, and runs it on float tensors. |
 

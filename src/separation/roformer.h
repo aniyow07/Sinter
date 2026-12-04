@@ -1,6 +1,6 @@
 #pragma once
 
-// Host code around the exported BS-RoFormer network (C++ port of tools/export/roformer_host.py):
+// Host code around an exported RoFormer vocal network (BS or Mel-Band: same interface) (C++ port of tools/export/roformer_host.py):
 //
 //   separateRoformer(mix)              whole song -> vocals (instrumental = mix - vocals)
 //     peak-limit the input to 0.9

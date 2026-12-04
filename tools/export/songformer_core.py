@@ -174,7 +174,7 @@ class Encoder(nn.Module):
         qk = self.rotary(x, cos, sin)
         q, k, v = attn.linear_q(qk), attn.linear_k(qk), attn.linear_v(x)
         if self.fused:
-            from roformer.bs_roformer import FusedAttention
+            from roformer.blocks import FusedAttention
             out = FusedAttention.apply(q, k, v, self.heads)
         else:
             b, n, hd = q.shape

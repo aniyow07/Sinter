@@ -19,7 +19,7 @@ bool drawCredits(Hardware& hw)
     static constexpr const char* kLines[] = {
         "Song sections: SongFormer (CC BY 4.0), with its encoders MuQ (weights CC BY-NC 4.0)",
         "and MusicFM (weights for non-commercial use). Sinter is free and non-commercial.",
-        "Stems: BS-RoFormer (viperx checkpoint), HT Demucs fine-tuned and 6-stem (MIT).",
+        "Stems: Mel-Band RoFormer (Kimberley Jensen), HT Demucs fine-tuned and 6-stem (MIT).",
         "Beats and Beat 1: Beat This! (MIT). Key: drone v2 (MIT).",
         "Time-stretch and pitch: Signalsmith Stretch (MIT).",
         "Fonts (SIL Open Font License): VT323, Silkscreen, Saira, Michroma, Caveat Brush,",

@@ -133,7 +133,7 @@ void DevPanel::draw()
         ImGui::TextUnformatted("Song sections: SongFormer (code and weights CC BY 4.0), with its two encoders:");
         ImGui::TextUnformatted("  MuQ (weights CC BY-NC 4.0, non-commercial) and MusicFM (non-commercial weights).");
         ImGui::TextUnformatted("  Sinter is free and non-commercial, which these terms allow with this credit.");
-        ImGui::TextUnformatted("Stems: BS-RoFormer (viperx checkpoint) and HT Demucs fine-tuned (MIT).");
+        ImGui::TextUnformatted("Stems: Mel-Band RoFormer (Kimberley Jensen) and HT Demucs fine-tuned (MIT).");
         ImGui::TextUnformatted("Beats and Beat 1: Beat This! (MIT). Key: drone v2 (MIT).");
         ImGui::TextUnformatted("Time-stretch and pitch: Signalsmith Stretch (MIT).");
     }
@@ -232,7 +232,7 @@ void DevPanel::drawLibrary()
 {
     ImGui::TextDisabled("Library");
     if (ImGui::Button("Import songs...")) openImportDialog();
-    ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (BS-RoFormer + htdemucs_ft)\n"
+    ImGui::SetItemTooltip("Splits each song into vocals, drums, bass and other (Mel-Band RoFormer + htdemucs_ft)\n"
                           "and finds every beat and Beat 1 (Beat This!) and the key (drone). Songs already done load instantly.");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", utf8(library::Library::defaultCacheDir()).c_str());
