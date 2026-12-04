@@ -417,9 +417,9 @@ void MixSession::update()
 {
     resolve();
     if (!dragging_) undo_.observe(state());
+    followChain();  // before the choices are sent: a scene it goes to holds them
     for (int s = 0; s < Mixer::kSlots; ++s) followChoices(s);
     finishLoading();
-    followChain();
     followScene();
     followMoves();
     for (const auto& slot : slots_)
@@ -627,7 +627,12 @@ bool MixSession::goToScene(int n, double notBefore)
     const auto parts = scenes_[static_cast<size_t>(n)].slots;
     cancelMoves();
     const bool live = mixer_.playing();
-    if (live) scene_ = {true, false, 0.0, notBefore, n};
+    if (live) {
+        scene_ = {true, false, 0.0, notBefore, n};
+        // Held from now: its section changes, swaps and removals all land on one bar line,
+        // none on a phrase line of its own.
+        mixer_.holdChanges(true);
+    }
     solo_ = -1;
 
     // What already plays stays in its slot; the rest takes the places that become free.

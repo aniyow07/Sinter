@@ -353,6 +353,36 @@ TEST_CASE_FIXTURE(Fixture, "mix: while playing, a scene's parts and volumes land
     mix.stop();
 }
 
+TEST_CASE_FIXTURE(Fixture, "mix: a scene's other section comes on the next bar, not on a phrase line")
+{
+    mixer.prepare(48000.0, 512);
+    setUpMix();  // phrases of 8 bars
+    mix.setMute(0, false);
+    frame(0.0);
+    REQUIRE(mix.saveScene(0));  // slot 0 plays section 1
+    mix.setSection(0, 0);
+    frame(0.0);
+    mix.play();
+    std::vector<float> left(512), right(512);
+    float* out[] = {left.data(), right.data()};
+    const auto run = [&](auto until) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!until() && std::chrono::steady_clock::now() < deadline) {
+            mixer.render(out, 2, 512);
+            frame(1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(until());
+    };
+    run([&] { return mixer.masterBeat() > 1.0 && mixer.playing(); });
+    REQUIRE(mix.goToScene(0));
+    run([&] { return !mix.sceneWaiting(); });
+    CHECK(mixer.masterBeat() < 8.5);  // the next bar line (4), not the phrase line (32)
+    CHECK(mix.slot(0).section == 1);
+    CHECK(std::isnan(mixer.pendingSectionBeat(0)));
+    mix.stop();
+}
+
 TEST_CASE_FIXTURE(Fixture, "mix: a scene asked for early waits for its bar line; the chain stops with playing")
 {
     mixer.prepare(48000.0, 512);
