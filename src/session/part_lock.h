@@ -22,7 +22,10 @@ struct LockPlan {
     double transpose = 0.0;  // semitones, with tuning
 };
 
-LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part);  // both need beats
+// Both need beats. The key may follow another song (`keyFrom`, needs a key), and move up or down
+// `shift` semitones more (the whole mix in another key).
+LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part, const library::SongEntry* keyFrom = nullptr,
+                  int shift = 0);
 
 struct SlotRequest {  // what the loader needs for one slot
     std::string path;

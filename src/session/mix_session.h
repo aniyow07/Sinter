@@ -76,6 +76,15 @@ public:
     const library::SongEntry* lead() const;
     std::int64_t masterTicket() const { return masterTicket_; }
     void setMaster(std::int64_t ticket) { masterTicket_ = ticket; }  // while stopped
+
+    // The key: the master's, or another song's (0: the master's), moved `keyShift` semitones.
+    // Both may change while playing: every part moves at the next bar.
+    static constexpr int kMostKeyShift = 6;
+    std::int64_t keyTicket() const { return keyTicket_; }
+    void setKeyTicket(std::int64_t ticket);
+    int keyShift() const { return keyShift_; }
+    void setKeyShift(int semitones);  // -6..6
+    std::optional<int> mixKey() const;  // the key everything is in now (0..23), none if not known
     const std::array<Slot, Mixer::kSlots>& slots() const { return slots_; }
     const Slot& slot(int s) const { return slots_[static_cast<size_t>(s)]; }
     int usedSlots() const;
@@ -108,6 +117,8 @@ public:
     void setDucking(bool on) { ducking_ = on; }
     std::uint32_t kills() const { return kills_; }  // dsp::KillEq bits; for playing, not saved
     void setKills(std::uint32_t killed);
+    float djFilter() const { return djFilter_; }  // -1 low-pass .. 0 off .. 1 high-pass; for playing, not saved
+    void setDjFilter(float position);
     int phraseBars() const { return phraseBars_; }
     void setPhraseBars(int bars);
 
@@ -198,6 +209,7 @@ private:
         int stem = -1;
         int section = -1;
         bool joined = false;  // "other" with guitar and piano
+        int keyVersion = 0;   // the key it was loaded for (MixSession::keyVersion_)
         // A swap being decoded; kept after the slot is removed (a future's destructor waits),
         // its result dropped when ready.
         std::future<std::optional<PartSource>> swap;
@@ -248,6 +260,9 @@ private:
     std::vector<project::SongRef> projectSongs_;
     std::int64_t masterTicket_ = 0;
     project::SongRef masterWanted_;  // as Slot::wanted
+    std::int64_t keyTicket_ = 0;
+    int keyShift_ = 0;
+    int keyVersion_ = 0;  // one up with every key change: the parts load again
     std::array<Slot, Mixer::kSlots> slots_{};
     std::array<Playing, Mixer::kSlots> playing_{};
     bool clicks_ = true;
@@ -255,6 +270,7 @@ private:
     int phraseBars_ = 4;
     bool ducking_ = false;
     std::uint32_t kills_ = 0;
+    float djFilter_ = 0.0f;
     bool guitarAndPiano_ = false;
     int solo_ = -1;
     UndoHistory undo_;

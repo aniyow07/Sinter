@@ -21,8 +21,22 @@ TEST_CASE("settings: saved and loaded again")
     s.windowHeight = 1000;
     s.maximized = true;
     s.theme = "wood-amber";
+    s.effectTabs = {{"echo", "stutter"}, {}, {"lo-fi"}};
+    s.effectToggles = std::vector<std::string>{"wah", "freeze"};
+    s.effectsApart = true;
+    s.effectsX = -1500;  // on a screen left of the main one
+    s.effectsY = 40;
+    s.effectsWidth = 520;
+    s.effectsHeight = 400;
     REQUIRE(saveSettings(file, s));  // over the old one
     CHECK(loadSettings(file) == s);
+}
+
+TEST_CASE("settings: odd effect tabs keep only the names")
+{
+    const AppSettings s = settingsFromJson(R"({"effectTabs":[["echo",3,null],"gate",[]]})");
+    CHECK(s.effectTabs == std::vector<std::vector<std::string>>{{"echo"}, {}, {}});
+    CHECK(settingsFromJson(R"({"effectTabs":"echo"})").effectTabs.empty());
 }
 
 TEST_CASE("settings: a damaged file gives the defaults, odd values are put right")

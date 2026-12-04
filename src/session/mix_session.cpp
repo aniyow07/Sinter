@@ -119,6 +119,7 @@ bool MixSession::dropSong(const std::string& hash)
         masterTicket_ = 0;
         masterWanted_ = {};
     }
+    if (const auto* keyFrom = song(keyTicket_); keyFrom && keyFrom->hash == hash) setKeyTicket(0);
     std::erase_if(projectSongs_, [&](const auto& s) { return s.hash == hash; });
     return true;
 }
@@ -342,6 +343,32 @@ void MixSession::songRemoved(std::int64_t ticket)
             slot.section = -1;
         }
     if (masterTicket_ == ticket) masterTicket_ = 0;
+    if (keyTicket_ == ticket) setKeyTicket(0);
+}
+
+void MixSession::setKeyTicket(std::int64_t ticket)
+{
+    if (ticket == masterTicket_) ticket = 0;
+    if (ticket == keyTicket_) return;
+    keyTicket_ = ticket;
+    ++keyVersion_;
+}
+
+void MixSession::setKeyShift(int semitones)
+{
+    semitones = std::clamp(semitones, -kMostKeyShift, kMostKeyShift);
+    if (semitones == keyShift_) return;
+    keyShift_ = semitones;
+    ++keyVersion_;
+}
+
+std::optional<int> MixSession::mixKey() const
+{
+    const auto* from = song(keyTicket_);
+    if (!from || !from->key) from = master();
+    if (!from || !from->key) return std::nullopt;
+    const int key = from->key->key;  // tonic * 2 + minor
+    return ((key / 2 + keyShift_) % 12 + 12) % 12 * 2 + key % 2;
 }
 
 std::vector<std::string> MixSession::sectionLabels() const
@@ -379,6 +406,12 @@ void MixSession::setMatched(bool on)
 {
     matched_ = on;
     mixer_.setMatched(on);
+}
+
+void MixSession::setDjFilter(float position)
+{
+    djFilter_ = std::clamp(position, -1.0f, 1.0f);
+    mixer_.setDjFilter(djFilter_);
 }
 
 void MixSession::setKills(std::uint32_t killed)
@@ -806,12 +839,14 @@ void MixSession::followChoices(int s)
     const int wantSection = chosen ? slot.section : -1;
     const bool wantJoined = chosen && joins(*chosen, slot.stem);
     if (mixer_.playing() && lead && !playing.swap.valid()) {
-        if (wantTicket != playing.ticket || wantStem != playing.stem || wantJoined != playing.joined) {
+        if (wantTicket != playing.ticket || wantStem != playing.stem || wantJoined != playing.joined ||
+            (chosen && playing.keyVersion != keyVersion_)) {
             // Load the new choice, then hand it to the mixer for the next bar.
             playing.ticket = wantTicket;
             playing.stem = wantStem;
             playing.section = wantSection;
             playing.joined = wantJoined;
+            playing.keyVersion = keyVersion_;
             std::optional<SlotRequest> wanted;
             if (chosen) wanted = request(*lead, *chosen, slot);
             playing.swap = std::async(std::launch::async, [wanted]() -> std::optional<PartSource> {
@@ -836,7 +871,7 @@ void MixSession::followChoices(int s)
 SlotRequest MixSession::request(const library::SongEntry& master, const library::SongEntry& song, const Slot& slot) const
 {
     const auto& stem = song.stems[static_cast<size_t>(slot.stem)];
-    const LockPlan plan = lockPlan(master, song);
+    const LockPlan plan = lockPlan(master, song, this->song(keyTicket_), keyShift_);
     SlotRequest r{utf8(library_.stemPath(stem)), stem.gain, {}, stemMatchGain(stem), *song.beats, plan.perMaster, plan.transpose,
                   slotLoop(song, slot.section, plan.perMaster)};
     if (joins(song, slot.stem)) {
@@ -878,6 +913,7 @@ void MixSession::play()
         playing_[s].section = filled ? slots_[s].section : -1;
         const auto* chosen = filled ? song(slots_[s].ticket) : nullptr;
         playing_[s].joined = chosen && joins(*chosen, slots_[s].stem);
+        playing_[s].keyVersion = keyVersion_;
     }
     mixer_.setPhraseBars(phraseBars_);
     loading_ = std::async(std::launch::async, [wanted = std::move(wanted), bpm = analysis::medianBpm(lead->beats->beats)] {
@@ -1032,6 +1068,9 @@ void MixSession::apply(const project::Project& p)
     for (int s = 0; s < Mixer::kSlots; ++s) removeSlot(s);
     solo_ = -1;
     masterTicket_ = 0;
+    keyTicket_ = 0;  // another project: its own key
+    keyShift_ = 0;
+    ++keyVersion_;
     sections_.clear();
     chain_.stop();
     masterWanted_ = p.master;
@@ -1045,6 +1084,7 @@ void MixSession::apply(const project::Project& p)
     setPhraseBars(p.phraseBars);
     ducking_ = p.ducking;
     setKills(0);
+    setDjFilter(0.0f);
     for (int s = 0; s < Mixer::kSlots && s < static_cast<int>(p.slots.size()); ++s) {
         const auto& saved = p.slots[static_cast<size_t>(s)];
         addSlot(library::roleFromKey(saved.role).value_or(library::Role::Texture));  // the first free one: s

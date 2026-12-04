@@ -22,17 +22,20 @@ dsp::BeatWarp lockedWarp(const library::BeatRecord& beats, double perMaster)
 
 }  // namespace
 
-LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part)
+LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part, const library::SongEntry* keyFrom, int shift)
 {
+    const library::SongEntry& keySong = keyFrom != nullptr && keyFrom->key ? *keyFrom : master;
     LockPlan p;
     p.masterBpm = analysis::medianBpm(master.beats->beats);
     p.partBpm = analysis::medianBpm(part.beats->beats);
     p.perMaster = dsp::halfOrDoubleTime(p.partBpm, p.masterBpm);
     p.stretch = dsp::stretchRatio(p.partBpm, p.masterBpm, p.perMaster);
-    if (master.key && part.key) {
-        p.keyShift = dsp::keyShiftSemitones(part.key->key, master.key->key);
-        p.transpose = dsp::transposeSemitones(part.key->key, part.key->tuningCents, master.key->key, master.key->tuningCents);
+    if (keySong.key && part.key) {
+        p.keyShift = dsp::keyShiftSemitones(part.key->key, keySong.key->key);
+        p.transpose = dsp::transposeSemitones(part.key->key, part.key->tuningCents, keySong.key->key, keySong.key->tuningCents);
     }
+    p.keyShift += shift;
+    p.transpose += shift;
     return p;
 }
 

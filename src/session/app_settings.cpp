@@ -23,6 +23,25 @@ std::string toJson(const AppSettings& s)
     o->setProperty("windowWidth", s.windowWidth);
     o->setProperty("windowHeight", s.windowHeight);
     o->setProperty("maximized", s.maximized);
+    if (s.effectToggles) {
+        juce::Array<juce::var> ids;
+        for (const std::string& id : *s.effectToggles) ids.add(juce::String(id));
+        o->setProperty("effectToggles", ids);
+    }
+    o->setProperty("effectsApart", s.effectsApart);
+    o->setProperty("effectsX", s.effectsX);
+    o->setProperty("effectsY", s.effectsY);
+    o->setProperty("effectsWidth", s.effectsWidth);
+    o->setProperty("effectsHeight", s.effectsHeight);
+    if (!s.effectTabs.empty()) {
+        juce::Array<juce::var> tabs;
+        for (const auto& tab : s.effectTabs) {
+            juce::Array<juce::var> ids;
+            for (const std::string& id : tab) ids.add(juce::String(id));
+            tabs.add(ids);
+        }
+        o->setProperty("effectTabs", tabs);
+    }
     return juce::JSON::toString(owner, juce::JSON::FormatOptions().withMaxDecimalPlaces(9)).toStdString();
 }
 
@@ -51,6 +70,26 @@ AppSettings settingsFromJson(std::string_view text)
         s.windowHeight = static_cast<int>(h);
     }
     if (const juce::var v = root["maximized"]; v.isBool()) s.maximized = static_cast<bool>(v);
+    if (const juce::var v = root["effectToggles"]; v.isArray()) {
+        auto& ids = s.effectToggles.emplace();
+        for (const juce::var& id : *v.getArray())
+            if (id.isString()) ids.push_back(id.toString().toStdString());
+    }
+    if (const juce::var v = root["effectsApart"]; v.isBool()) s.effectsApart = static_cast<bool>(v);
+    const juce::var ex = root["effectsX"], ey = root["effectsY"], ew = root["effectsWidth"], eh = root["effectsHeight"];
+    if (ex.isInt() && ey.isInt() && ew.isInt() && eh.isInt() && static_cast<int>(ew) >= kSmallestWindow && static_cast<int>(eh) >= kSmallestWindow / 2) {
+        s.effectsX = static_cast<int>(ex);
+        s.effectsY = static_cast<int>(ey);
+        s.effectsWidth = static_cast<int>(ew);
+        s.effectsHeight = static_cast<int>(eh);
+    }
+    if (const juce::var v = root["effectTabs"]; v.isArray())  // which ids are known: ui::EffectTabs::fromIds
+        for (const juce::var& tab : *v.getArray()) {
+            auto& ids = s.effectTabs.emplace_back();
+            if (tab.isArray())
+                for (const juce::var& id : *tab.getArray())
+                    if (id.isString()) ids.push_back(id.toString().toStdString());
+        }
     return s;
 }
 
