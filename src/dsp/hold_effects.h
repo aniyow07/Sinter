@@ -24,30 +24,36 @@ namespace sinter::dsp {
 
 class HoldEffects {
 public:
-    enum class Kind { Stutter, Filter, TapeStop, Echo, Reverb, BassCut, Reverse, Gate, Crush, EchoThrow, PingPong, Freeze, Backspin, Slicer, Flanger, Phaser };
+    enum class Kind { Stutter, Filter, TapeStop, Echo, Reverb, BassCut, Reverse, Gate, Crush, EchoThrow, PingPong, Freeze, Backspin, Slicer, Flanger, Phaser,
+                      AutoWah, Telephone, Metal, LoFi };
     struct Info {
         Kind kind;
+        const char* id;    // stable: saved in the settings (the effect tabs); never change one
         const char* name;
         const char* help;
     };
     // In key order: the first is key 1.
-    static constexpr std::array<Info, 16> kEffects{{
-        {Kind::Stutter, "Stutter", "Repeats the last moment; Roll sets how long"},
-        {Kind::Filter, "Filter", "Closes down to the lows over 2 beats"},
-        {Kind::TapeStop, "Tape stop", "Slows to a stop over 1 beat"},
-        {Kind::Echo, "Echo", "Repeats every 3/4 beat, fading out"},
-        {Kind::Reverb, "Reverb", "A big room that rings on after you let go"},
-        {Kind::BassCut, "Bass cut", "Takes the lows away over 2 beats"},
-        {Kind::Reverse, "Reverse", "Plays the last beat backwards"},
-        {Kind::Gate, "Gate", "Chops the sound 4 times a beat"},
-        {Kind::Crush, "Crush", "Crunchy, lo-fi sound"},
-        {Kind::EchoThrow, "Throw", "Only the last half beat echoes on, over the music"},
-        {Kind::PingPong, "Ping-pong", "Echoes that jump from side to side"},
-        {Kind::Freeze, "Freeze", "Holds this moment as an endless wash"},
-        {Kind::Backspin, "Backspin", "Pulls the record back, to a stop"},
-        {Kind::Slicer, "Slicer", "Plays the half beats in another order"},
-        {Kind::Flanger, "Flanger", "A jet plane sweep"},
-        {Kind::Phaser, "Phaser", "A soft, swirling sweep"},
+    static constexpr std::array<Info, 20> kEffects{{
+        {Kind::Stutter, "stutter", "Stutter", "Repeats the last moment; Roll sets how long"},
+        {Kind::Filter, "filter", "Filter", "Closes down to the lows over 2 beats"},
+        {Kind::TapeStop, "tape-stop", "Tape stop", "Slows to a stop over 1 beat"},
+        {Kind::Echo, "echo", "Echo", "Repeats every 3/4 beat, fading out"},
+        {Kind::Reverb, "reverb", "Reverb", "A big room that rings on after you let go"},
+        {Kind::BassCut, "bass-cut", "Bass cut", "Takes the lows away over 2 beats"},
+        {Kind::Reverse, "reverse", "Reverse", "Plays the last beat backwards"},
+        {Kind::Gate, "gate", "Gate", "Chops the sound 4 times a beat"},
+        {Kind::Crush, "crush", "Crush", "Crunchy, lo-fi sound"},
+        {Kind::EchoThrow, "throw", "Throw", "Only the last half beat echoes on, over the music"},
+        {Kind::PingPong, "ping-pong", "Ping-pong", "Echoes that jump from side to side"},
+        {Kind::Freeze, "freeze", "Freeze", "Holds this moment as an endless wash"},
+        {Kind::Backspin, "backspin", "Backspin", "Pulls the record back, to a stop"},
+        {Kind::Slicer, "slicer", "Slicer", "Plays the half beats in another order"},
+        {Kind::Flanger, "flanger", "Flanger", "A jet plane sweep"},
+        {Kind::Phaser, "phaser", "Phaser", "A soft, swirling sweep"},
+        {Kind::AutoWah, "wah", "Wah", "A ringing filter that opens on every 1/8 note"},
+        {Kind::Telephone, "phone", "Phone", "Only the middle: a voice on the radio"},
+        {Kind::Metal, "metal", "Metal", "The whole mix rings like a sheet of metal"},
+        {Kind::LoFi, "lo-fi", "Lo-fi", "An old record: dull, wobbly, crackling"},
     }};
     static constexpr int kCount = static_cast<int>(kEffects.size());
     static constexpr double kFadeSeconds = 0.010;  // press and release

@@ -42,6 +42,7 @@
 #include "common/audio_clock.h"
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
+#include "dsp/dj_filter.h"
 #include "dsp/ducker.h"
 #include "dsp/echo_out.h"
 #include "dsp/hold_effects.h"
@@ -102,7 +103,9 @@ public:
     // Comes in or goes out over some bars, without changing its part or volume.
     void setMove(int slot, const dsp::Move& move) noexcept;
     void setSwapBars(int bars) noexcept;  // swaps land on lines of this many bars (1); held ones on the next bar
-    void setKills(std::uint32_t killed) noexcept;  // dsp::KillEq bits, on the whole mix
+    void setKills(std::uint32_t killed) noexcept;
+    // The DJ filter on the whole mix: -1 low-pass .. 0 off .. 1 high-pass (dsp::DjFilter).
+    void setDjFilter(float position) noexcept;  // dsp::KillEq bits, on the whole mix
     // Ducking: the slots that are not drums dip when those that are hit.
     void setDucking(bool on) noexcept;
     void setDrums(int slot, bool drums) noexcept;
@@ -255,6 +258,7 @@ private:
     std::array<SharedMove, kSlots> moves_;
     std::atomic<int> swapBars_{1};
     std::atomic<std::uint32_t> kills_{0};
+    std::atomic<float> djFilter_{0.0f};
     std::atomic<bool> ducking_{false};
     std::array<std::atomic<bool>, kSlots> drums_{};
     std::array<std::atomic<bool>, kSlots> echoOut_{};  // main -> worker
@@ -298,6 +302,7 @@ private:
     dsp::Limiter limiter_;
     dsp::HoldEffects effects_;
     dsp::KillEq killEq_;
+    dsp::DjFilter djFilterBus_;
     dsp::Ducker ducker_;
     std::vector<float> duckLeft_, duckRight_, duckGains_;
     std::vector<float> readLeft_, readRight_, busLeft_, busRight_, slotLeft_, slotRight_, masterGains_, clicks_;

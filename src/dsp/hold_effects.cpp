@@ -1,5 +1,6 @@
 #include "dsp/hold_effects.h"
 
+#include "dsp/effects/auto_wah.h"
 #include "dsp/effects/backspin.h"
 #include "dsp/effects/crush.h"
 #include "dsp/effects/echo.h"
@@ -8,6 +9,8 @@
 #include "dsp/effects/flanger.h"
 #include "dsp/effects/freeze.h"
 #include "dsp/effects/gate.h"
+#include "dsp/effects/lo_fi.h"
+#include "dsp/effects/metal.h"
 #include "dsp/effects/phaser.h"
 #include "dsp/effects/ping_pong.h"
 #include "dsp/effects/reverb.h"
@@ -15,6 +18,7 @@
 #include "dsp/effects/slicer.h"
 #include "dsp/effects/stutter.h"
 #include "dsp/effects/tape_stop.h"
+#include "dsp/effects/telephone.h"
 
 #include <algorithm>
 
@@ -29,10 +33,14 @@ HoldEffects::HoldEffects()
           {Kind::Backspin, std::make_unique<Backspin>(), {}},
           {Kind::TapeStop, std::make_unique<TapeStop>(), {}},
           {Kind::Crush, std::make_unique<Crush>(), {}},
+          {Kind::LoFi, std::make_unique<LoFi>(), {}},
+          {Kind::Telephone, std::make_unique<Telephone>(), {}},
           {Kind::Filter, std::make_unique<Filter>(), {}},
           {Kind::BassCut, std::make_unique<BassCut>(), {}},
+          {Kind::AutoWah, std::make_unique<AutoWah>(), {}},
           {Kind::Phaser, std::make_unique<Phaser>(), {}},
           {Kind::Flanger, std::make_unique<Flanger>(), {}},
+          {Kind::Metal, std::make_unique<Metal>(), {}},
           {Kind::Gate, std::make_unique<Gate>(), {}},
           {Kind::EchoThrow, std::make_unique<EchoThrow>(), {}},
           {Kind::Echo, std::make_unique<Echo>(), {}},

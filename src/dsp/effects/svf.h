@@ -1,7 +1,7 @@
 #pragma once
 
-// Svf: a TPT state-variable filter (Butterworth, 12 dB/octave), stereo, whose cutoff may move
-// every frame.
+// Svf: a TPT state-variable filter (12 dB/octave), stereo, whose cutoff may move every frame.
+// `damping` 2 / Q: sqrt(2) is Butterworth (no bump); lower rings at the cutoff.
 
 #include "dsp/effects/effect.h"
 
@@ -15,14 +15,14 @@ namespace sinter::dsp {
 
 class Svf {
 public:
-    enum class Type { LowPass, HighPass };
+    enum class Type { LowPass, HighPass, BandPass };
     void prepare(double sampleRate) noexcept { rate_ = sampleRate; }
     void reset() noexcept { ic1_ = ic2_ = {}; }
 
-    Stereo process(Stereo in, double hz, Type type) noexcept
+    Stereo process(Stereo in, double hz, Type type, double damping = std::numbers::sqrt2) noexcept
     {
         const double g = std::tan(std::numbers::pi * std::min(hz, 0.45 * rate_) / rate_);
-        constexpr double k = std::numbers::sqrt2;  // Butterworth: no resonant bump
+        const double k = damping;
         const double a1 = 1.0 / (1.0 + g * (g + k));
         const double a2 = g * a1;
         const double a3 = g * a2;
@@ -32,7 +32,7 @@ public:
             const double v2 = ic2_[ch] + a2 * ic1_[ch] + a3 * v3;
             ic1_[ch] = 2.0 * v1 - ic1_[ch];
             ic2_[ch] = 2.0 * v2 - ic2_[ch];
-            return static_cast<float>(type == Type::LowPass ? v2 : v0 - k * v1 - v2);
+            return static_cast<float>(type == Type::LowPass ? v2 : type == Type::BandPass ? v1 : v0 - k * v1 - v2);
         };
         return {run(in.l, 0), run(in.r, 1)};
     }

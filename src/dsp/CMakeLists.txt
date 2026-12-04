@@ -4,8 +4,10 @@
 add_library(sinter_dsp STATIC
   beat_warp.cpp
   beat_warp.h
+  dj_filter.h
   ducker.h
   echo_out.h
+  effects/auto_wah.h
   effects/backspin.h
   effects/crush.h
   effects/echo.h
@@ -16,6 +18,8 @@ add_library(sinter_dsp STATIC
   effects/freeze.h
   effects/gate.h
   effects/history.h
+  effects/lo_fi.h
+  effects/metal.h
   effects/phaser.h
   effects/ping_pong.h
   effects/reverb.cpp
@@ -26,6 +30,7 @@ add_library(sinter_dsp STATIC
   effects/stutter.h
   effects/svf.h
   effects/tape_stop.h
+  effects/telephone.h
   hold_effects.cpp
   hold_effects.h
   key_shift.h

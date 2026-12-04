@@ -164,6 +164,8 @@ void Mixer::setSwapBars(int bars) noexcept { swapBars_.store(std::clamp(bars, 1,
 
 void Mixer::setKills(std::uint32_t killed) noexcept { kills_.store(killed); }
 
+void Mixer::setDjFilter(float position) noexcept { djFilter_.store(std::clamp(position, -1.0f, 1.0f)); }
+
 void Mixer::setDucking(bool on) noexcept { ducking_.store(on); }
 
 void Mixer::setDrums(int slot, bool drums) noexcept
@@ -620,6 +622,7 @@ void Mixer::prepare(double sampleRate, int /*maxBlockSize*/)
     limiterLatency_.store(limiter_.latency());
     effects_.prepare(sampleRate);
     killEq_.prepare(sampleRate);
+    djFilterBus_.prepare(sampleRate);
     ducker_.prepare(sampleRate);
     clickDelayAt_ = 0;
 }
@@ -642,6 +645,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
         limiter_.reset();
         effects_.reset();
         killEq_.reset(kills_.load());
+        djFilterBus_.reset(djFilter_.load());
         ducker_.reset();
         std::fill(clickDelay_.begin(), clickDelay_.end(), 0.0f);
         clickDelayAt_ = 0;
@@ -747,6 +751,7 @@ void Mixer::render(float* const* out, int numChannels, int numFrames) noexcept
     effects_.process(busLeft_.data(), busRight_.data(), frames, held, time, active);  // always: it keeps the past for the next press
     float* bus[] = {busLeft_.data(), busRight_.data()};
     killEq_.process(busLeft_.data(), busRight_.data(), frames, kills_.load(std::memory_order_relaxed));
+    djFilterBus_.process(busLeft_.data(), busRight_.data(), frames, djFilter_.load(std::memory_order_relaxed));
     lowCut_.process(bus, 2, frames);
     limiter_.process(bus, 2, frames);
     if (record) recorder_.pushMix(busLeft_.data(), busRight_.data(), frames);
