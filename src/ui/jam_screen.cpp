@@ -519,7 +519,8 @@ void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
     if (hw.key("change", key, label, 18.0f, style.how != Change::Cut || style.bars > 1 ? Hardware::Key::Main : Hardware::Key::Plain)) hw.openList("change list");
     hw.tip("How a pad comes in while playing: cut, fade or filter sweep, and how many bars");
     constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 344.0f;
-    const Box list{key.x, kBottomY - 4.0f * kLine - 2.0f * kEdge - 6.0f, kWide, 4.0f * kLine + 2.0f * kEdge};
+    constexpr int kLines = 5;
+    const Box list{key.x, kBottomY - kLines * kLine - 2.0f * kEdge - 6.0f, kWide, kLines * kLine + 2.0f * kEdge};
     if (!hw.beginList("change list", list)) return;
     const Rgb ink = hw.theme().padText;
     const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
@@ -539,6 +540,11 @@ void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
     for (int i = 0; i < 4; ++i) {
         const int bars = kBars[static_cast<size_t>(i)];
         if (row(3, 4, i, std::to_string(bars) + (bars == 1 ? " bar" : " bars"), style.bars == bars)) style.bars = bars;
+    }
+    if (style.how == Change::Cut) {  // the old vocal's last word echoes away
+        if (row(4, 1, 0, style.echoVocals ? "A vocal cut off echoes out" : "A vocal cut off stops dry", style.echoVocals))
+            style.echoVocals = !style.echoVocals;
+        hw.tip("On: when one vocal takes another's place, the old one's last word echoes away");
     }
     mix.setChangeStyle(style);
     hw.endList();

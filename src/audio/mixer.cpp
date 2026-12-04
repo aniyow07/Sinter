@@ -95,6 +95,7 @@ void Mixer::begin(Setup setup)
         loops_[i].reset();
         wanted_[i] = {};
         changes_[i] = {};
+        echoes_[i].prepare(rate);  // the worker is stopped
         if (!slot) continue;
         const auto source = std::make_shared<const PartSource>(std::move(*slot));
         parts_[i] = std::make_unique<PartRenderer>(source, rate, kBlock);
@@ -168,6 +169,11 @@ void Mixer::setDucking(bool on) noexcept { ducking_.store(on); }
 void Mixer::setDrums(int slot, bool drums) noexcept
 {
     if (slot >= 0 && slot < kSlots) drums_[static_cast<size_t>(slot)].store(drums);
+}
+
+void Mixer::setEchoOut(int slot, bool on) noexcept
+{
+    if (slot >= 0 && slot < kSlots) echoOut_[static_cast<size_t>(slot)].store(on);
 }
 
 void Mixer::setThin(int slot, bool thin) noexcept
@@ -336,6 +342,10 @@ void Mixer::renderAhead()
         scheduleSection(s, fadeBeats);
         renderSlot(s, fadeBeats);
         const auto i = static_cast<size_t>(s);
+        if (auto& echo = echoes_[i]; echo.ringing()) {
+            const int from = echoFrom_[i];
+            echo.add(workLeft_.data() + from, workRight_.data() + from, static_cast<int>(kBlock) - from);
+        }
         const PartRenderer* part = parts_[i].get();
         if (part) sharedLoops_[i].start.store((loops_[i] ? loops_[i]->start : 0.0) - part->partOffset(), std::memory_order_relaxed);
         sharedLoops_[i].length.store(!part ? 0.0 : loops_[i] ? loops_[i]->end - loops_[i]->start : wholeLength(*part), std::memory_order_relaxed);
@@ -505,6 +515,7 @@ void Mixer::renderSlot(int slot, double fadeBeats)
         }
     };
     auto& pending = pending_[i];
+    echoFrom_[i] = 0;
     if (!parts_[i] && !pending.active) {  // an empty slot: silence, nothing to render
         std::fill(workLeft_.begin(), workLeft_.end(), 0.0f);
         std::fill(workRight_.begin(), workRight_.end(), 0.0f);
@@ -526,6 +537,17 @@ void Mixer::renderSlot(int slot, double fadeBeats)
     }
 
     const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
+    // Echo out: hears the part until the bar line its swap ends on, and rings out from there.
+    int cutAt = static_cast<int>(kBlock);
+    const double cutBeat = pending.fadeStart + fadeBeats;
+    const bool cut = pending.active && pending.kind == PendingSwap::Kind::Swap && echoOut_[i].load(std::memory_order_relaxed) &&
+                     cutBeat >= workerBeat_ && cutBeat < blockEnd;
+    if (cut) cutAt = std::clamp(static_cast<int>(std::ceil((cutBeat - workerBeat_) / beatsPerFrame)), 0, static_cast<int>(kBlock));
+    echoes_[i].listen(workLeft_.data(), workRight_.data(), cutAt);
+    if (cut) {
+        echoes_[i].cut(1.0 / beatsPerFrame, beatsPerBar_ / beatsPerFrame);
+        echoFrom_[i] = cutAt;
+    }
     if (!pending.active || blockEnd <= pending.fadeStart) return;
     if (!pending.started) {  // the new part joins the grid at this block
         if (pending.part) pending.part->start(workerBeat_, beatsPerFrame, pending.offset);

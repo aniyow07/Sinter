@@ -9,6 +9,7 @@ thread and must be realtime safe: no allocation, locks, logging, file access or 
 | `hold_effects.h/.cpp` | `dsp::HoldEffects`: runs the hold-to-play effects on the master bus, any of them together; 10 ms fades, and the live mix keeps running underneath so a release lands in time. The list of effects (names, keys, help) is here. |
 | `effects/` | One file per effect (`dsp::Effect`), plus what they share: `history.h` (the past), `slice_loop.h` (repeat a slice), `svf.h` (filter, glide). Realtime safe after `prepare()`. |
 | `ducker.h` | `dsp::Ducker`: the dip the other parts make on every kick. Realtime safe. |
+| `echo_out.h` | `dsp::EchoOut`: a part cut off on a bar line rings out: its last half beat repeats, quieter and duller, for a bar. Used by the mixer worker for vocal switches. |
 | `kill_eq.h` | `dsp::KillEq`: takes the lows, mids or highs out of the mix. Realtime safe. |
 | `key_shift.h` | Key lock: semitones to fit a part to the master key (relative major/minor, smaller direction) plus the tuning difference. |
 | `limiter.h/.cpp` | `dsp::Limiter`: look-ahead true-peak limiter for the master bus (-1 dBTP, 8x oversampled peak detection, 2.2 ms delay, 100 ms release). Realtime safe. |

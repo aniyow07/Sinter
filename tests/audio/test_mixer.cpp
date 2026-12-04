@@ -706,3 +706,33 @@ TEST_CASE("mixer: swaps land on lines of several bars when asked to")
     mixer.stop();
     CHECK(lands == 16.0);
 }
+
+TEST_CASE("mixer: echo out: a part swapped on the bar line rings out over a bar, without a click")
+{
+    for (const bool echo : {true, false}) {
+        CAPTURE(echo);
+        Mixer mixer;
+        mixer.prepare(kRate, kBlock);
+        mixer.setClicks(false);
+        mixer.setEchoOut(0, echo);
+        Mixer::Setup setup;
+        setup.slots[0] = part(sine(100.0, 0.25, 12.0));
+        mixer.start(std::move(setup));
+        constexpr size_t kAskAt = 488 * kBlock;  // lands on beat 4
+        const auto left = play(mixer, 9.0, [&](size_t frames) {
+            if (frames == kAskAt) mixer.swap(0, part(std::vector<float>(static_cast<size_t>(12.0 * kRate), 0.0f)));  // silence
+        });
+        const auto status = mixer.status();
+        mixer.stop();
+        constexpr size_t kBar = 8 * 24000 + 104, kBeat = 24000;
+        if (echo) {
+            CHECK(level(left, kBar, kBar + kBeat / 2) > 0.1f);                          // the first repeat
+            CHECK(level(left, kBar + 3 * kBeat / 2, kBar + 2 * kBeat) < level(left, kBar, kBar + kBeat / 2));  // quieter
+        } else {
+            CHECK(level(left, kBar + 4800, kBar + kBeat) < 1e-3f);  // after the low cut settles
+        }
+        CHECK(level(left, kBar + 4 * kBeat + 480, kBar + 6 * kBeat) < 1e-3f);  // gone a bar after the cut
+        CHECK(largestJump(left) < 0.01f);
+        CHECK(status.underruns == 0);
+    }
+}

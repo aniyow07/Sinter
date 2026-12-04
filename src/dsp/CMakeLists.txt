@@ -5,6 +5,7 @@ add_library(sinter_dsp STATIC
   beat_warp.cpp
   beat_warp.h
   ducker.h
+  echo_out.h
   effects/backspin.h
   effects/crush.h
   effects/echo.h

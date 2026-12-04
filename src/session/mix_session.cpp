@@ -429,6 +429,7 @@ void MixSession::update()
         mixer_.setThin(s, shared[static_cast<size_t>(s)].thin);
         mixer_.setTurn(s, shared[static_cast<size_t>(s)].turn);
         mixer_.setDrums(s, slot(s).used && slot(s).wanted.stem == "drums");
+        mixer_.setEchoOut(s, change_.how == Change::Cut && change_.echoVocals && slot(s).used && slot(s).wanted.stem == "vocals");
     }
     mixer_.setDucking(ducking_);
 }

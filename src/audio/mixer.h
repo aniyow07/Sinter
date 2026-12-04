@@ -43,6 +43,7 @@
 #include "common/audio_ring.h"
 #include "common/spsc_queue.h"
 #include "dsp/ducker.h"
+#include "dsp/echo_out.h"
 #include "dsp/hold_effects.h"
 #include "dsp/kill_eq.h"
 #include "dsp/limiter.h"
@@ -105,6 +106,9 @@ public:
     // Ducking: the slots that are not drums dip when those that are hit.
     void setDucking(bool on) noexcept;
     void setDrums(int slot, bool drums) noexcept;
+    // Echo out: when this slot's part is swapped or removed on a bar line, its last half beat
+    // echoes away over a bar (dsp::EchoOut) while the new part comes in clean.
+    void setEchoOut(int slot, bool on) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
     // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
@@ -253,6 +257,9 @@ private:
     std::atomic<std::uint32_t> kills_{0};
     std::atomic<bool> ducking_{false};
     std::array<std::atomic<bool>, kSlots> drums_{};
+    std::array<std::atomic<bool>, kSlots> echoOut_{};  // main -> worker
+    std::array<dsp::EchoOut, kSlots> echoes_;           // worker only (prepared by begin())
+    std::array<int, kSlots> echoFrom_{};                // worker only: where this block's repeats start
     std::atomic<float> masterGain_{1.0f};
     std::atomic<dsp::HoldEffects::Held> holdEffects_{0};
     std::array<std::atomic<float>, dsp::HoldEffects::kCount> effectAmounts_{};

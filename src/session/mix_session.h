@@ -134,6 +134,7 @@ public:
     struct ChangeStyle {
         Change how = Change::Cut;
         int bars = 1;  // Cut: lands on a line of this many bars; else takes that long, from the next bar
+        bool echoVocals = true;  // Cut: a vocal switched for another echoes out (Mixer::setEchoOut)
     };
     const ChangeStyle& changeStyle() const { return change_; }
     void setChangeStyle(ChangeStyle style);

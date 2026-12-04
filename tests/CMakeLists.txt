@@ -14,6 +14,7 @@ add_executable(sinter_tests
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
   dsp/test_beat_warp.cpp
+  dsp/test_echo_out.cpp
   dsp/test_hold_effects.cpp
   dsp/test_limiter.cpp
   dsp/test_linear_ramp.cpp
