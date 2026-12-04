@@ -118,6 +118,9 @@ public:
     bool goToScene(int n, double notBefore = 0.0);  // false: it is empty
     int sceneNow() const;   // the scene the mix is set up as, or -1
     bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
+    // The scene coming next: one on its way in, or the chain's next. `beat`: when it is heard;
+    // NaN while its parts load. nullopt: none.
+    std::optional<SceneChain::Step> sceneComing() const;
 
     // Auto-play: the kept scenes in order, chain().bars() each, round and round if chain().loop().
     // Turns off when playing stops.
@@ -258,6 +261,7 @@ private:
         bool landing = false;  // it is heard from `beat` on; until then the volumes wait
         double beat = 0.0;
         double notBefore = 0.0;  // holding: let go no earlier than the bar line before this beat
+        int scene = -1;          // the one coming in
     };
     std::array<bool, project::kScenes> keptScenes() const;
     void followChain();

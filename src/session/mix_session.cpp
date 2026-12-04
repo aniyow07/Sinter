@@ -627,7 +627,7 @@ bool MixSession::goToScene(int n, double notBefore)
     const auto parts = scenes_[static_cast<size_t>(n)].slots;
     cancelMoves();
     const bool live = mixer_.playing();
-    if (live) scene_ = {true, false, 0.0, notBefore};
+    if (live) scene_ = {true, false, 0.0, notBefore, n};
     solo_ = -1;
 
     // What already plays stays in its slot; the rest takes the places that become free.
@@ -677,6 +677,13 @@ std::array<bool, project::kScenes> MixSession::keptScenes() const
     return kept;
 }
 
+std::optional<SceneChain::Step> MixSession::sceneComing() const
+{
+    if (scene_.landing) return SceneChain::Step{scene_.scene, scene_.beat};
+    if (scene_.holding) return SceneChain::Step{scene_.scene, scene_.notBefore > 0.0 ? scene_.notBefore : std::nan("")};
+    return chain_.next(keptScenes());
+}
+
 bool MixSession::startChain()
 {
     const bool live = mixer_.playing();
@@ -715,7 +722,7 @@ void MixSession::followScene()
         const double bar = std::max(1, clock.beatsPerBar);
         const double ahead = clock.beatsPerFrame * clock.sampleRate * 0.13;  // what the mixer has rendered already
         const double line = std::ceil((mixer_.masterBeat() + ahead) / bar) * bar;
-        if (line + 0.5 >= scene_.notBefore) scene_ = {false, true, line};  // else: loaded early, still waits
+        if (line + 0.5 >= scene_.notBefore) scene_ = {false, true, line, 0.0, scene_.scene};  // else: loaded early, still waits
     }
     mixer_.holdChanges(hold_ || scene_.holding);
     if (!scene_.landing) return;

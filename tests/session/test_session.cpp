@@ -379,6 +379,9 @@ TEST_CASE_FIXTURE(Fixture, "mix: a scene asked for early waits for its bar line;
     };
     run([&] { return mixer.masterBeat() > 0.0 && mixer.playing(); });
     REQUIRE(mix.goToScene(0, 8.0));  // two bars ahead
+    REQUIRE(mix.sceneComing());
+    CHECK(mix.sceneComing()->scene == 0);
+    CHECK(mix.sceneComing()->beat == 8.0);  // for the countdown
     run([&] { return !mix.sceneWaiting(); });
     CHECK(mixer.masterBeat() >= 8.0);
     CHECK(mixer.masterBeat() < 8.5);
@@ -386,6 +389,7 @@ TEST_CASE_FIXTURE(Fixture, "mix: a scene asked for early waits for its bar line;
     mix.chain().setBars(4);
     REQUIRE(mix.startChain());
     CHECK(mix.chain().on());
+    CHECK(mix.sceneComing()->scene == 0);  // the first one, a bar from now
     mix.stop();
     frame(0.0);
     CHECK_FALSE(mix.chain().on());

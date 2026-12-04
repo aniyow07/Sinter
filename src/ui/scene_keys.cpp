@@ -1,5 +1,7 @@
 #include "ui/scene_keys.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace sinter::ui {
@@ -59,18 +61,29 @@ void drawChain(Hardware& hw, const Box& key, session::MixSession& mix, Notice& n
 
 }  // namespace
 
-void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, Notice& notice)
+void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, const SceneClock& clock, Notice& notice)
 {
     drawChain(hw, label, mix, notice);
     const float gap = 8.0f, w = (keys.w + gap) / static_cast<float>(project::kScenes) - gap;
-    const int now = mix.sceneNow();
+    const auto coming = clock.playing ? mix.sceneComing() : std::nullopt;
+    const int now = coming && mix.sceneWaiting() ? -1 : mix.sceneNow();  // the pads show the coming one already
+    const bool flash = std::fmod(std::max(0.0, clock.beat), 1.0) < 0.5;  // on each beat
     for (int n = 0; n < project::kScenes; ++n) {
         const std::string number = std::to_string(n + 1);
         const bool kept = mix.hasScene(n);
         ImGui::PushID(n);
-        const bool pressed = hw.key("scene", {keys.x + static_cast<float>(n) * (w + gap), keys.y, w, keys.h}, kept ? number : "+", 20.0f,
-                                    n == now ? Hardware::Key::Main : kept ? Hardware::Key::Dark : Hardware::Key::Plain);
+        const Box key{keys.x + static_cast<float>(n) * (w + gap), keys.y, w, keys.h};
+        const bool next = coming && coming->scene == n;
+        const auto look = n == now || (next && flash) ? Hardware::Key::Main : kept ? Hardware::Key::Dark : Hardware::Key::Plain;
+        const bool pressed = hw.key("scene", key, kept ? number : "+", 20.0f, look);
         const bool emptied = kept && ImGui::IsItemClicked(ImGuiMouseButton_Right);
+        if (next && !std::isnan(coming->beat)) {  // bars until it is heard, in the corner
+            const int bars = static_cast<int>(std::ceil((coming->beat - clock.beat) / std::max(1, clock.beatsPerBar)));
+            if (bars > 0)
+                hw.text({key.x, key.y + 2.0f, key.w - 8.0f, 18.0f}, std::to_string(bars), TextKind::Plain, 15.0f,
+                        look == Hardware::Key::Main ? hw.litText() : look == Hardware::Key::Dark ? 0xffffff : hw.theme().keyText,
+                        Hardware::Align::Right);
+        }
         hw.tip(kept ? "Go to scene " + number + " on the next bar. Shift click: save over it. Right-click: empty it"
                     : "Save what plays now as scene " + number);
         ImGui::PopID();

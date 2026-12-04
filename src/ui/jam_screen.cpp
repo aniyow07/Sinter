@@ -597,7 +597,8 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
 // Press: go there. Shift and press, or an empty one: keep the mix as it is now. Right-click: empty it.
 void JamScreen::drawScenes(Hardware& hw, const Context& c)
 {
-    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, c.notice);
+    const SceneClock clock{c.heard.playing, c.heard.beat, c.heard.beatsPerBar};
+    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, clock, c.notice);
 }
 
 // How the parts of the chosen one's column share the room. Several have to play.
