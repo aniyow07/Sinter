@@ -353,6 +353,25 @@ TEST_CASE_FIXTURE(Fixture, "mix: while playing, a scene's parts and volumes land
     mix.stop();
 }
 
+TEST_CASE_FIXTURE(Fixture, "mix: one pick moves every part of a song to that section")
+{
+    setUpMix();  // slot 0: song 0, section 1
+    const auto ticket = library.songs()[0].ticket;
+    mix.setSong(1, ticket);
+    mix.setStem(1, 0);
+    mix.setSong(2, library.songs()[1].ticket);
+    frame(0.0);
+    CHECK(mix.partsOf(ticket) == 2);
+    mix.setSongSection(ticket, 0);
+    frame(0.0);
+    CHECK(mix.slot(0).section == 0);
+    CHECK(mix.slot(1).section == 0);
+    CHECK(mix.slot(2).section == -1);  // another song
+    mix.undo();  // one step
+    CHECK(mix.slot(0).section == 1);
+    CHECK(mix.slot(1).section == -1);
+}
+
 TEST_CASE_FIXTURE(Fixture, "mix: a scene's other section comes on the next bar, not on a phrase line")
 {
     mixer.prepare(48000.0, 512);

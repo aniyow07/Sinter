@@ -87,6 +87,9 @@ public:
     void setPart(int s, const library::PartRef& part);
     void setStem(int s, int stem);
     void setSection(int s, int section);
+    // Every part of this song that plays (or is on its way in) moves to this section together.
+    void setSongSection(std::int64_t ticket, int section);
+    int partsOf(std::int64_t ticket) const;  // the slots that play this song
     void setGain(int s, float gain);
     void setMute(int s, bool mute);
     int solo() const { return solo_; }

@@ -216,6 +216,19 @@ void MixSession::setSection(int s, int section)
     normalize(at(s));
 }
 
+void MixSession::setSongSection(std::int64_t ticket, int section)
+{
+    for (int s = 0; s < Mixer::kSlots; ++s)
+        if (slot(s).used && !leaving(s) && ticket != 0 && slot(s).ticket == ticket) setSection(s, section);
+}
+
+int MixSession::partsOf(std::int64_t ticket) const
+{
+    int count = 0;
+    for (int s = 0; s < Mixer::kSlots; ++s) count += slot(s).used && !leaving(s) && ticket != 0 && slot(s).ticket == ticket ? 1 : 0;
+    return count;
+}
+
 void MixSession::setGain(int s, float gain)
 {
     at(s).gain = gain;

@@ -668,7 +668,7 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     if (hw.key("sections", key, names[static_cast<size_t>(std::clamp(now, -1, count - 1) + 1)], 20.0f, now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
         hw.openList("section list");
     hw.downArrow(key.x + key.w - 24.0f, key.y + key.h * 0.5f, now >= 0 ? hw.litText() : hw.theme().keyText);
-    hw.tip("Choose which section of the song this part plays");
+    hw.tip("Choose which section of the song this part plays. All: every part of this song that plays");
     const double part = c.heard.playing ? c.mixer.sectionProgress(chosen_, c.heard.beat) : -1.0;
     const bool landed = std::isnan(c.mixer.pendingSectionBeat(chosen_)) && std::isnan(c.mixer.pendingSwapBeat(chosen_));
     const bool running = landed && part >= 0.0 && c.heard.beat >= 0.0;  // not in the count-in
@@ -685,18 +685,29 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
 
     // Upwards from the key, in columns.
     constexpr int kPerColumn = 10;
-    constexpr float kLine = 42.0f, kWide = 250.0f, kEdge = 10.0f;
+    // With more than one part of this song playing, "All" moves them all to that section.
+    const int parts = mix.partsOf(song->ticket);
+    constexpr float kAll = 52.0f;
+    const float kWide = parts > 1 ? 250.0f + kAll + 8.0f : 250.0f;
+    constexpr float kLine = 42.0f, kEdge = 10.0f;
     const int total = count + 1, across = (total + kPerColumn - 1) / kPerColumn, down = std::min(total, kPerColumn);
     const float high = kEdge + static_cast<float>(down) * kLine;
     if (hw.beginList("section list", {key.x, kSectionsY - high - 6.0f, kEdge + static_cast<float>(across) * kWide, high})) {
         for (int i = 0; i < total; ++i) {
-            const Box b{key.x + kEdge + static_cast<float>(i / kPerColumn) * kWide, kSectionsY - high - 6.0f + kEdge + static_cast<float>(i % kPerColumn) * kLine,
-                        kWide - kEdge, kLine - 10.0f};
+            const float x = key.x + kEdge + static_cast<float>(i / kPerColumn) * kWide, y = kSectionsY - high - 6.0f + kEdge + static_cast<float>(i % kPerColumn) * kLine;
+            const Box b{x, y, kWide - kEdge - (parts > 1 ? kAll + 8.0f : 0.0f), kLine - 10.0f};
             ImGui::PushID(i);
             const bool on = i - 1 == now;
             if (hw.pad("section", b, on ? Hardware::Pad::On : Hardware::Pad::Off, false)) {
                 mix.setSection(chosen_, i - 1);
                 ImGui::CloseCurrentPopup();
+            }
+            if (parts > 1) {
+                if (hw.key("all", {b.x + b.w + 8.0f, y, kAll, kLine - 10.0f}, "All", 16.0f)) {
+                    mix.setSongSection(song->ticket, i - 1);
+                    ImGui::CloseCurrentPopup();
+                }
+                hw.tip("All " + std::to_string(parts) + " parts of " + song->title + " play this");
             }
             const Rgb ink = on ? hw.litText() : hw.theme().padText;
             hw.text({b.x + 12.0f, b.y, b.w - 80.0f, b.h - 3.0f}, names[static_cast<size_t>(i)], TextKind::Plain, 18.0f, ink);
