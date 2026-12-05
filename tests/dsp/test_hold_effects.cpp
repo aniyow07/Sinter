@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -381,4 +382,47 @@ TEST_CASE("hold effects: the amount scales an effect, and none leaves the music 
     CHECK(level(0.0f, Kind::Gate) == doctest::Approx(rms(in, 24000, 48000)));
     CHECK(level(0.5f, Kind::Gate) < level(0.0f, Kind::Gate));
     CHECK(level(1.0f, Kind::Gate) < level(0.5f, Kind::Gate));
+}
+
+TEST_CASE("hold effects: fade goes out over 1 bar while held, and back in over 1 bar after the release")
+{
+    const std::vector<float> in(312000, 0.5f);  // a steady level: the output is the fade's gain times 0.5
+    constexpr size_t kPress = 24000, kBar = 96000, kRelease = kPress + kBar + 48000;
+    const auto out = run(in, [](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(Kind::Fade) : 0u; });
+    for (size_t f = 0; f < kPress; ++f) REQUIRE(out[f] == in[f]);
+    CHECK(out[kPress + kBar / 2] == doctest::Approx(0.5 * 0.25).epsilon(0.01));  // halfway: (1 - 1/2)^2
+    for (size_t f = kPress + kBar; f < kRelease; ++f) REQUIRE(std::abs(out[f]) < 1e-4f);  // silent after 1 bar
+    CHECK(out[kRelease + kBar / 2] == doctest::Approx(0.5 * 0.25).epsilon(0.01));  // back in at the same speed
+    for (size_t f = kRelease + kBar + kFade; f < in.size(); ++f) REQUIRE(out[f] == in[f]);  // the live signal, exactly
+    // No step anywhere: the fade itself moves 0.5 * 2 / 96000 a frame at most (1e-5); its 10 ms
+    // press ramp adds about as much again. A click would be thousands of times more.
+    CHECK(maxStep(out, 0, out.size()) < 3e-5f);
+}
+
+TEST_CASE("hold effects: a short fade turns around where it got to, without a jump")
+{
+    const std::vector<float> in(192000, 0.5f);
+    constexpr size_t kPress = 24000, kRelease = kPress + 24000;  // held 1 beat: a quarter of the way down
+    const auto out = run(in, [](size_t f) { return f >= kPress && f < kRelease ? HoldEffects::bit(Kind::Fade) : 0u; });
+    const float lowest = *std::min_element(out.begin(), out.end());
+    CHECK(lowest == doctest::Approx(0.5 * (1.0 - (1.0 - 0.75 * 0.75))).epsilon(0.01));
+    for (size_t f = kRelease + 24000 + kFade; f < in.size(); ++f) REQUIRE(out[f] == in[f]);  // back up after 1 beat
+    CHECK(maxStep(out, 0, out.size()) < 3e-5f);
+}
+
+TEST_CASE("hold effects: the fade's amount is how far down it goes, at any tempo")
+{
+    for (const double framesPerBeat : {24000.0, 16000.0}) {
+        CAPTURE(framesPerBeat);
+        HoldEffects fx;
+        fx.prepare(kRate);
+        fx.setAmount(Kind::Fade, 0.5f);
+        std::vector<float> l(static_cast<size_t>(6 * framesPerBeat), 0.5f), r = l;
+        for (size_t at = 0; at < l.size(); at += kBlock)
+            fx.process(l.data() + at, r.data() + at, kBlock, HoldEffects::bit(Kind::Fade), EffectTime{framesPerBeat, static_cast<double>(at) / framesPerBeat, 0.125});
+        const auto bar = static_cast<size_t>(4 * framesPerBeat);
+        CHECK(l[bar / 2] == doctest::Approx(0.5 * (1.0 - 0.5 * 0.75)).epsilon(0.01));
+        CHECK(l[bar + 10] == doctest::Approx(0.25f));  // half the level after 1 bar, and it stays
+        CHECK(l.back() == doctest::Approx(0.25f));
+    }
 }

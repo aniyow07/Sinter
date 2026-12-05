@@ -25,7 +25,7 @@ namespace sinter::dsp {
 class HoldEffects {
 public:
     enum class Kind { Stutter, Filter, TapeStop, Echo, Reverb, BassCut, Reverse, Gate, Crush, EchoThrow, PingPong, Freeze, Backspin, Slicer, Flanger, Phaser,
-                      AutoWah, Telephone, Metal, LoFi };
+                      AutoWah, Telephone, Metal, LoFi, Fade };
     struct Info {
         Kind kind;
         const char* id;    // stable: saved in the settings (the effect tabs); never change one
@@ -33,7 +33,7 @@ public:
         const char* help;
     };
     // In key order: the first is key 1.
-    static constexpr std::array<Info, 20> kEffects{{
+    static constexpr std::array<Info, 21> kEffects{{
         {Kind::Stutter, "stutter", "Stutter", "Repeats the last moment; Roll sets how long"},
         {Kind::Filter, "filter", "Filter", "Closes down to the lows over 2 beats"},
         {Kind::TapeStop, "tape-stop", "Tape stop", "Slows to a stop over 1 beat"},
@@ -54,6 +54,7 @@ public:
         {Kind::Telephone, "phone", "Phone", "Only the middle: a voice on the radio"},
         {Kind::Metal, "metal", "Metal", "The whole mix rings like a sheet of metal"},
         {Kind::LoFi, "lo-fi", "Lo-fi", "An old record: dull, wobbly, crackling"},
+        {Kind::Fade, "fade", "Fade", "Fades the mix out over 1 bar; back in over 1 bar on release"},
     }};
     static constexpr int kCount = static_cast<int>(kEffects.size());
     static constexpr double kFadeSeconds = 0.010;  // press and release

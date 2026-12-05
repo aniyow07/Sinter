@@ -5,6 +5,7 @@
 #include "dsp/effects/crush.h"
 #include "dsp/effects/echo.h"
 #include "dsp/effects/echo_throw.h"
+#include "dsp/effects/fade.h"
 #include "dsp/effects/filters.h"
 #include "dsp/effects/flanger.h"
 #include "dsp/effects/freeze.h"
@@ -24,7 +25,8 @@
 
 namespace sinter::dsp {
 
-// In the order the sound goes through them: what plays the past first, the tails last.
+// In the order the sound goes through them: what plays the past first, the tails, then the fade
+// (so it fades the tails too).
 HoldEffects::HoldEffects()
     : chain_{{
           {Kind::Stutter, std::make_unique<Stutter>(), {}},
@@ -47,6 +49,7 @@ HoldEffects::HoldEffects()
           {Kind::PingPong, std::make_unique<PingPong>(), {}},
           {Kind::Freeze, std::make_unique<Freeze>(), {}},
           {Kind::Reverb, std::make_unique<Reverb>(), {}},
+          {Kind::Fade, std::make_unique<Fade>(), {}},
       }}
 {
 }
@@ -93,7 +96,8 @@ void HoldEffects::process(float* left, float* right, int frames, Held held, Effe
         if (want && !s.held) s.effect->press(time);
         if (!want && s.held) s.effect->release();
         s.held = want;
-        s.wet.setTarget(!want ? 0.0f : s.effect->usesAmount() ? 1.0f : s.amount);
+        const bool on = want || (!s.effect->hasTail() && s.effect->ringing());  // a replacing effect still ringing stays in
+        s.wet.setTarget(!on ? 0.0f : s.effect->usesAmount() ? 1.0f : s.amount);
     }
     tails_.setTarget(tails ? 1.0f : 0.0f);
 

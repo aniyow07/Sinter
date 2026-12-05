@@ -36,6 +36,8 @@ public:
 
     // Tail effects (echo, reverb): process() gets the sound sent to them, gives what is added to
     // the mix, and keeps being called after the release until ringing() is false.
+    // A replacing effect may ring too (fade): after the release the runner keeps it in,
+    // without its 10 ms fade back, until ringing() is false. It must end where it gives `in`.
     virtual bool hasTail() const noexcept { return false; }
     virtual bool ringing() const noexcept { return false; }
 };

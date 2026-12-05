@@ -14,7 +14,7 @@ using Effects = dsp::HoldEffects;
 // The families, in key order.
 constexpr Kind kRepeat[]{Kind::Stutter, Kind::Slicer, Kind::Reverse, Kind::Backspin, Kind::TapeStop, Kind::Gate};
 constexpr Kind kFilter[]{Kind::Filter, Kind::BassCut, Kind::AutoWah, Kind::Telephone, Kind::Crush, Kind::LoFi};
-constexpr Kind kSpace[]{Kind::Echo, Kind::EchoThrow, Kind::PingPong, Kind::Reverb, Kind::Freeze};
+constexpr Kind kSpace[]{Kind::Echo, Kind::EchoThrow, Kind::PingPong, Kind::Reverb, Kind::Freeze, Kind::Fade};
 constexpr Kind kMod[]{Kind::Flanger, Kind::Phaser, Kind::Metal};
 constexpr std::array<std::span<const Kind>, EffectTabs::kTabs> kFamilies{kRepeat, kFilter, kSpace, kMod};
 
