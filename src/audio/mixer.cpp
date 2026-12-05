@@ -263,6 +263,12 @@ double Mixer::beatsLeft(int slot, double masterBeat) const noexcept
     return at < 0.0 ? -1.0 : (1.0 - at) * sharedLoops_[static_cast<size_t>(slot)].length.load(std::memory_order_relaxed);
 }
 
+double Mixer::loopLength(int slot) const noexcept
+{
+    if (slot < 0 || slot >= kSlots || !active_.load()) return 0.0;
+    return std::max(0.0, sharedLoops_[static_cast<size_t>(slot)].length.load(std::memory_order_relaxed));
+}
+
 void Mixer::setPhraseBars(int bars) noexcept { phraseBars_.store(std::clamp(bars, 1, 16)); }
 
 double Mixer::pendingSwapBeat(int slot) const

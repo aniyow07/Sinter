@@ -11,16 +11,11 @@
 
 namespace sinter::session {
 
-namespace {
-
-// The warp a part follows: its cleaned beats, master beat 0 on its first Beat 1.
-dsp::BeatWarp lockedWarp(const library::BeatRecord& beats, double perMaster)
+dsp::BeatWarp partWarp(const library::BeatRecord& beats, double perMaster)
 {
     const auto cleaned = dsp::cleanBeats(beats.beats, beats.downbeats.empty() ? 0 : beats.downbeats.front());
     return dsp::BeatWarp(cleaned.beats, cleaned.firstDownbeat, perMaster);
 }
-
-}  // namespace
 
 LockPlan lockPlan(const library::SongEntry& master, const library::SongEntry& part, const library::SongEntry* keyFrom, int shift)
 {
@@ -43,7 +38,7 @@ std::optional<PartSource::SectionLoop> slotLoop(const library::SongEntry& song, 
 {
     if (section < 0 || section >= static_cast<int>(song.sections.size()) || !song.beats) return std::nullopt;
     const auto& s = song.sections[static_cast<size_t>(section)];
-    return sectionLoop(lockedWarp(*song.beats, perMaster), s.start, s.end, 4);
+    return sectionLoop(partWarp(*song.beats, perMaster), s.start, s.end, 4);
 }
 
 float stemMatchGain(const library::StemRecord& stem)
@@ -69,7 +64,7 @@ PartSource loadPart(const SlotRequest& request)
         }
     }
     part.matchGain = request.matchGain;
-    part.warp = lockedWarp(request.beats, request.perMaster);
+    part.warp = partWarp(request.beats, request.perMaster);
     part.transposeSemitones = request.transpose;
     part.loop = request.loop;
     return part;

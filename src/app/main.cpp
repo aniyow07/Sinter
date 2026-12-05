@@ -228,6 +228,7 @@ int main(int, char**)
         ImGui::NewFrame();
 
         panel.mix().setGuitarAndPiano(settings.guitarAndPiano);
+        panel.mix().setScenesAfterVocal(settings.scenesAfterVocal);
         const sinter::session::AppSettings before = settings;
         panel.setSoundDelay(settings.soundDelayMs);
         panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Visuals || screen == Screen::Panel);
@@ -362,6 +363,7 @@ int main(int, char**)
                 settings.effectsHeight = now.h;
             }
         }
+        settings.scenesAfterVocal = panel.mix().scenesAfterVocal();  // chosen in the Scenes menu
         settingsChanged = settingsChanged || settings != before;
         if (settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // not while a slider moves
             sinter::session::saveSettings(settingsFile, settings);

@@ -132,6 +132,13 @@ public:
     bool goToScene(int n, double notBefore = 0.0);  // false: it is empty
     int sceneNow() const;   // the scene the mix is set up as, or -1
     bool sceneWaiting() const { return scene_.holding || scene_.landing; }  // not heard yet
+    // Scenes come in on the next bar, or after the vocal (session/vocal_end.h): a click waits for
+    // the playing vocal's last word before a bar line, or its loop end.
+    bool scenesAfterVocal() const { return afterVocal_; }
+    void setScenesAfterVocal(bool on) { afterVocal_ = on; }
+    // For goToScene's `notBefore` on a click, from what plays now: after the vocal (the slot
+    // `chosen` if it is one of the vocals playing, else the loudest), or 0 (the next bar).
+    double sceneLandingBeat(int chosen = -1) const;
     // The scene coming next: one on its way in, or the chain's next. `beat`: when it is heard;
     // NaN while its parts load. nullopt: none.
     std::optional<SceneChain::Step> sceneComing() const;
@@ -269,6 +276,7 @@ private:
     bool matched_ = true;
     int phraseBars_ = 4;
     bool ducking_ = false;
+    bool afterVocal_ = false;  // scenes come in after the vocal
     std::uint32_t kills_ = 0;
     float djFilter_ = 0.0f;
     bool guitarAndPiano_ = false;

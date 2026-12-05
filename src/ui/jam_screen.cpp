@@ -645,7 +645,7 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
 void JamScreen::drawScenes(Hardware& hw, const Context& c)
 {
     const SceneClock clock{c.heard.playing, c.heard.beat, c.heard.beatsPerBar};
-    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, clock, c.notice);
+    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, clock, chosen_, c.notice);
 }
 
 // How the parts of the chosen one's column share the room. Several have to play.

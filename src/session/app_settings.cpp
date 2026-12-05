@@ -29,6 +29,7 @@ std::string toJson(const AppSettings& s)
         o->setProperty("effectToggles", ids);
     }
     o->setProperty("effectsApart", s.effectsApart);
+    o->setProperty("scenesAfterVocal", s.scenesAfterVocal);
     o->setProperty("effectsX", s.effectsX);
     o->setProperty("effectsY", s.effectsY);
     o->setProperty("effectsWidth", s.effectsWidth);
@@ -76,6 +77,7 @@ AppSettings settingsFromJson(std::string_view text)
             if (id.isString()) ids.push_back(id.toString().toStdString());
     }
     if (const juce::var v = root["effectsApart"]; v.isBool()) s.effectsApart = static_cast<bool>(v);
+    if (const juce::var v = root["scenesAfterVocal"]; v.isBool()) s.scenesAfterVocal = static_cast<bool>(v);
     const juce::var ex = root["effectsX"], ey = root["effectsY"], ew = root["effectsWidth"], eh = root["effectsHeight"];
     if (ex.isInt() && ey.isInt() && ew.isInt() && eh.isInt() && static_cast<int>(ew) >= kSmallestWindow && static_cast<int>(eh) >= kSmallestWindow / 2) {
         s.effectsX = static_cast<int>(ex);

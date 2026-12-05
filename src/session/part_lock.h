@@ -3,6 +3,7 @@
 // How a song's stem follows the master song's tempo and key, and loading it as a mixer part.
 
 #include "audio/mixer.h"
+#include "dsp/beat_warp.h"
 #include "library/library.h"
 
 #include <array>
@@ -38,6 +39,9 @@ struct SlotRequest {  // what the loader needs for one slot
     std::optional<PartSource::SectionLoop> loop;
 };
 using SlotRequests = std::array<std::optional<SlotRequest>, Mixer::kSlots>;
+
+// The warp a part follows: its cleaned beats, master beat 0 on its first Beat 1.
+dsp::BeatWarp partWarp(const library::BeatRecord& beats, double perMaster);
 
 // A song's section as a loop on its part's bar grid; nullopt for the whole song (-1).
 std::optional<PartSource::SectionLoop> slotLoop(const library::SongEntry& song, int section, double perMaster);

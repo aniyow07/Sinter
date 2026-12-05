@@ -10,10 +10,10 @@ namespace {
 
 using session::SceneChain;
 
-// One choice of a row in a drop-down list: lit when chosen.
+// One choice of a row in a drop-down list: lit when chosen. Its name is its ID.
 bool choice(Hardware& hw, const Box& b, const std::string& name, bool on)
 {
-    const bool pressed = hw.pad("choice", b, on ? Hardware::Pad::On : Hardware::Pad::Off, false);
+    const bool pressed = hw.pad(name.c_str(), b, on ? Hardware::Pad::On : Hardware::Pad::Off, false);
     hw.text({b.x, b.y, b.w, b.h - 3.0f}, name, TextKind::Plain, 18.0f, on ? hw.litText() : hw.theme().padText, Hardware::Align::Centre);
     return pressed;
 }
@@ -27,7 +27,7 @@ void drawChain(Hardware& hw, const Box& key, session::MixSession& mix, Notice& n
     hw.tip(chain.on() ? "Playing the scenes in order, " + std::to_string(chain.bars()) + " bars each" : "Play the scenes in order by themselves");
 
     constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 344.0f;
-    constexpr int kLines = 5;
+    constexpr int kLines = 7;
     const Box list{key.x, key.y - kLines * kLine - 2.0f * kEdge - 6.0f, kWide, kLines * kLine + 2.0f * kEdge};
     if (!hw.beginList("scenes list", list)) return;
     const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
@@ -56,12 +56,18 @@ void drawChain(Hardware& hw, const Box& key, session::MixSession& mix, Notice& n
     if (choice(hw, cell(4, 2, 0), "Stop changing", !chain.loop())) chain.setLoop(false);
     if (choice(hw, cell(4, 2, 1), "Start again", chain.loop())) chain.setLoop(true);
     ImGui::PopID();
+    hw.text({list.x + kEdge, line(5), kWide, kLine - 8.0f}, "Scenes come in", TextKind::Plain, 18.0f, ink);
+    ImGui::PushID("entry");
+    if (choice(hw, cell(6, 2, 0), "On the next bar", !mix.scenesAfterVocal())) mix.setScenesAfterVocal(false);
+    if (choice(hw, cell(6, 2, 1), "After the vocal", mix.scenesAfterVocal())) mix.setScenesAfterVocal(true);
+    ImGui::PopID();
     hw.endList();
 }
 
 }  // namespace
 
-void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, const SceneClock& clock, Notice& notice)
+void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, const SceneClock& clock, int chosen,
+                   Notice& notice)
 {
     drawChain(hw, label, mix, notice);
     const float gap = 8.0f, w = (keys.w + gap) / static_cast<float>(project::kScenes) - gap;
@@ -84,7 +90,8 @@ void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::Mix
                         look == Hardware::Key::Main ? hw.litText() : look == Hardware::Key::Dark ? 0xffffff : hw.theme().keyText,
                         Hardware::Align::Right);
         }
-        hw.tip(kept ? "Go to scene " + number + " on the next bar. Shift click: save over it. Right-click: empty it"
+        hw.tip(kept ? "Go to scene " + number + (mix.scenesAfterVocal() ? " after the vocal" : " on the next bar") +
+                          ". Shift click: save over it. Right-click: empty it"
                     : "Save what plays now as scene " + number);
         ImGui::PopID();
         if (emptied) {
@@ -92,8 +99,11 @@ void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::Mix
             notice.say("Scene " + number + " emptied");
         } else if (pressed && (!kept || ImGui::GetIO().KeyShift)) {
             notice.say(mix.saveScene(n) ? "Saved scene " + number : "Turn on some pads first");
-        } else if (pressed && mix.goToScene(n)) {
-            notice.say(mix.sceneWaiting() ? "Scene " + number + " on the next bar" : "Scene " + number);
+        } else if (const double landing = pressed ? mix.sceneLandingBeat(chosen) : 0.0; pressed && mix.goToScene(n, landing)) {
+            // The landing is worked out before goToScene: from then on the pads show the new scene.
+            notice.say(!mix.sceneWaiting() ? "Scene " + number
+                       : landing > 0.0     ? "Scene " + number + " after the vocal"
+                                           : "Scene " + number + " on the next bar");
         }
     }
 }

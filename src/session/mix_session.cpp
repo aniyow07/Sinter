@@ -4,6 +4,7 @@
 #include "audio/player.h"
 #include "library/fit_part.h"
 #include "library/stem_cache.h"
+#include "session/vocal_end.h"
 
 #include <algorithm>
 #include <chrono>
@@ -720,6 +721,35 @@ bool MixSession::goToScene(int n, double notBefore)
     resolve();
     if (!live) sendLevels();
     return true;
+}
+
+double MixSession::sceneLandingBeat(int chosen) const
+{
+    const auto* lead = master();
+    if (!afterVocal_ || !mixer_.playing() || !lead || !lead->beats) return 0.0;
+    const double now = mixer_.masterBeat();
+    std::vector<dsp::BeatWarp> warps;
+    warps.reserve(Mixer::kSlots);  // the vocals point into it
+    std::vector<PlayingVocal> vocals;
+    int pick = -1;
+    for (int s = 0; s < Mixer::kSlots; ++s) {
+        const auto& slot = this->slot(s);
+        const auto& part = playing_[static_cast<size_t>(s)];
+        const auto* song = this->song(part.ticket);
+        if (!slot.used || slot.mute || (solo_ >= 0 && s != solo_) || !(slot.gain > 0.0f) || !song || !song->beats) continue;
+        if (part.stem < 0 || part.stem >= static_cast<int>(song->stems.size())) continue;
+        const auto& stem = song->stems[static_cast<size_t>(part.stem)];
+        const double progress = mixer_.sectionProgress(s, now), length = mixer_.loopLength(s);
+        if (stem.type != "vocals" || !stem.features || progress < 0.0 || !(length > 0.0)) continue;
+        const double perMaster = lockPlan(*lead, *song).perMaster;
+        const auto loop = slotLoop(*song, part.section, perMaster);
+        const double start = loop ? loop->start : 0.0;  // the whole song: from its first Beat 1
+        warps.push_back(partWarp(*song->beats, perMaster));
+        if (s == chosen) pick = static_cast<int>(vocals.size());
+        vocals.push_back({&*stem.features, &warps.back(), start, start + length, start + progress * length, slot.gain * stem.gain});
+    }
+    if (vocals.empty()) return 0.0;
+    return session::sceneLandingBeat(vocals, pick, now, mixer_.beatClock().beatsPerBar);
 }
 
 std::array<bool, project::kScenes> MixSession::keptScenes() const

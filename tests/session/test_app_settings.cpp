@@ -24,6 +24,7 @@ TEST_CASE("settings: saved and loaded again")
     s.effectTabs = {{"echo", "stutter"}, {}, {"lo-fi"}};
     s.effectToggles = std::vector<std::string>{"wah", "freeze"};
     s.effectsApart = true;
+    s.scenesAfterVocal = true;
     s.effectsX = -1500;  // on a screen left of the main one
     s.effectsY = 40;
     s.effectsWidth = 520;

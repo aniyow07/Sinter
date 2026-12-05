@@ -149,6 +149,8 @@ public:
     double sectionProgress(int slot, double masterBeat) const noexcept;
     // Beats until it starts again; -1 if the slot plays nothing.
     double beatsLeft(int slot, double masterBeat) const noexcept;
+    // Beats the section or song the slot repeats lasts; 0 if it plays nothing.
+    double loopLength(int slot) const noexcept;
     Status status();             // resets the peak and limiter readings
     // Records what the mixer plays (the limited mix without clicks, optionally each slot).
     Recorder& recorder() noexcept { return recorder_; }

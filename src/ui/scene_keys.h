@@ -17,7 +17,9 @@ struct SceneClock {
 };
 
 // `label`: where the Scenes key goes; `keys`: the row of scene keys. The scene coming next
-// flashes with the bars left until it is heard.
-void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, const SceneClock& clock, Notice& notice);
+// flashes with the bars left until it is heard. `chosen`: the slot chosen on the pads, or -1
+// (the vocal a scene waits for, when several play).
+void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::MixSession& mix, const SceneClock& clock, int chosen,
+                   Notice& notice);
 
 }  // namespace sinter::ui

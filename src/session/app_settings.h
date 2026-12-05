@@ -24,6 +24,7 @@ struct AppSettings {
     std::vector<std::vector<std::string>> effectTabs;  // per tab, effect ids in key order; empty: the families
     std::optional<std::vector<std::string>> effectToggles;  // effect ids that toggle; none: the usual ones
     bool effectsApart = false;      // the effect keys in a window of their own
+    bool scenesAfterVocal = false;  // scenes come in after the vocal, not on the next bar
     int effectsX = 0, effectsY = 0;  // that window, as it was left; width 0: the usual size
     int effectsWidth = 0, effectsHeight = 0;
     bool operator==(const AppSettings&) const = default;
