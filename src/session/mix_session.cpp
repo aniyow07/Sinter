@@ -806,7 +806,9 @@ void MixSession::followScene()
         const double line = std::ceil((mixer_.masterBeat() + ahead) / bar) * bar;
         if (line + 0.5 >= scene_.notBefore) scene_ = {false, true, line, 0.0, scene_.scene};  // else: loaded early, still waits
     }
-    mixer_.holdChanges(hold_ || scene_.holding);
+    // Released with the scene's bar line: the worker may not have reached the bar line before it yet,
+    // and what waited must not land there.
+    mixer_.holdChanges(hold_ || scene_.holding, scene_.landing ? scene_.beat : 0.0);
     if (!scene_.landing) return;
     for (int s = 0; s < Mixer::kSlots; ++s)
         for (const double beat : {mixer_.pendingSwapBeat(s), mixer_.pendingSectionBeat(s)})

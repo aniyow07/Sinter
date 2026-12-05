@@ -464,6 +464,43 @@ TEST_CASE("mixer: changes made during a hold wait, then land together on the nex
     CHECK(status.underruns == 0);
 }
 
+TEST_CASE("mixer: changes released with a landing beat wait for it, not for the next bar line")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setPhraseBars(8);
+    Mixer::Setup setup;
+    setup.slots[0] = sections({0.1, 0.1, 0.1, 0.1, 0.1});
+    setup.slots[1] = sections({0.05, 0.05, 0.05, 0.05, 0.2});  // section at part beats 32-40: 0.2
+    setup.slots[2] = sections({0.05, 0.05, 0.05, 0.05, 0.05});
+    mixer.start(std::move(setup));
+
+    // Held from about beat 1.2; released at beat 6 to land at 12, so the bar line at 8 must pass.
+    constexpr size_t kBeat = 24000, kLimiter = 104;
+    constexpr size_t kHoldAt = 488 * kBlock, kReleaseAt = 10 * kBeat / kBlock * kBlock;
+    std::array<double, 3> beats{};
+    const auto left = play(mixer, 9.5, [&](size_t frames) {
+        if (frames == kHoldAt) {
+            mixer.holdChanges(true);
+            mixer.swap(0, part(sine(100.0, 0.15, 12.0)));
+            mixer.setSection(1, PartSource::SectionLoop{32.0, 40.0});
+            mixer.remove(2);
+        }
+        if (frames == kReleaseAt) mixer.holdChanges(false, 12.0);
+        if (frames == kReleaseAt + 20 * kBlock) beats = {mixer.pendingSwapBeat(0), mixer.pendingSectionBeat(1), mixer.pendingSwapBeat(2)};
+    });
+    const auto status = mixer.status();
+    mixer.stop();
+    for (const double beat : beats) CHECK(beat == 12.0);
+
+    auto at = [&](double beat) { return static_cast<size_t>((beat + 4.0) * kBeat) + kLimiter; };
+    CHECK(level(left, at(8.5), at(12.0) - 480) == doctest::Approx(0.2f).epsilon(0.05));  // as before, past bar line 8
+    CHECK(level(left, at(12.0), at(14.5)) == doctest::Approx(0.35f).epsilon(0.05));      // 0.15 + 0.2 + 0
+    CHECK(largestJump(left) < 0.01f);
+    CHECK(status.underruns == 0);
+}
+
 TEST_CASE("mixer: a section picked during a hold replaces one waiting for its phrase line")
 {
     Mixer mixer;

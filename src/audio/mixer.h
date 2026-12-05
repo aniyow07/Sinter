@@ -139,7 +139,9 @@ public:
     double pendingSectionBeat(int slot) const;
     // While playing: true makes every later change (swap, remove, section) wait; false lets all
     // that waited land together on the next bar line. start() turns it off.
-    void holdChanges(bool hold) noexcept;
+    // `landAt` (on release): what waited lands on the first bar line at or after this beat, if
+    // that is later than the next one (a scene coming in some bars from now).
+    void holdChanges(bool hold, double landAt = 0.0) noexcept;
     int heldChanges() const noexcept { return playing() ? heldCount_.load() : 0; }  // slots waiting
     // Phrase length for section changes: 4 or 8 bars (others are clamped to 1..16).
     void setPhraseBars(int bars) noexcept;
@@ -200,6 +202,7 @@ private:
     struct WantedSection {  // worker only: a section change not scheduled yet
         bool waiting = false;
         bool atBar = false;  // from a hold: lands on the next bar line, not the next phrase line
+        double landAt = 0.0;  // from a hold: not before the bar line at or after this beat
         std::optional<PartSource::SectionLoop> loop;
     };
     struct PendingSwap {  // worker only
@@ -219,8 +222,8 @@ private:
     void renderAhead();       // one block of every slot and the clicks into the rings
     void collectChanges();
     void acceptChanges(double fadeBeats);
-    void acceptSwap(SwapRequest request, double fadeBeats);
-    void acceptSection(const SectionRequest& request);
+    void acceptSwap(SwapRequest request, double fadeBeats, double landAt);
+    void acceptSection(const SectionRequest& request, double landAt);
     void scheduleSection(int slot, double fadeBeats);
     double wholeLength(const PartRenderer& part) const;  // beats, whole bars
     double wholeOffset(const PartRenderer* part, double masterBeat) const;
@@ -247,6 +250,7 @@ private:
     std::array<SharedLoop, kSlots> sharedLoops_;
     std::atomic<int> phraseBars_{4};
     std::atomic<bool> holdChanges_{false};  // main -> worker
+    std::atomic<double> landAt_{0.0};       // main -> worker: where released changes land at the earliest
     std::atomic<int> heldCount_{0};         // worker -> main
     uint32_t requestOrder_ = 0;             // main thread only
     std::array<std::atomic<float>, kRings> gains_{};

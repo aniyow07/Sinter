@@ -110,6 +110,7 @@ void Mixer::begin(Setup setup)
     beatsPerBarShared_.store(setup.beatsPerBar);
     workerBeat_ = startBeat;
     holdChanges_.store(false);
+    landAt_.store(0.0);
     heldCount_.store(0);
     SwapRequest stale;
     while (swaps_.tryPop(stale)) {}  // swaps sent after the last stop are dropped
@@ -240,7 +241,11 @@ bool Mixer::setSection(int slot, std::optional<PartSource::SectionLoop> loop)
     return sectionRequests_.tryPush(SectionRequest{slot, loop, holdChanges_.load(), ++requestOrder_});
 }
 
-void Mixer::holdChanges(bool hold) noexcept { holdChanges_.store(hold, std::memory_order_release); }
+void Mixer::holdChanges(bool hold, double landAt) noexcept
+{
+    if (!hold) landAt_.store(landAt, std::memory_order_relaxed);  // seen by the worker with the release
+    holdChanges_.store(hold, std::memory_order_release);
+}
 
 double Mixer::pendingSectionBeat(int slot) const
 {
@@ -383,6 +388,7 @@ void Mixer::acceptChanges(double fadeBeats)
 {
     // Read before collecting, so a request made before the release is never left behind.
     const bool hold = holdChanges_.load(std::memory_order_acquire);
+    const double landAt = hold ? 0.0 : landAt_.load(std::memory_order_relaxed);
     collectChanges();
     int waiting = 0;
     for (auto& change : changes_) {
@@ -390,16 +396,19 @@ void Mixer::acceptChanges(double fadeBeats)
             waiting += change.swap || change.section ? 1 : 0;
             continue;
         }
-        if (change.swap) acceptSwap(std::move(*change.swap), fadeBeats);
-        if (change.section) acceptSection(*change.section);
+        if (change.swap) acceptSwap(std::move(*change.swap), fadeBeats, landAt);
+        if (change.section) acceptSection(*change.section, landAt);
         change = {};
     }
     heldCount_.store(waiting);
 }
 
+// The first bar line at or after `landAt` (0: none), if later than `line`.
+static double notBefore(double line, double landAt, double bar) { return std::max(line, std::ceil(landAt / bar - 1e-9) * bar); }
+
 // A swap lands on the first bar line its fade can still end on; a removal fades out from here
-// (a held one lands on the bar line too).
-void Mixer::acceptSwap(SwapRequest request, double fadeBeats)
+// (a held one lands on the bar line too, and not before `landAt`).
+void Mixer::acceptSwap(SwapRequest request, double fadeBeats, double landAt)
 {
     const auto i = static_cast<size_t>(request.slot);
     auto& pending = pending_[i];
@@ -409,8 +418,8 @@ void Mixer::acceptSwap(SwapRequest request, double fadeBeats)
     }
     const bool now = request.now && !request.held;
     const double line = static_cast<double>(beatsPerBar_ * (request.held ? 1 : swapBars_.load(std::memory_order_relaxed)));
-    const double bar = now ? workerBeat_ + fadeBeats
-                           : std::ceil((workerBeat_ + fadeBeats) / line) * line;
+    double bar = now ? workerBeat_ + fadeBeats : std::ceil((workerBeat_ + fadeBeats) / line) * line;
+    if (request.held) bar = notBefore(bar, landAt, static_cast<double>(beatsPerBar_));
     const auto loop = request.part ? request.part->source().loop : std::nullopt;
     pending = {};  // a swap still waiting is replaced (and freed here)
     pending.active = true;
@@ -424,7 +433,7 @@ void Mixer::acceptSwap(SwapRequest request, double fadeBeats)
     swapBeats_[i].store(now ? std::nan("") : bar);
 }
 
-void Mixer::acceptSection(const SectionRequest& request)
+void Mixer::acceptSection(const SectionRequest& request, double landAt)
 {
     const auto i = static_cast<size_t>(request.slot);
     auto& pending = pending_[i];
@@ -437,7 +446,7 @@ void Mixer::acceptSection(const SectionRequest& request)
             return;
         }
     }
-    wanted_[i] = {true, request.held, request.loop};
+    wanted_[i] = {true, request.held, request.held ? landAt : 0.0, request.loop};
 }
 
 // Schedules a wanted section change (on the next phrase line; a held one on the next bar) or the loop back to the start of
@@ -459,7 +468,7 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
                                                            (pending.kind == PendingSwap::Kind::Section && wanted.atBar)))) {
             const int bars = wanted.atBar ? 1 : phraseBars_.load(std::memory_order_relaxed);
             const double line = static_cast<double>(bars * beatsPerBar_);
-            const double at = std::ceil((workerBeat_ + fadeBeats) / line) * line;
+            const double at = notBefore(std::ceil((workerBeat_ + fadeBeats) / line) * line, wanted.landAt, static_cast<double>(beatsPerBar_));
             if (pending.active) spares_[i] = std::move(pending.part);  // not started yet: not needed
             if (spares_[i]) {
                 pending = {};
