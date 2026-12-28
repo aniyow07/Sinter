@@ -12,6 +12,8 @@ Sinter is a Windows app for making mashups from your own music. Give it a song a
 
 ![The Jam page: songs as rows, stems as columns, lit pads are playing](docs/images/jam.png)
 
+**Made with Sinter:** [Flashing Lights x Agats Remix](https://www.youtube.com/watch?v=UYV-t53BpUU) and [Crying for rain x Phut hon](https://www.youtube.com/watch?v=POdYI-leEHk), on YouTube.
+
 ## How it works
 
 ![Vocals and drums of song A and bass and other of song B, lined up on the same bars at 120 BPM in F sharp minor](docs/images/parts.png)
