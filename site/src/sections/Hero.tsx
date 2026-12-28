@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef } from 'react';
 import type { JamStore } from '../demo/jamStore';
 import type { Transport } from '../lib/transport';
 import { ErrorBoundary } from '../lib/ErrorBoundary';
-import { DOWNLOAD_URL } from './download';
+import { DOWNLOAD_URL } from './links';
 import styles from './Hero.module.css';
 
 // three.js is the heaviest part of the page: load it after the text is up

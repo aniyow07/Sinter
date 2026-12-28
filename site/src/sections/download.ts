@@ -1,3 +1,0 @@
-/** The Windows setup. Change the version here with each release: GitHub's "latest" link skips pre-releases. */
-const VERSION = 'v0.1.0';
-export const DOWNLOAD_URL = `https://github.com/aniyow07/Sinter/releases/download/${VERSION}/SinterSetup.exe`;
