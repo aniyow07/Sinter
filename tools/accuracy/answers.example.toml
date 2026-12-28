@@ -1,4 +1,4 @@
-# Sinter Step 0 answer key: copy this file to data/answers.toml and fill in one [[song]] per track.
+# Sinter answer key: copy this file to data/answers.toml and fill in one [[song]] per track.
 # data/ is gitignored, so your list of songs stays local.
 #
 # Required per song: file, bpm, meter, beat1, key.

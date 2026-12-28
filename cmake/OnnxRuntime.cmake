@@ -6,7 +6,7 @@
 # Sources (pinned, hash-checked, downloaded into build/<preset>/_deps):
 #   - ONNX Runtime 1.32.0 GPU (CUDA 13): Microsoft's official NuGet package (a zip).
 #   - cuDNN 9.28.1.4 for CUDA 13: NVIDIA's official Python wheel (also a zip; we only take the DLLs).
-#   - cuBLAS (CUDA 13): from the CUDA Toolkit installed on this PC ($CUDA_PATH).
+#   - cuBLAS (CUDA 13): from the installed CUDA Toolkit ($CUDA_PATH).
 # Without a usable GPU, ONNX Runtime falls back to its CPU provider (see separation/onnx_model.cpp).
 
 include(FetchContent)

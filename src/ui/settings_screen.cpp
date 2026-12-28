@@ -29,7 +29,7 @@ constexpr float column(int n) { return kLeft + static_cast<float>(n) * (kColumn 
 constexpr Box inColumn(int n, float y) { return {column(n), y, kColumn, kKeyHeight}; }
 constexpr Box titleOver(int n, float y) { return {column(n), y - kUnderTitle, kColumn, 24.0f}; }
 
-// What Sinter is made with, and the terms (docs/DESIGN.md, model weight licences).
+// What Sinter is made with, and the terms (docs/DESIGN.md, Model licences).
 bool drawCredits(Hardware& hw)
 {
     hw.header("Credits", "Made with");

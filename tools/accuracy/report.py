@@ -1,4 +1,4 @@
-"""Write the Step 0 report: a Markdown summary plus a CSV with one row per song."""
+"""Write the accuracy report: a Markdown summary plus a CSV with one row per song."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def write_report(results: list[SongResult], problems: list[str], out_dir: Path, 
     md_path = out_dir / f"step0-{stamp}.md"
     csv_path = out_dir / f"step0-{stamp}.csv"
     n = len(results)
-    lines = [f"# Sinter Step 0 accuracy report ({stamp})", ""]
+    lines = [f"# Sinter accuracy report ({stamp})", ""]
 
     # headline: one line per beat source
     for src in BEAT_SOURCES:

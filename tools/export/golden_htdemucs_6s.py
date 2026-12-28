@@ -26,7 +26,7 @@ from parity_htdemucs import load_song  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "data" / "golden" / "separation"
-DEFAULT_SONG = REPO / "data" / "songs" / "song.mp3"
+SONGS = REPO / "data" / "songs"
 
 
 def save(name: str, array: np.ndarray) -> None:
@@ -37,9 +37,13 @@ def save(name: str, array: np.ndarray) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--song", type=Path, default=DEFAULT_SONG)
+    parser.add_argument("--song", type=Path, help="default: the first mp3 in data/songs")
     parser.add_argument("--start", type=float, default=60.0, help="chunk start in seconds")
     args = parser.parse_args()
+    if args.song is None:
+        args.song = next(iter(sorted(SONGS.glob("*.mp3"))), None)
+        if args.song is None:
+            parser.error("no mp3 in data/songs: pass --song")
 
     models, _ = load_htdemucs_bag("htdemucs_6s")
     cfg = config_from_model(models[0])

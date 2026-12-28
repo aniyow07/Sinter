@@ -7,7 +7,7 @@
    encoder) on the CPU, and ONNX on the GPU against ONNX on the CPU. The head against SongFormer's
    own infer() logits on the same embeddings.
 2. Sections: every song in data/songs/, whole, through songformer_host.py with ONNX on the GPU,
-   against the Step 0 PyTorch results (data/reports/songformer-sections.json): the same labels,
+   against the PyTorch results (data/reports/songformer-sections.json): the same labels,
    and every boundary within one head frame (0.12 s). Also time per song and peak GPU memory.
    Writes golden data for the C++ tests to data/golden/sections/<song>/ (unless --no-golden).
 
@@ -184,7 +184,7 @@ def save_golden(name: str, audio: np.ndarray, boundary: np.ndarray, function: np
 def section_parity(meta: dict, s: host.Settings, lines: list[str], golden: bool) -> bool:
     ok = True
     step0 = json.loads(STEP0.read_text(encoding="utf-8"))
-    lines += ["## Sections", "", "Whole songs, ONNX on the GPU, against the Step 0 PyTorch run (GPU). "
+    lines += ["## Sections", "", "Whole songs, ONNX on the GPU, against the PyTorch run (GPU). "
               f"A boundary matches if it is within one head frame ({FRAME:.2f} s).", "",
               "| song | length | sections | labels | worst boundary shift | time | peak GPU memory |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -204,7 +204,7 @@ def section_parity(meta: dict, s: host.Settings, lines: list[str], golden: bool)
             save_golden(song.stem, audio, boundary, function, got)
         detail = ""
         if expected is None:
-            verdict, shift = "no Step 0 result", float("nan")
+            verdict, shift = "no PyTorch result", float("nan")
         else:
             same_count = len(got) == len(expected)
             labels_ok = same_count and all(g.label == e[2] for g, e in zip(got, expected))

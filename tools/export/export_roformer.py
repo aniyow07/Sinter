@@ -7,7 +7,6 @@ Models (checkpoint + yaml in models/, not committed):
           huggingface.co/KimberleyJSN/melbandroformer, yaml from her GitHub repo)
 Writes models/<name>.onnx and models/<name>.json (the settings roformer_host.py / the
 C++ app need). Every RoFormer here has the same network interface, so the host code is shared.
-(BS-RoFormer viperx was used until 2026-12; dropped because its weights have no licence.)
 Then run parity_roformer.py --model <same>.
 """
 

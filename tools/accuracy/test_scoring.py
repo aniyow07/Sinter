@@ -1,4 +1,4 @@
-"""Unit tests for the Step 0 scoring (no models needed).
+"""Unit tests for the scoring (no models needed).
 
     uv run --project tools python -m unittest discover -s tools/accuracy
 """

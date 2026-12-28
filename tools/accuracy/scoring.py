@@ -1,6 +1,6 @@
 """Scoring of detected beats, Beat 1, tempo, key and sections against the answer key.
 
-Every result is sorted into one of three outcomes, because that is the Step 0 decision:
+Every result is sorted into one of three outcomes, because that is what the test decides:
   ok      - correct, no fix needed
   button  - wrong, but one of the manual-fix buttons fixes it (x2 / /2, shift Beat 1)
   broken  - wrong in a way no button fixes

@@ -88,27 +88,32 @@ TEST_CASE("part renderer: clicks land on the master grid")
     }
 }
 
-// Speed on a real song: a song's mix (its Beat This! beats from data/golden/beats) on another's
-// grid, the whole song. Skipped without the golden data. Release build for real numbers.
+// Speed on a real song: the first MP3 in data/songs that has beats in data/golden/beats, the
+// whole song at 125 BPM, 5 semitones up. Skipped without them. Release build for real numbers.
 TEST_CASE("bench: a real song through the part renderer")
 {
     namespace fs = std::filesystem;
     const fs::path repo = SINTER_SOURCE_DIR;
-    const fs::path beatsFile = repo / "data/golden/beats/song/beats.f32";
-    const fs::path downsFile = repo / "data/golden/beats/song/downbeats.f32";
-    const fs::path song = repo / "data/songs/song.mp3";
-    if (!fs::exists(beatsFile) || !fs::exists(song)) {
+    std::vector<fs::path> songs;
+    if (fs::is_directory(repo / "data/songs")) {
+        for (const auto& entry : fs::directory_iterator(repo / "data/songs"))
+            if (entry.path().extension() == ".mp3" && fs::exists(repo / "data/golden/beats" / entry.path().stem() / "beats.f32"))
+                songs.push_back(entry.path());
+    }
+    if (songs.empty()) {
         MESSAGE("skipped: needs data/golden/beats and data/songs");
         return;
     }
+    const fs::path song = *std::min_element(songs.begin(), songs.end());
+    const fs::path golden = repo / "data/golden/beats" / song.stem();
     auto readF32 = [](const fs::path& p) {
         std::ifstream in(p, std::ios::binary);
         std::vector<float> v(fs::file_size(p) / sizeof(float));
         in.read(reinterpret_cast<char*>(v.data()), static_cast<std::streamsize>(v.size() * sizeof(float)));
         return std::vector<double>(v.begin(), v.end());
     };
-    const auto beats = readF32(beatsFile);
-    const auto downs = readF32(downsFile);
+    const auto beats = readF32(golden / "beats.f32");
+    const auto downs = readF32(golden / "downbeats.f32");
     const int rawFirst = static_cast<int>(std::lower_bound(beats.begin(), beats.end(), downs.front() - 1e-4) - beats.begin());
     // Beat-to-beat speed jumps in the first minute, before and after cleaning.
     auto worstJump = [](const std::vector<double>& b) {

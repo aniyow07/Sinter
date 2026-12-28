@@ -1,4 +1,4 @@
-"""Sinter Step 0 accuracy test.
+"""Sinter accuracy test.
 
 Runs beat, Beat 1, tempo, key and section detection on your songs and scores them against
 your hand-written answer key.
