@@ -1,6 +1,6 @@
 # ui
 
-ImGui panels (see `docs/DESIGN.md`, Features 3). UI thread only; reads the library and the mixer's published clock and levels, never waits on the audio thread.
+The pages of the app, drawn with ImGui. UI thread only; reads the library and the mixer's published clock and levels, never waits on the audio thread.
 
 | File | What it is |
 | --- | --- |
@@ -15,6 +15,7 @@ ImGui panels (see `docs/DESIGN.md`, Features 3). UI thread only; reads the libra
 | `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems, each with a lock), Shuffle, volumes, sections. |
 | `scene_keys.h/.cpp` | The scene row of the jam screen: go to, save and empty scenes; play them in order by themselves. |
 | `effect_keys.h/.cpp` | The hold effects as keys, on the jam and mix screens. |
+| `effect_tabs.h/.cpp` | Which effects are on which tab and key. Pure, unit tested. |
 | `help_screen.h/.cpp` | `HelpScreen`: the keys and mouse moves. |
 | `notice.h/.cpp` | `Notice`: a short message for a moment, on any screen. |
 | `library_screen.h/.cpp` | `LibraryScreen`: all songs: listen, fix, split in 6, delete, add. |

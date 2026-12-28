@@ -7,7 +7,7 @@ compile_commands.json
 *.user
 *.suo
 
-# Models and checkpoints (fetched by a script, never committed)
+# Models and checkpoints (made by tools/export, never committed)
 models/*
 !models/.gitkeep
 *.onnx
@@ -46,6 +46,10 @@ Thumbs.db
 desktop.ini
 .DS_Store
 .idea/
+
+# Personal notes for Claude Code
+CLAUDE.local.md
+.claude/
 
 # Vendored third-party source (SongFormer + submodules), cloned locally
 tools/vendor/

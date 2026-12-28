@@ -15,8 +15,7 @@ thread and must be realtime safe: no allocation, locks, logging, file access or 
 | `key_shift.h` | Key lock: semitones to fit a part to the master key (relative major/minor, smaller direction) plus the tuning difference. |
 | `limiter.h/.cpp` | `dsp::Limiter`: look-ahead true-peak limiter for the master bus (-1 dBTP, 8x oversampled peak detection, 2.2 ms delay, 100 ms release). Realtime safe. |
 | `linear_ramp.h` | `dsp::LinearRamp`: click-free gain changes (engine rule: ramp every gain change over 5-10 ms). |
+| `loudness.h/.cpp` | How loud a stem sounds (BS.1770 LUFS) and the gain that matches it to the others. Background threads only. |
 | `low_cut.h` | `dsp::LowCut`: 30 Hz 12 dB/octave high-pass for the master bus. Realtime safe. |
 | `slot_shaper.h` | `dsp::SlotShaper`: room between parts that play together: thinner lows, taking turns by bars. Realtime safe. |
 | `stretcher.h/.cpp` | `dsp::Stretcher`: time-stretch and pitch-shift (Signalsmith Stretch, MIT). Render-ahead worker only, never the callback. |
-
-Planned (design doc): drum slicer, EQ.
