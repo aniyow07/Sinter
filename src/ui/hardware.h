@@ -26,7 +26,7 @@ public:
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
     // Every screen keeps to these edges, and starts its content below the header.
     static constexpr float kLeft = 52.0f, kRight = 1228.0f, kTop = 128.0f;
-    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Visuals, Settings, Detach, Attach };  // Detach: out to a window of its own; Attach: back
+    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Settings, Detach, Attach };  // Detach: out to a window of its own; Attach: back
     enum class Align { Left, Centre, Right };
     enum class Key { Plain, Main, Dark, Warn };  // Main: the lit colour
 
@@ -38,7 +38,6 @@ public:
     struct Faceplate {
         float width = kWidth, height = kHeight;
         Box tipLine = kMessageLine;
-        bool plate = true;  // false: only the parts, over what is behind the window
     };
     // A window over the whole app with the faceplate. end() always follows begin().
     void begin(const char* id);  // the app's faceplate

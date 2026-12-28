@@ -11,7 +11,7 @@ using namespace sinter::ui;
 
 TEST_CASE("pages: without a project only the pads and the mix stay shut")
 {
-    for (const Page page : {Page::Projects, Page::Songs, Page::Visuals, Page::Settings, Page::Help}) {
+    for (const Page page : {Page::Projects, Page::Songs, Page::Settings, Page::Help}) {
         CHECK(canOpen(page, false));
         CHECK(canOpen(page, true));
     }

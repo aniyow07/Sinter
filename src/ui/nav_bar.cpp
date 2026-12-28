@@ -14,9 +14,9 @@ using namespace layout;
 
 // From left to right: the pages, the pages with an icon, undo and redo, the change, record, play.
 // The last two end where the pads and the panel beside them do.
-constexpr float kPageWidth = 96.0f, kIconWidth = 48.0f, kChangeWidth = 120.0f, kRecordWidth = 72.0f;
+constexpr float kPageWidth = 110.0f, kIconWidth = 48.0f, kChangeWidth = 120.0f, kRecordWidth = 72.0f;
 constexpr float kIcons = Hardware::kLeft + 4.0f * (kPageWidth + kNear) - kNear + kApart;
-constexpr float kUndo = kIcons + 3.0f * (kIconWidth + kNear) - kNear + kApart;
+constexpr float kUndo = kIcons + 2.0f * (kIconWidth + kNear) - kNear + kApart;
 constexpr float kChange = kUndo + 2.0f * (kIconWidth + kNear) - kNear + kApart;
 constexpr float kRecord = kChange + kChangeWidth + kApart;
 static_assert(kRecord + kRecordWidth == kPadsEnd);
@@ -46,18 +46,6 @@ NavBar::Pressed NavBar::draw(Hardware& hw, const Context& c)
     return pressed;
 }
 
-NavBar::Pressed NavBar::drawOnVisuals(Hardware& hw, const Context& c)
-{
-    Pressed pressed;
-    useShortcuts(c, pressed);
-    if (hw.key("home", {Hardware::kLeft, kNav, 220.0f, kNavHeight}, c.projectOpen ? "Back to the pads" : "Back to the projects", 20.0f))
-        pressed.page = homePage(c.projectOpen);
-    drawPlay(hw, c, pressed);
-    sayRecorded(c);
-    listOpen_ = false;
-    return pressed;
-}
-
 void NavBar::drawPages(Hardware& hw, const Context& c, Pressed& pressed)
 {
     struct Named {
@@ -75,8 +63,7 @@ void NavBar::drawPages(Hardware& hw, const Context& c, Pressed& pressed)
         Hardware::Icon icon;
         const char* tip;
     };
-    static constexpr std::array<WithIcon, 3> kWithIcon{{{Page::Visuals, Hardware::Icon::Visuals, "Visuals, over the whole window"},
-                                                        {Page::Settings, Hardware::Icon::Settings, "Settings"},
+    static constexpr std::array<WithIcon, 2> kWithIcon{{{Page::Settings, Hardware::Icon::Settings, "Settings"},
                                                         {Page::Help, Hardware::Icon::Help, "All keys (F1)"}}};
     const auto look = [&](Page page) { return page == c.page ? Hardware::Key::Main : Hardware::Key::Plain; };
     const float size = hw.fit(kNames, TextKind::Plain, 20.0f, kPageWidth - 14.0f);

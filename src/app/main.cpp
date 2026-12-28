@@ -22,8 +22,6 @@
 #include "ui/settings_screen.h"
 #include "ui/song_picker.h"
 #include "ui/start_screen.h"
-#include "ui/visual_state.h"
-#include "ui/visuals.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -154,10 +152,6 @@ int main(int, char**)
     initInfo.PresentMode = SDL_GPU_PRESENTMODE_VSYNC;
     ImGui_ImplSDLGPU3_Init(&initInfo);
 
-    // Beat-reactive background, drawn before the panels (released before the GPU device).
-    auto visuals = std::make_unique<sinter::ui::Visuals>(gpu, static_cast<int>(initInfo.ColorTargetFormat));
-    sinter::ui::VisualState visualState;
-
     // Sources must outlive the AudioOutput that plays them, so they are declared first.
     sinter::ToneGenerator tone;
     sinter::Player player;
@@ -168,7 +162,6 @@ int main(int, char**)
     audio.addSource(mixer);
     sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
     panel.effectControls().tabs = sinter::ui::EffectTabs::fromIds(settings.effectTabs);
-    panel.setVisualsStatus(visuals->status());
 
     // Development layout, as the models: the fonts are read from the source tree.
     const auto fontFolder = std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts";
@@ -178,7 +171,7 @@ int main(int, char**)
     panel.effectControls().apart = settings.effectsApart;
     if (settings.effectToggles) panel.effectControls().toggles = sinter::ui::EffectTabs::togglesFromIds(*settings.effectToggles);
     sinter::dsp::HoldEffects::Held heldApart = 0;  // with the mouse, in that window
-    enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Help, Panel };  // Panel: the debug panel, F12
+    enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Help, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
     Screen beforePanel = Screen::Start;
     bool settingsChanged = false;
@@ -206,7 +199,6 @@ int main(int, char**)
         case Screen::Songs:
         case Screen::Library: return Page::Songs;
         case Screen::Mix: return Page::Mix;
-        case Screen::Visuals: return Page::Visuals;
         case Screen::Help: return Page::Help;
         default: return Page::Projects;
         }
@@ -224,7 +216,6 @@ int main(int, char**)
         case Page::Songs: return show(projectOpen() ? Screen::Songs : Screen::Library);  // without a project: all songs
         case Page::Jam: return show(Screen::Jam);
         case Page::Mix: return show(Screen::Mix);
-        case Page::Visuals: return show(Screen::Visuals);
         case Page::Settings: return show(Screen::Settings);
         case Page::Help: return show(Screen::Help);
         }
@@ -265,7 +256,7 @@ int main(int, char**)
         panel.mix().setVocalBlend(settings.vocalBlendBeats);
         const sinter::session::AppSettings before = settings;
         panel.setSoundDelay(settings.soundDelayMs);
-        panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Visuals || screen == Screen::Panel);
+        panel.setHoldKeys(screen == Screen::Jam || screen == Screen::Mix || screen == Screen::Panel);
         panel.setHeldOnScreen((screen == Screen::Mix ? mixScreen.heldEffects() : screen == Screen::Jam ? jamScreen.heldEffects() : 0u) | heldApart);
         panel.mix().setDragging(ImGui::IsMouseDown(ImGuiMouseButton_Left));
         panel.update();
@@ -292,7 +283,7 @@ int main(int, char**)
         } else {
             sinter::ui::Hardware hw(fonts, sinter::ui::themeById(settings.theme), sinter::ui::fontSetById(settings.fonts),
                                     settings.textSize);
-            const auto& heard = panel.visualInput();
+            const sinter::ui::Heard& heard = panel.heard();
             sinter::ui::NavBar::Context nav{panel.mix(), mixer, settings, notice};
             nav.page = pageOf(screen);
             nav.projectOpen = projectOpen();
@@ -300,11 +291,9 @@ int main(int, char**)
             nav.typing = screen == Screen::Songs || screen == Screen::Library;
             nav.keepsEsc = (screen == Screen::Start && startScreen.typing()) || (screen == Screen::Songs && songPicker.searching()) ||
                            (screen == Screen::Library && libraryScreen.searching()) || (screen == Screen::Settings && settingsScreen.showsCredits());
-            const bool overVisuals = screen == Screen::Visuals;
             Screen next = screen;  // where the page itself leads
-            const sinter::ui::Heard nowHeard{heard.playing, heard.beat, heard.beatsPerBar};
-            hw.show(sinter::ui::nowPlaying(panel.mix(), nowHeard));
-            hw.begin("screen", {.plate = !overVisuals});
+            hw.show(sinter::ui::nowPlaying(panel.mix(), heard));
+            hw.begin("screen");
             if (screen == Screen::Start) {
                 using Action = sinter::ui::StartScreen::Action;
                 if (startScreen.draw(hw, panel.projects()) == Action::OpenedProject) {
@@ -314,7 +303,7 @@ int main(int, char**)
             } else if (screen == Screen::Jam) {
                 using Action = sinter::ui::JamScreen::Action;
                 const Action action = jamScreen.draw(
-                    hw, {panel.mix(), panel.projects(), mixer, nowHeard, panel.effectControls(), panel.heldEffects(), panel.slotLevels(), notice});
+                    hw, {panel.mix(), panel.projects(), mixer, heard, panel.effectControls(), panel.heldEffects(), panel.slotLevels(), notice});
                 if (action == Action::Songs || (opened && !panel.projects().opening() && panel.mix().projectSongs().empty())) next = Screen::Songs;
                 if (!panel.projects().opening()) opened = false;
             } else if (screen == Screen::Songs) {
@@ -332,15 +321,12 @@ int main(int, char**)
                 mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.effectControls(), panel.heldEffects()});
             } else if (screen == Screen::Settings) {
                 settingsScreen.draw(hw, settings);
-            } else if (!visuals->available()) {
-                hw.text({sinter::ui::Hardware::kLeft, 360.0f, sinter::ui::Hardware::kRight - sinter::ui::Hardware::kLeft, 40.0f}, "Visuals are not available here.",
-                        sinter::ui::TextKind::Plain, 24.0f, 0xffffff, sinter::ui::Hardware::Align::Centre);
             }
-            const auto pressed = overVisuals ? navBar.drawOnVisuals(hw, nav) : navBar.draw(hw, nav);
+            const auto pressed = navBar.draw(hw, nav);
             if (pressed.play) libraryScreen.hush(player);  // one thing at a time
             sayReady(notice, panel.library(), adding);
             sayDeleted(notice, panel.library(), deleting);
-            if (screen != Screen::Library && !overVisuals) drawImports(hw, panel.library());
+            if (screen != Screen::Library) drawImports(hw, panel.library());
             notice.draw(hw);
             hw.end();
             show(next);
@@ -396,11 +382,6 @@ int main(int, char**)
         Uint32 width = 0, height = 0;
         SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window, &swapchain, &width, &height);
         if (swapchain != nullptr && !minimized) {
-            const bool showVisuals = visuals->available() && (screen == Screen::Visuals || (screen == Screen::Panel && panel.visualsOn()));
-            if (showVisuals) {
-                visualState.update(panel.visualInput(), io.DeltaTime, static_cast<float>(SDL_GetTicks()) / 1000.0f);
-                visualState.setSize(static_cast<float>(width), static_cast<float>(height));
-            }
             // Laid out for the size before (the window just changed): leave this one frame empty.
             const bool fits = static_cast<Uint32>(drawData->DisplaySize.x * drawData->FramebufferScale.x + 0.5f) == width &&
                               static_cast<Uint32>(drawData->DisplaySize.y * drawData->FramebufferScale.y + 0.5f) == height;
@@ -411,7 +392,6 @@ int main(int, char**)
             target.load_op = SDL_GPU_LOADOP_CLEAR;
             target.store_op = SDL_GPU_STOREOP_STORE;
             SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-            if (showVisuals) visuals->draw(cmd, pass, visualState.params());
             if (fits) ImGui_ImplSDLGPU3_RenderDrawData(drawData, cmd, pass);
             SDL_EndGPURenderPass(pass);
         }
@@ -425,7 +405,6 @@ int main(int, char**)
     effectsWindow.close();  // before the GPU device goes
 
     SDL_WaitForGPUIdle(gpu);
-    visuals.reset();
     ImGui_ImplSDL3_Shutdown();
     ImGui_ImplSDLGPU3_Shutdown();
     ImGui::DestroyContext();

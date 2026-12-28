@@ -53,7 +53,6 @@ add_executable(sinter_tests
   ui/test_theme.cpp
   ui/test_map_layout.cpp
   ui/test_pages.cpp
-  ui/test_visual_state.cpp
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 

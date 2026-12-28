@@ -164,10 +164,10 @@ public:
     Recorder& recorder() noexcept { return recorder_; }
     double sampleRate() const noexcept { return deviceRate_.load(); }
     double masterBeat() const;
-    // The playback clock, for following the beat being heard between callbacks (visuals).
+    // The playback clock, for following the beat being heard between callbacks (the beat lights).
     BeatClock beatClock() const;
     // Each slot's peak level (after its fader and mute, before the limiter) since the last call.
-    // One reader only (the visuals): reading resets them.
+    // One reader only (the meters): reading resets them.
     std::array<float, kSlots> takeSlotLevels() noexcept;
     bool playing() const { return active_.load(); }   // the beat being heard now
 

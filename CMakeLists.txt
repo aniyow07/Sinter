@@ -22,7 +22,6 @@ list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 include(Dependencies)
 include(OnnxRuntime)    # ONNX Runtime + the CUDA/cuDNN DLLs for the GPU path
 include(SinterTarget)
-include(Shaders)       # HLSL -> DXIL headers (dxc from the Windows SDK)
 
 # One static library per src/ folder; each folder's CMakeLists.txt says what it may depend on.
 add_subdirectory(src/common)   # sinter_common: realtime guard, lock-free queues (no third-party deps)

@@ -32,8 +32,7 @@ public:
         bool play = false;         // the mix was started
     };
 
-    Pressed draw(Hardware& hw, const Context& c);         // after the page
-    Pressed drawOnVisuals(Hardware& hw, const Context& c);  // only a way back and play
+    Pressed draw(Hardware& hw, const Context& c);  // after the page
 
 private:
     void useShortcuts(const Context& c, Pressed& pressed);

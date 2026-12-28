@@ -59,20 +59,6 @@ std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
     return clicks;
 }
 
-static_assert(ui::kVisualSlots == Mixer::kSlots, "one visual band per mixer slot");
-
-// The visuals' colour for a slot's role.
-std::array<float, 3> roleColour(library::Role role)
-{
-    switch (role) {
-    case library::Role::Groove: return {1.0f, 0.42f, 0.22f};   // orange
-    case library::Role::LowEnd: return {0.62f, 0.32f, 1.0f};   // violet
-    case library::Role::Lead: return {0.25f, 0.85f, 1.0f};     // cyan
-    case library::Role::Texture: return {0.35f, 1.0f, 0.55f};  // green
-    }
-    return {1.0f, 1.0f, 1.0f};
-}
-
 } // namespace
 
 DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
@@ -139,11 +125,6 @@ void DevPanel::draw()
     }
     ImGui::Separator();
     ImGui::Text("UI: %.1f FPS", ImGui::GetIO().Framerate);
-    ImGui::SameLine();
-    ImGui::Checkbox("Visuals", &visualsOn_);
-    ImGui::SameLine();
-    ImGui::TextDisabled("(%s)", visualsStatus_.c_str());
-    ImGui::SetItemTooltip("The background pulses on every beat (a ring on Beat 1); one band per slot rises with its level.");
     ImGui::End();
 
     map_.draw(library_);
@@ -1052,24 +1033,16 @@ void DevPanel::updateSync()
     deviceLatencyMs_ = audio_.deviceInfo().outputLatencyMs;
     const double latency = (deviceLatencyMs_ + syncCalibrationMs_) / 1000.0;
     syncBpm_ = clock.bpm();
-    visualInput_.playing = clock.playing;
-    visualInput_.beat = clock.heardBeat(AudioClock::nowNanos(), latency);
-    visualInput_.beatsPerBar = clock.beatsPerBar;
-    for (int s = 0; s < Mixer::kSlots; ++s) {
-        const auto i = static_cast<size_t>(s);
-        visualInput_.levels[i] = levels[i];
-        visualInput_.used[i] = mix_.slot(s).used;
-        visualInput_.colours[i] = roleColour(mix_.slot(s).role);
-    }
+    heard_ = {clock.playing, clock.heardBeat(AudioClock::nowNanos(), latency), clock.beatsPerBar};
 }
 
 void DevPanel::drawSync()
 {
-    if (!visualInput_.playing) return;
-    const double beat = visualInput_.beat;
+    if (!heard_.playing) return;
+    const double beat = heard_.beat;
     const double whole = std::floor(beat);
     const double phase = beat - whole;  // 0 on the beat
-    const auto bar = visualInput_.beatsPerBar > 0 ? visualInput_.beatsPerBar : 4;
+    const auto bar = heard_.beatsPerBar > 0 ? heard_.beatsPerBar : 4;
     const bool beatOne = (static_cast<long long>(whole) % bar + bar) % bar == 0;
 
     // A square that flashes on every beat (brighter on Beat 1) and fades over the beat: watch
@@ -1092,7 +1065,7 @@ void DevPanel::drawSync()
                           deviceLatencyMs_);
     ImGui::EndGroup();
 
-    // Slot levels (after fader and mute, before the limiter): what the visuals will react to.
+    // Slot levels (after fader and mute, before the limiter).
     const float width = ImGui::GetFontSize() * 2.2f;
     for (int s = 0; s < Mixer::kSlots; ++s) {
         if (!mix_.slot(s).used) continue;

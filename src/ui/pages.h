@@ -6,7 +6,7 @@
 
 namespace sinter::ui {
 
-enum class Page { Projects, Songs, Jam, Mix, Visuals, Settings, Help };
+enum class Page { Projects, Songs, Jam, Mix, Settings, Help };
 
 // The pads and the mix are a project's: without one they stay shut.
 bool canOpen(Page page, bool projectOpen);

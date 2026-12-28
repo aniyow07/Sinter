@@ -101,7 +101,7 @@ void SettingsScreen::draw(Hardware& hw, session::AppSettings& settings)
     title(0, kSliders, label);
     hw.slider("size", sliderIn(0), settings.textSize, session::kSmallestText, session::kLargestText);
 
-    // Bluetooth headphones are late: this keeps the lights and the visuals on the beat.
+    // Bluetooth headphones are late: this keeps the lights on the beat.
     std::snprintf(label, sizeof(label), "Sound delay  %.0f ms", settings.soundDelayMs);
     title(1, kSliders, label);
     float steps = settings.soundDelayMs / 100.0f;  // the slider moves in steps of 0.05

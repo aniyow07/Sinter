@@ -1,4 +1,4 @@
-# sinter_ui: ImGui panels (the library map) and the beat visuals (SDL GPU shaders). UI thread only.
+# sinter_ui: the pages of the app and ImGui panels (the library map). UI thread only.
 
 add_library(sinter_ui STATIC
   effect_keys.cpp
@@ -41,17 +41,9 @@ add_library(sinter_ui STATIC
   start_screen.cpp
   start_screen.h
   theme.cpp
-  theme.h
-  visual_state.cpp
-  visual_state.h
-  visuals.cpp
-  visuals.h
-  shaders/visuals.hlsl)
+  theme.h)
 sinter_configure_target(sinter_ui)
 
 target_link_libraries(sinter_ui
   PUBLIC  sinter_session sinter_library sinter_analysis
-  PUBLIC  imgui)  # imgui brings SDL3 (GPU API for the visuals)
-
-sinter_add_shader(sinter_ui shaders/visuals.hlsl VSMain vs_6_0 kVisualsVertex)
-sinter_add_shader(sinter_ui shaders/visuals.hlsl PSMain ps_6_0 kVisualsFragment)
+  PUBLIC  imgui)

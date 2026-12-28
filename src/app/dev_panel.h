@@ -11,7 +11,7 @@
 #include "session/project_session.h"
 #include "ui/effect_keys.h"
 #include "ui/library_map.h"
-#include "ui/visual_state.h"
+#include "ui/now_playing.h"
 
 #include <imgui.h>
 
@@ -41,9 +41,7 @@ public:
     void update();
     // The old panel, between ImGui::NewFrame() and ImGui::Render().
     void draw();
-    // What the background visuals show this frame (updated by draw()).
-    const ui::VisualInput& visualInput() const noexcept { return visualInput_; }
-    bool visualsOn() const noexcept { return visualsOn_; }
+    const ui::Heard& heard() const noexcept { return heard_; }  // this frame's beat (see update())
     library::Library& library() noexcept { return library_; }
     Exporter& exporter() noexcept { return exporter_; }
     void chooseImports() { openImportDialog(); }
@@ -58,7 +56,6 @@ public:
     session::ProjectSession& projects() noexcept { return projects_; }
     ui::EffectControls& effectControls() noexcept { return effects_; }
     void releaseHold();  // nothing is held any more (the window was minimized)
-    void setVisualsStatus(std::string status) { visualsStatus_ = std::move(status); }
 
 private:
     void drawProject();
@@ -71,7 +68,7 @@ private:
     void drawSlotSuggestions(int slotIndex);  // inside a popup
     void drawRecorder();
     void drawExport(bool ready);
-    void updateSync();  // once per frame: the heard beat and slot levels, for the panel and the visuals
+    void updateSync();  // once per frame: the heard beat and slot levels, for the pages and the panel
     void drawSync();    // the heard beat flashing, slot levels, latency calibration
     void updateHoldKeys();  // once per frame: keys 1 to 6 held -> Mixer::setHoldEffects
     void drawHoldEffects();
@@ -108,8 +105,7 @@ private:
     std::array<float, Mixer::kSlots> slotMeters_{};  // slot levels, falling slowly
     double deviceLatencyMs_ = 0.0;
     double syncBpm_ = 0.0;
-    ui::VisualInput visualInput_;
-    bool visualsOn_ = true;
+    ui::Heard heard_;
     dsp::HoldEffects::Held held_ = 0;        // what the mixer was told
     dsp::HoldEffects::Held screenHold_ = 0;  // held with the mouse
     dsp::HoldEffects::Held pressed_ = 0;     // pressed while playing: only those count while down
@@ -118,7 +114,6 @@ private:
     dsp::HoldEffects::Held before_ = 0;      // pressed (keys and mouse) in the last frame
     ui::EffectControls effects_;
     bool holdKeys_ = true;
-    std::string visualsStatus_;
 
     // Recording the mixer to files (Mixer::recorder()).
     int recordFormat_ = 0;         // Recorder::Format: 0 WAV, 1 FLAC

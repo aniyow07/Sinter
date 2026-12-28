@@ -68,7 +68,6 @@ void Hardware::begin(const char* id, const Faceplate& face)
     tipLine_ = face.tipLine;
 
 
-    if (!face.plate) return;
     // The faceplate fills the whole window, whatever its shape.
     const ImVec2 far(view->Pos.x + view->Size.x, view->Pos.y + view->Size.y);
     draw_->AddRectFilled(view->Pos, far, colour(theme_.body));
@@ -284,14 +283,6 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
     case Icon::Stop: draw_->AddRectFilled(at(x - r * 0.85f, y - r * 0.85f), at(x + r * 0.85f, y + r * 0.85f), c); break;
     case Icon::Record: draw_->AddCircleFilled(at(x, y), r * scale_, c); break;
     case Icon::Help: text(Box{b.x, b.y + keyDown_, b.w, b.h}, "?", TextKind::Plain, 24.0f, ink, Align::Centre); break;
-    case Icon::Visuals: {  // the bars that jump with the music
-        constexpr float kHigh[] = {8.0f, 17.0f, 12.0f, 20.0f};
-        for (int i = 0; i < 4; ++i) {
-            const float left = x - 10.5f + static_cast<float>(i) * 5.5f;
-            draw_->AddRectFilled(at(left, y + 10.0f - kHigh[i]), at(left + 4.0f, y + 10.0f), c);
-        }
-        break;
-    }
     case Icon::Settings:  // a cogwheel
         for (int i = 0; i < 8; ++i) {
             const float a = static_cast<float>(i) * std::numbers::pi_v<float> / 4.0f;
