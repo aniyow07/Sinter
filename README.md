@@ -4,7 +4,7 @@ Sinter is a desktop app for making mashups from your own music. Import a song an
 
 ![The Jam page: songs as rows, stems as columns](docs/images/jam.png)
 
-[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter-site/). The app itself has no installer: you build it from source, on Windows with an NVIDIA GPU.
+[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter/). The app itself has no installer: you build it from source, on Windows with an NVIDIA GPU.
 
 ## What it does
 
@@ -97,7 +97,7 @@ Sinter is C++20 with JUCE (audio), SDL3 and Dear ImGui (window and controls), ON
 
 Sinter's code is under the [GNU AGPL v3](LICENSE). Code, fonts, libraries and models by others keep their own licences, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-**The section models (MuQ and MusicFM) are for non-commercial use only**, so Sinter with those models is too.
+**MuQ, one of the section models, is for non-commercial use only**, so Sinter with that model is too. The licence of the Demucs weights is not clear, its author says.
 
 The app comes with no music. Use songs you have the right to use, and check the rights before you share a mix.
 

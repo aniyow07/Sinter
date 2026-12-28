@@ -215,8 +215,9 @@ The biggest risk is downbeat accuracy, not the language or the engine.
 
 No model weights are in the repository; `tools/export` makes them from each project's own release.
 
-- Mel-Band RoFormer (Kimberley Jensen's checkpoint, huggingface.co/KimberleyJSN/melbandroformer), Demucs, Beat This! and drone are MIT. Many other RoFormer checkpoints state no licence: check before using one.
-- SongFormer's code and weights are CC BY 4.0, but it runs two encoders whose weights are for **non-commercial use only**: MuQ (CC BY-NC 4.0) and MusicFM. The app credits all three. Any commercial use would need another section model.
+- Mel-Band RoFormer (Kimberley Jensen's checkpoint, huggingface.co/KimberleyJSN/melbandroformer), Beat This! and drone are MIT. Many other RoFormer checkpoints state no licence: check before using one.
+- Demucs code is MIT, but its author says the licence of the weights is not clear, and probably non-commercial for htdemucs\_6s. Do not redistribute them, converted or not, without settling that.
+- SongFormer is CC BY 4.0 and its MusicFM encoder is MIT, but its MuQ encoder's weights are CC BY-NC 4.0: **non-commercial use only**. The app credits all three. Any commercial use would need another section model.
 
 ## Project setup
 

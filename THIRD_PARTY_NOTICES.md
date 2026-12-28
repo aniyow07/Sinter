@@ -55,9 +55,9 @@ The clips in `site/public/audio` are short excerpts of songs by Daft Punk, used 
 | Model | Used for | Licence of the weights |
 | --- | --- | --- |
 | [Mel-Band RoFormer](https://huggingface.co/KimberleyJSN/melbandroformer) by Kimberley Jensen | Vocals | MIT |
-| [HT Demucs](https://github.com/adefossez/demucs), fine-tuned and 6-stem | Drums, bass, other, guitar, piano | MIT |
+| [HT Demucs](https://github.com/adefossez/demucs), fine-tuned and 6-stem | Drums, bass, other, guitar, piano | Code is MIT. Its author says the [licence of the weights is not clear](https://github.com/adefossez/demucs#license), and probably non-commercial for the 6-stem model |
 | [Beat This!](https://github.com/CPJKU/beat_this) | Beats and Beat 1 | MIT |
 | [drone](https://github.com/lvndry/drone) | Key | MIT |
 | [SongFormer](https://github.com/ASLP-lab/SongFormer) | Song sections | CC BY 4.0 |
 | [MuQ](https://github.com/tencent-ailab/MuQ), used by SongFormer | Song sections | CC BY-NC 4.0: **non-commercial use only** |
-| [MusicFM](https://github.com/minzwon/musicfm), used by SongFormer | Song sections | **Non-commercial use only** |
+| [MusicFM](https://huggingface.co/minzwon/MusicFM), used by SongFormer | Song sections | MIT |
