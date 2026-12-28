@@ -1,4 +1,4 @@
-// The wizard's own pages: folder, graphics card, models and the download.
+// The wizard's own pages: the graphics card and the models.
 const
   CudnnTerms = 'https://docs.nvidia.com/cudnn/reference/eula';
   CudaTerms = 'https://docs.nvidia.com/cuda/eula/index.html';
@@ -6,16 +6,14 @@ const
   CudaByHand = 'https://developer.nvidia.com/cuda-downloads';
 
 var
-  FolderPage: TInputDirWizardPage;
   CardPage, ModelsPage: TWizardPage;
   UseCard, UseProcessor: TNewRadioButton;
   AcceptNvidia, WithSections: TNewCheckBox;
   TotalLabel, CudnnState, CublasState: TNewStaticText;
+  SizeLabels: array of TNewStaticText;  // one for each of Downloads
   TermsLink, ByHandLink: TNewLinkLabel;
   CheckAgain: TNewButton;
-  DownloadPage: TOutputProgressWizardPage;
-  StopButton: TNewButton;
-  HasNvidia, StopPressed: Boolean;
+  HasNvidia, CardTooOld, DriverTooOld: Boolean;
 
 function AddText(Page: TWizardPage; Text: String; Left, Top, Width: Integer; Bold: Boolean): TNewStaticText;
 begin
@@ -34,22 +32,52 @@ end;
 
 // ---- graphics card
 
+// CUDA 13 needs a Turing card (RTX, GTX 16) or a later one, and driver 580 or later.
+const
+  FirstTuring = $1E00;  // PCI device numbers grow with the generations
+  OldestDriver = 580;
+
+// "PCI\VEN_10DE&DEV_2D98&..." -> $2D98
+function DeviceNumber(PnpId: String): Integer;
+var
+  At: Integer;
+begin
+  At := Pos('DEV_', Uppercase(PnpId));
+  Result := 0;
+  if At > 0 then
+    Result := StrToIntDef('$' + Copy(PnpId, At + 4, 4), 0);
+end;
+
+// Windows' "32.0.16.2147" is NVIDIA's 621.47: the last five digits.
+function DriverNumber(Version: String): Integer;
+begin
+  StringChangeEx(Version, '.', '', True);
+  Result := StrToIntDef(Copy(Version, Length(Version) - 4, 3), 0);
+end;
+
 function FindCard: String;
 var
-  Locator, Service, Cards: Variant;
-  I: Integer;
+  Locator, Service, Cards, Card: Variant;
+  I, Device, Driver: Integer;
   Name: String;
 begin
   Result := '';
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Cards := Service.ExecQuery('SELECT Name FROM Win32_VideoController');
+    Cards := Service.ExecQuery('SELECT Name, PNPDeviceID, DriverVersion FROM Win32_VideoController');
     for I := 0 to Cards.Count - 1 do begin
-      Name := Cards.ItemIndex(I).Name;
+      Card := Cards.ItemIndex(I);
+      Name := Card.Name;
       if Pos('NVIDIA', Uppercase(Name)) > 0 then begin
         HasNvidia := True;
         Result := Name;
+        Device := DeviceNumber(Card.PNPDeviceID);
+        Driver := DriverNumber(Card.DriverVersion);
+        Log(Format('%s: device %x, driver %d', [Name, Device, Driver]));
+        // A number that could not be read counts as fine.
+        CardTooOld := (Device > 0) and (Device < FirstTuring);
+        DriverTooOld := (Driver > 0) and (Driver < OldestDriver);
       end else if Result = '' then
         Result := Name;
     end;
@@ -62,7 +90,6 @@ function UsesNvidia: Boolean;
 begin
   Result := UseCard.Checked;
 end;
-
 
 procedure OpenPage(Sender: TObject; const Link: String; LinkType: TSysLinkType);
 var
@@ -79,7 +106,7 @@ begin
   Result := 0;
   for I := 0 to GetArrayLength(Downloads) - 1 do
     if Downloads[I].IsNvidia and not Downloads[I].OnThisPc then
-      Result := Result + Downloads[I].Megabytes;
+      Result := Result + Megabytes(I);
 end;
 
 procedure CardChanged(Sender: TObject);
@@ -101,7 +128,7 @@ begin
   if Downloads[I].OnThisPc then
     Result := 'already on this PC'
   else
-    Result := 'not found, ' + SizeText(Downloads[I].Megabytes) + ' to download';
+    Result := 'not found, ' + SizeText(Megabytes(I)) + ' to download';
 end;
 
 procedure CheckNvidia(Sender: TObject);
@@ -139,7 +166,11 @@ var
 begin
   CardPage := CreateCustomPage(After, 'Graphics card', 'What should Sinter split songs with?');
   Card := FindCard;
-  if HasNvidia then
+  if HasNvidia and CardTooOld then
+    Found := 'Found: ' + Card + '. It is too old for this: Sinter needs an RTX, a GTX 16 or a newer card.'
+  else if HasNvidia and DriverTooOld then
+    Found := 'Found: ' + Card + '. Its driver is too old: update it to 580 or newer, or Sinter will use the processor.'
+  else if HasNvidia then
     Found := 'Found: ' + Card
   else if Card <> '' then
     Found := 'Found: ' + Card + '. Only NVIDIA cards can speed Sinter up.'
@@ -149,12 +180,12 @@ begin
   TextWidth := CardPage.SurfaceWidth - Indent;
   Y := AddText(CardPage, Found, 0, 0, CardPage.SurfaceWidth, True).Height + ScaleY(14);
 
-  UseProcessor := AddRadio('The processor (works on any PC, but splitting is much slower)', Y);
-  UseProcessor.Checked := not HasNvidia;
+  UseProcessor := AddRadio('The processor (works on any PC, but one song can take an hour)', Y);
+  UseProcessor.Checked := not HasNvidia or CardTooOld;
   Y := Y + UseProcessor.Height + ScaleY(8);
   UseCard := AddRadio('The NVIDIA card (fast, needs two sets of files from NVIDIA)', Y);
-  UseCard.Enabled := HasNvidia;
-  UseCard.Checked := HasNvidia;
+  UseCard.Enabled := HasNvidia and not CardTooOld;
+  UseCard.Checked := UseCard.Enabled;
   Y := Y + UseCard.Height + ScaleY(4);
 
   CudnnState := AddText(CardPage, ' ', Indent, Y, TextWidth, False);
@@ -193,8 +224,10 @@ end;
 
 function Wanted(I: Integer): Boolean;
 begin
-  if Downloads[I].IsNvidia then
-    Result := UsesNvidia and not Downloads[I].OnThisPc
+  if Downloads[I].OnThisPc then
+    Result := False
+  else if Downloads[I].IsNvidia then
+    Result := UsesNvidia
   else if Downloads[I].IsOptional then
     Result := WithSections.Checked
   else
@@ -208,12 +241,22 @@ begin
   Result := 0;
   for I := 0 to GetArrayLength(Downloads) - 1 do
     if Wanted(I) then
-      Result := Result + Downloads[I].Megabytes;
+      Result := Result + Megabytes(I);
 end;
 
 procedure ShowTotal(Sender: TObject);
+var
+  I: Integer;
 begin
-  if UsesNvidia and (NvidiaMegabytes > 0) then
+  for I := 0 to GetArrayLength(Downloads) - 1 do
+    if not Downloads[I].IsNvidia then
+      if Downloads[I].OnThisPc then
+        SizeLabels[I].Caption := 'already here'
+      else
+        SizeLabels[I].Caption := SizeText(Megabytes(I));
+  if TotalMegabytes = 0 then
+    TotalLabel.Caption := 'Nothing to download'
+  else if UsesNvidia and (NvidiaMegabytes > 0) then
     TotalLabel.Caption := 'Total with NVIDIA''s files: ' + SizeText(TotalMegabytes)
   else
     TotalLabel.Caption := 'Total: ' + SizeText(TotalMegabytes);
@@ -222,11 +265,11 @@ end;
 procedure MakeModelsPage(After: Integer);
 var
   I, Y, Indent, SizeWidth: Integer;
-  Size: TNewStaticText;
 begin
   ModelsPage := CreateCustomPage(After, 'Models', 'These listen to your songs. They are other people''s work, each with its own licence.');
   Indent := ScaleX(22);
   SizeWidth := ScaleX(80);
+  SetArrayLength(SizeLabels, GetArrayLength(Downloads));
   Y := 0;
   for I := 0 to GetArrayLength(Downloads) - 1 do begin
     if Downloads[I].IsNvidia then
@@ -244,101 +287,10 @@ begin
       WithSections.OnClick := @ShowTotal;
     end else
       AddText(ModelsPage, Downloads[I].Name + ': ' + Downloads[I].Purpose, Indent, Y, ModelsPage.SurfaceWidth - Indent - SizeWidth, True);
-    Size := AddText(ModelsPage, SizeText(Downloads[I].Megabytes), ModelsPage.SurfaceWidth - SizeWidth, Y, SizeWidth, False);
-    Size.Alignment := taRightJustify;
+    SizeLabels[I] := AddText(ModelsPage, ' ', ModelsPage.SurfaceWidth - SizeWidth, Y, SizeWidth, False);
+    SizeLabels[I].Alignment := taRightJustify;
     AddText(ModelsPage, Downloads[I].Credit, Indent, Y + ScaleY(18), ModelsPage.SurfaceWidth - Indent, False);
     Y := Y + ScaleY(44);
   end;
   TotalLabel := AddText(ModelsPage, ' ', Indent, Y + ScaleY(4), ModelsPage.SurfaceWidth - Indent, True);
-end;
-
-// ---- download (pretend, in the preview)
-
-procedure StopClicked(Sender: TObject);
-begin
-  StopPressed := MsgBox('Stop the download? You can start it again from here.', mbConfirmation, MB_YESNO) = IDYES;
-end;
-
-procedure MakeDownloadPage;
-begin
-  DownloadPage := CreateOutputProgressPage('Downloading', 'You can keep using your PC while this runs.');
-  StopButton := TNewButton.Create(DownloadPage);
-  StopButton.Parent := DownloadPage.Surface;
-  StopButton.Caption := 'Stop';
-  StopButton.Width := ScaleX(90);
-  StopButton.Height := WizardForm.NextButton.Height;
-  StopButton.Top := DownloadPage.ProgressBar.Top + DownloadPage.ProgressBar.Height + ScaleY(16);
-  StopButton.OnClick := @StopClicked;
-end;
-
-function PretendDownload: Boolean;
-var
-  I, Step: Integer;
-  Before, Here, Total: Double;
-begin
-  StopPressed := False;
-  Before := 0;
-  Total := TotalMegabytes;
-  DownloadPage.SetProgress(0, 1000);
-  DownloadPage.Show;
-  try
-    for I := 0 to GetArrayLength(Downloads) - 1 do begin
-      if not Wanted(I) then
-        Continue;
-      for Step := 1 to 40 do begin
-        Here := Downloads[I].Megabytes * Step / 40;
-        DownloadPage.SetText(Downloads[I].Name + ': ' + SizeText(Here) + ' of ' + SizeText(Downloads[I].Megabytes),
-          'Total: ' + SizeText(Before + Here) + ' of ' + SizeText(Total));
-        DownloadPage.SetProgress(Round((Before + Here) / Total * 1000), 1000);
-        if StopPressed then
-          Break;
-        Sleep(50);
-      end;
-      if StopPressed then
-        Break;
-      Before := Before + Downloads[I].Megabytes;
-    end;
-  finally
-    DownloadPage.Hide;
-  end;
-  Result := not StopPressed;
-end;
-
-// ---- wizard events
-
-procedure InitializeWizard;
-begin
-  FillDownloads;
-  FolderPage := CreateInputDirPage(wpLicense, 'Folder', 'Where should Sinter go?',
-    'Setup puts Sinter and its models in this folder. Pick a drive with 8 GB free.', False, '');
-  FolderPage.Add('');
-  FolderPage.Values[0] := ExpandConstant('{localappdata}\Programs\Sinter');
-  MakeCardPage(FolderPage.ID);
-  MakeModelsPage(CardPage.ID);
-  MakeDownloadPage;
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if CurPageID = CardPage.ID then
-    CardChanged(nil)
-  else if CurPageID = ModelsPage.ID then
-    ShowTotal(nil);
-end;
-
-function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
-var
-  I: Integer;
-begin
-  Result := 'Folder:' + NewLine + Space + FolderPage.Values[0] + NewLine + NewLine + 'Download, ' + SizeText(TotalMegabytes) + ':' + NewLine;
-  for I := 0 to GetArrayLength(Downloads) - 1 do
-    if Wanted(I) then
-      Result := Result + Space + Downloads[I].Name + ': ' + SizeText(Downloads[I].Megabytes) + NewLine;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if CurPageID = wpReady then
-    Result := PretendDownload;
 end;

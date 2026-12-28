@@ -1,70 +1,93 @@
 // Looks for NVIDIA's files on this PC, so that only the missing ones are downloaded.
-// Sinter needs CUDA 13's cuBLAS and a cuDNN 9 made for CUDA 13.
+// Sinter needs CUDA 13's cuBLAS and a cuDNN 9 made for CUDA 13, no older than the ones it is
+// tested with (NVIDIA keeps newer ones of the same major version compatible).
+const
+  CudnnOldest = '9.28.1.4';
+  CublasOldest = '6.14.11.1380';  // the file version of cuBLAS 13.8
 
-function HasFileUnder(Folder, FileName: String; Depth: Integer): Boolean;
+var
+  CudnnFolder, CublasFolder: String;  // where they were found, or empty
+
+// The folder under Folder that has FileName, of at least version Oldest. Empty: none.
+function FolderWith(Folder, FileName, Oldest: String; Depth: Integer): String;
 var
   Item: TFindRec;
+  Found, Needed: Int64;
 begin
-  Result := FileExists(AddBackslash(Folder) + FileName);
-  if Result or (Depth = 0) or not FindFirst(AddBackslash(Folder) + '*', Item) then
+  Result := '';
+  if GetPackedVersion(AddBackslash(Folder) + FileName, Found) and StrToVersion(Oldest, Needed) and
+     (ComparePackedVersion(Found, Needed) >= 0) then begin
+    Result := Folder;
+    Exit;
+  end;
+  if (Depth = 0) or not FindFirst(AddBackslash(Folder) + '*', Item) then
     Exit;
   try
     repeat
-      if (Item.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Item.Name <> '.') and (Item.Name <> '..') then
-        Result := HasFileUnder(AddBackslash(Folder) + Item.Name, FileName, Depth - 1);
-    until Result or not FindNext(Item);
+      if (Item.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (Item.Name <> '.') and (Item.Name <> '..') and
+         (CompareText(Item.Name, 'arm64') <> 0) then  // the same files for another processor
+        Result := FolderWith(AddBackslash(Folder) + Item.Name, FileName, Oldest, Depth - 1);
+    until (Result <> '') or not FindNext(Item);
   finally
     FindClose(Item);
   end;
 end;
 
-// Any folder in Parent that matches Pattern and has FileName somewhere below Below.
-function HasFileIn(Parent, Pattern, Below, FileName: String): Boolean;
+// The same in any folder of Parent that matches Pattern, below its folder Below.
+function FolderIn(Parent, Pattern, Below, FileName, Oldest: String): String;
 var
   Item: TFindRec;
 begin
-  Result := False;
+  Result := '';
   if not FindFirst(AddBackslash(Parent) + Pattern, Item) then
     Exit;
   try
     repeat
       if Item.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
-        Result := HasFileUnder(AddBackslash(Parent) + AddBackslash(Item.Name) + Below, FileName, 2);
-    until Result or not FindNext(Item);
+        Result := FolderWith(RemoveBackslash(AddBackslash(Parent) + AddBackslash(Item.Name) + Below), FileName, Oldest, 2);
+    until (Result <> '') or not FindNext(Item);
   finally
     FindClose(Item);
   end;
 end;
 
-function CublasOnThisPc: Boolean;
-var
-  Toolkits: String;
+function FindCublas: String;
 begin
-  Toolkits := ExpandConstant('{param:cuda|{commonpf64}\NVIDIA GPU Computing Toolkit\CUDA}');
-  Result := HasFileIn(Toolkits, 'v13.*', 'bin', 'cublas64_13.dll') and HasFileIn(Toolkits, 'v13.*', 'bin', 'cublasLt64_13.dll');
+  Result := FolderIn(ExpandConstant('{param:cuda|{commonpf64}\NVIDIA GPU Computing Toolkit\CUDA}'), 'v13.*', 'bin', 'cublas64_13.dll', CublasOldest);
+  if not FileExists(AddBackslash(Result) + 'cublasLt64_13.dll') then
+    Result := '';
 end;
 
 // NVIDIA's cuDNN installer makes CUDNN\v9.x\bin\<CUDA version>.
-function CudnnOnThisPc: Boolean;
+function FindCudnn: String;
 var
   Root: String;
   Item: TFindRec;
 begin
-  Result := False;
+  Result := '';
   Root := AddBackslash(ExpandConstant('{param:cudnn|{commonpf64}\NVIDIA\CUDNN}'));
   if not FindFirst(Root + 'v9.*', Item) then
     Exit;
   try
     repeat
-      Result := HasFileIn(Root + AddBackslash(Item.Name) + 'bin', '13*', '', 'cudnn64_9.dll');
-    until Result or not FindNext(Item);
+      Result := FolderIn(Root + AddBackslash(Item.Name) + 'bin', '13*', '', 'cudnn64_9.dll', CudnnOldest);
+    until (Result <> '') or not FindNext(Item);
   finally
     FindClose(Item);
   end;
 end;
 
+// An earlier setup may have put them beside Sinter already.
 procedure LookForNvidiaFiles;
 begin
-  Downloads[CudnnFiles].OnThisPc := CudnnOnThisPc;
-  Downloads[CublasFiles].OnThisPc := CublasOnThisPc;
+  CudnnFolder := FolderWith(WizardDirValue, 'cudnn64_9.dll', CudnnOldest, 0);
+  if CudnnFolder = '' then
+    CudnnFolder := FindCudnn;
+  CublasFolder := FolderWith(WizardDirValue, 'cublas64_13.dll', CublasOldest, 0);
+  if not FileExists(AddBackslash(CublasFolder) + 'cublasLt64_13.dll') then
+    CublasFolder := '';
+  if CublasFolder = '' then
+    CublasFolder := FindCublas;
+  Downloads[CudnnFiles].OnThisPc := CudnnFolder <> '';
+  Downloads[CublasFiles].OnThisPc := CublasFolder <> '';
 end;

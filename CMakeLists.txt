@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
 
-project(sinter VERSION 0.0.1 LANGUAGES C CXX)
+project(sinter VERSION 0.1.0 LANGUAGES C CXX)
 
 # First target: Windows, 64-bit MSVC. Fail early in the wrong shell or with the wrong compiler.
 if(NOT MSVC)
@@ -36,6 +36,8 @@ add_subdirectory(src/ui)       # sinter_ui:     ImGui panels: the library map
 add_subdirectory(src/convert) # sinter_convert: original Demucs files -> ONNX, for the setup wizard
 add_subdirectory(src/tools)    # sinter_split:  command-line developer tools
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)
+
+include(Package)               # what the setup wizard installs
 
 enable_testing()
 add_subdirectory(tests)

@@ -226,7 +226,8 @@ No model weights are in the repository; `tools/export` makes them from each proj
 ```
 CMakeLists.txt
 CMakePresets.json
-cmake/        Dependencies.cmake (FetchContent, sinter_juce), OnnxRuntime.cmake (ORT + CUDA DLLs), SinterTarget.cmake
+cmake/        Dependencies.cmake (FetchContent, sinter_juce), OnnxRuntime.cmake (ORT + CUDA DLLs), SinterTarget.cmake,
+              Package.cmake (the files the setup wizard installs)
 src/          each folder is its own small library (sinter_<name>) with a README
   app/        main, SDL3 window, main loop
   audio/      device (JUCE), callback, render-ahead worker, mixer, limiter
@@ -240,13 +241,25 @@ src/          each folder is its own small library (sinter_<name>) with a README
   session/    the mix being made and the open project, without UI
   ui/         the pages of the app, ImGui panels, map
   common/     lock-free queues, audio clock, logging
-tools/        Python: model export, parity tests, accuracy test; build.ps1 (dev shell + build, logged)
+tools/        Python: model export, parity tests, accuracy test; build.ps1 (dev shell + build, logged),
+              build_installer.ps1
 models/       exported .onnx files (not committed; made by tools/export)
 installer/    the Windows setup wizard (Inno Setup)
 tests/        C++ unit tests + golden-output tests
 ```
 
 Third-party code (JUCE, SDL3, ImGui, doctest, Signalsmith Stretch, SQLite) comes in through CMake FetchContent at pinned tags, so there is no `third_party/` folder. JUCE modules are compiled once, in the `sinter_juce` static library, and linked privately by the modules that use them. ONNX Runtime 1.32 (Microsoft's NuGet package) and cuDNN 9 for CUDA 13 (NVIDIA's wheel) are pinned, hash-checked downloads; cuBLAS comes from the installed CUDA 13 Toolkit. Their DLLs are copied next to the programs. Executables build to `build/<preset>/bin/`.
+
+**Setup wizard**
+
+`tools/build_installer.ps1` builds the release app, collects what it needs with `cmake --install --component app` (`cmake/Package.cmake`) and packs that with Inno Setup (`installer/`). An installed Sinter reads `models\` and `fonts\` beside `sinter.exe`; a development build has none there and reads the source tree (`common/app_files.h`).
+
+- Inside the setup: the app, the Demucs converter and its recipes, ONNX Runtime, the Visual C++ runtime, fonts, the models' settings files and all licences.
+- Downloaded after the app is installed, each file checked against its SHA-256: the models that Sinter converted itself, Demucs' original files (converted on the PC, because the licence of its weights is not clear) and drone from its maker. A finished file is moved into place at once, so running the setup again after a stop gets only the rest.
+- NVIDIA's cuDNN and cuBLAS are never in the setup: their terms do not allow an open-source licence to cover them. The wizard copies them from an NVIDIA install on the PC, if it is not older than the versions Sinter is tested with, or downloads them from NVIDIA once its terms are accepted.
+- The NVIDIA card has to be Turing or newer with driver 580 or newer (CUDA 13); otherwise the wizard says so. Without NVIDIA's files Sinter uses the processor.
+- `installer/model_card.md` is the page for the place where the converted models are hosted: who made each one, its licence and what was changed.
+- Uninstalling removes only what was installed or downloaded, by name; the library, projects and recordings stay.
 
 **Engine rules (non-negotiable)**
 

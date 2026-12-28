@@ -4,7 +4,7 @@ Sinter is a desktop app for making mashups from your own music. Import a song an
 
 ![The Jam page: songs as rows, stems as columns](docs/images/jam.png)
 
-[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter/). The app itself has no installer: you build it from source, on Windows with an NVIDIA GPU.
+[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter/). To use the app, [install it](#install) on Windows.
 
 ## What it does
 
@@ -17,7 +17,16 @@ Sinter is a desktop app for making mashups from your own music. Import a song an
 - **21 effects** to hold or latch, such as stutter, tape stop, echo and filter sweeps.
 - **Records and exports** to WAV or FLAC.
 
-## What you need
+## Install
+
+Download `SinterSetup.exe` from [Releases](https://github.com/aniyow07/Sinter/releases) and run it. It installs Sinter for you alone, without administrator rights, and downloads the models: up to about 4.5 GB.
+
+- Windows, 64-bit. An NVIDIA RTX card with driver 580 or newer is strongly recommended: without one, splitting a single song can take about an hour.
+- The setup is new and not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+
+The rest of this page is for building Sinter yourself.
+
+## What you need to build it
 
 - Windows, 64-bit, with an NVIDIA RTX GPU. It is developed on a card with 8 GB of memory. Without a usable GPU it falls back to the CPU, which is much slower.
 - [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload, including CMake 4.0 or newer and Ninja
@@ -89,9 +98,9 @@ Sinter is C++20 with JUCE (audio), SDL3 and Dear ImGui (window and controls), ON
 | --- | --- |
 | `src/` | The app, one small library per folder, each with its own README |
 | `tests/` | C++ tests: `build\release\bin\sinter_tests.exe` |
-| `tools/` | Python tools that convert the models and check them against the originals |
+| `tools/` | Build scripts, and Python tools that convert the models and check them against the originals |
 | `site/` | The showcase website with the browser demo |
-| `installer/` | The Windows setup wizard, a preview for now |
+| `installer/` | The Windows setup wizard (Inno Setup), built with `tools/build_installer.ps1`. It installs the app and downloads the models |
 | `docs/` | [The design](docs/DESIGN.md): how it works and why |
 
 ## Licence
