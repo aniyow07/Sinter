@@ -61,5 +61,5 @@ Accuracy test (songs in `data/songs/`, answer key `data/answers.toml`, see `tool
 - The parity reference runs on the CPU: GPU rounding alone moves htdemucs stems by -25 to -45 dB in PyTorch. Compare GPU results with a looser tolerance.
 - The Python tools use `onnxruntime-gpu` 1.23.2 (CUDA 12, cuDNN from PyTorch) through `--with`; the app uses ONNX Runtime 1.32 with CUDA 13.
 - RoFormer uses fused attention (`com.microsoft.MultiHeadAttention`) and must run with `SessionOptions.enable_mem_pattern = false`, or its GPU memory balloons from the second chunk.
-- SongFormer's 7 networks must share one GPU memory pool (`session.use_env_allocators`), or they fill an 8 GB card and spill to RAM.
+- SongFormer's 7 networks must share one GPU memory pool (`session.use_env_allocators`), or they fill an 8 GB card and spill to RAM. Make the pool only after a model has opened on the GPU: without working CUDA, making it aborts the program.
 - `tools/export/log_run.sh "<tag> <description>" <command...>` also logs a long run to `data/logs/run.log`. Do not edit it while a run uses it.

@@ -19,11 +19,15 @@ std::unique_ptr<separation::OnnxModel> openModel(const std::filesystem::path& pa
 
 SectionModel::SectionModel(const std::filesystem::path& modelsDir, separation::DevicePreference device)
 {
+    // Without a working GPU, making the pool would end the program, so a small model tries it first.
+    if (device == separation::DevicePreference::Auto &&
+        openModel(modelsDir / "songformer_muq_mel.onnx", device, nullptr)->device() != separation::Device::Gpu)
+        device = separation::DevicePreference::CpuOnly;
     if (device == separation::DevicePreference::Auto) {
         try {
             pool_ = std::make_unique<separation::SharedGpuPool>();
         } catch (const std::exception&) {
-            // No CUDA: the models open on the CPU, where the pool does not matter.
+            // The models then share nothing, which only costs memory.
         }
     }
     const auto* pool = pool_.get();

@@ -38,7 +38,9 @@ struct TensorView {
 // this object and every model opened with it are gone. One pool at a time per process.
 class SharedGpuPool {
 public:
-    SharedGpuPool();  // throws std::runtime_error if the GPU pool cannot be made (no CUDA)
+    // Only once a model has opened on the GPU: where CUDA cannot start, ONNX Runtime 1.32 ends the
+    // whole program here instead of reporting it. Throws std::runtime_error if it fails otherwise.
+    SharedGpuPool();
     ~SharedGpuPool();
     SharedGpuPool(const SharedGpuPool&) = delete;
     SharedGpuPool& operator=(const SharedGpuPool&) = delete;
