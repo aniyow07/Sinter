@@ -773,3 +773,101 @@ TEST_CASE("mixer: echo out: a part swapped on the bar line rings out over a bar,
         CHECK(status.underruns == 0);
     }
 }
+
+namespace {
+
+double rmsOf(const std::vector<float>& x, size_t from, size_t to)
+{
+    double sum = 0.0;
+    for (size_t i = from; i < to; ++i) sum += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(sum / static_cast<double>(to - from));
+}
+
+float biggestJump(const std::vector<float>& x)
+{
+    float jump = 0.0f;
+    for (size_t i = 1; i < x.size(); ++i) jump = std::max(jump, std::abs(x[i] - x[i - 1]));
+    return jump;
+}
+
+}  // namespace
+
+TEST_CASE("mixer: a blended slot crossfades over a beat that ends on the bar line, at an even loudness")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setBlend(0, 1.0);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 12.0));
+    mixer.start(std::move(setup));
+    constexpr size_t kAskAt = 488 * kBlock;  // master beat 1.2: lands on beat 4
+    double pendingBeat = 0.0;
+    const auto left = play(mixer, 5.0, [&](size_t frames) {
+        if (frames == kAskAt) CHECK(mixer.swap(0, part(sine(150.0, 0.25, 12.0))));
+        if (frames == kAskAt + 20 * kBlock) pendingBeat = mixer.pendingSwapBeat(0);
+    });
+    mixer.stop();
+    CHECK(pendingBeat == 4.0);
+
+    constexpr size_t kBar = 8 * 24000 + 104, kBeat = 24000, kWindow = 4800;  // 100 ms: whole cycles of both and of their difference
+    const double steady = 0.25 / std::sqrt(2.0);
+    CHECK(rmsOf(left, kBar - 2 * kBeat, kBar - kBeat) == doctest::Approx(steady).epsilon(0.02));  // the old part alone
+    CHECK(rmsOf(left, kBar, kBar + kBeat) == doctest::Approx(steady).epsilon(0.02));              // the new part alone
+    for (size_t at = kBar - kBeat; at + kWindow <= kBar; at += kWindow) {  // through the blend: no dip, no bump
+        CAPTURE(at);
+        CHECK(rmsOf(left, at, at + kWindow) == doctest::Approx(steady).epsilon(0.06));
+    }
+    // Halfway, both are heard: the sum of two sines at 1/sqrt(2) each peaks above either alone.
+    float peak = 0.0f;
+    for (size_t i = kBar - kBeat / 2 - kWindow; i < kBar - kBeat / 2 + kWindow; ++i) peak = std::max(peak, std::abs(left[i]));
+    CHECK(peak > 0.3f);
+    CHECK(biggestJump(left) < 0.01f);
+}
+
+TEST_CASE("mixer: a blended swap asked for just before the bar still lands on it, with a shorter blend")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setBlend(0, 1.0);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 12.0));
+    mixer.start(std::move(setup));
+    constexpr size_t kAskAt = 690 * kBlock;  // master beat 3.36, about 0.4 beat before the worker reaches the bar
+    double pendingBeat = 0.0;
+    const auto left = play(mixer, 5.0, [&](size_t frames) {
+        if (frames == kAskAt) CHECK(mixer.swap(0, part(sine(100.0, 0.5, 12.0))));
+        if (frames == kAskAt + 4 * kBlock) pendingBeat = mixer.pendingSwapBeat(0);
+    });
+    mixer.stop();
+    CHECK(pendingBeat == 4.0);  // not a bar later
+    constexpr size_t kBar = 8 * 24000 + 104;
+    CHECK(rmsOf(left, kBar, kBar + 24000) == doctest::Approx(0.5 / std::sqrt(2.0)).epsilon(0.02));
+    CHECK(biggestJump(left) < 0.01f);
+}
+
+TEST_CASE("mixer: a swap asked for during a blend waits for it to end, without a click")
+{
+    Mixer mixer;
+    mixer.prepare(kRate, kBlock);
+    mixer.setClicks(false);
+    mixer.setBlend(0, 2.0);
+    Mixer::Setup setup;
+    setup.slots[0] = part(sine(100.0, 0.25, 12.0));
+    mixer.start(std::move(setup));
+    constexpr size_t kFirst = 488 * kBlock;   // beat 1.2: blends over beats 2 to 4
+    constexpr size_t kSecond = 656 * kBlock;  // beat 3.0: in the middle of that blend
+    double second = 0.0;
+    const auto left = play(mixer, 7.0, [&](size_t frames) {
+        if (frames == kFirst) CHECK(mixer.swap(0, part(sine(150.0, 0.25, 12.0))));
+        if (frames == kSecond) CHECK(mixer.swap(0, part(sine(100.0, 0.5, 12.0))));
+        if (frames == kSecond + 120 * kBlock) second = mixer.pendingSwapBeat(0);
+    });
+    mixer.stop();
+    CHECK(second == 8.0);  // the bar line after the first blend
+    constexpr size_t kBar = 8 * 24000 + 104;
+    CHECK(rmsOf(left, kBar, kBar + 24000) == doctest::Approx(0.25 / std::sqrt(2.0)).epsilon(0.02));  // the first one played out
+    CHECK(rmsOf(left, kBar + 4 * 24000, kBar + 5 * 24000) == doctest::Approx(0.5 / std::sqrt(2.0)).epsilon(0.02));
+    CHECK(biggestJump(left) < 0.015f);
+}

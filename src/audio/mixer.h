@@ -18,7 +18,9 @@
 //
 // Swaps: swap() hands a new part for a slot to the worker, which switches it at the next bar
 // line with a 10 ms crossfade that ends exactly on the bar (sample-accurate; the audio thread
-// is not involved). remove() empties a slot at once instead: its part fades out over 10 ms from
+// is not involved). A slot can blend instead (setBlend: vocals): an equal-power crossfade of some
+// beats that still ends on the bar, so the new part's pickup comes in under the old one's end.
+// remove() empties a slot at once instead: its part fades out over 10 ms from
 // the next frame the worker renders (heard about 0.1 s later) and is freed by the worker.
 //
 // Sections: a part can play one section of its song over and over (PartSource::loop). Each
@@ -112,6 +114,10 @@ public:
     // Echo out: when this slot's part is swapped or removed on a bar line, its last half beat
     // echoes away over a bar (dsp::EchoOut) while the new part comes in clean.
     void setEchoOut(int slot, bool on) noexcept;
+    // Blend: this slot's swaps and section changes crossfade over this many beats (equal power),
+    // ending on the bar line they land on; 0: the quick 10 ms crossfade. Shortened to the time
+    // left when asked for less than that before the bar, so a swap never waits an extra bar.
+    void setBlend(int slot, double beats) noexcept;
     void setClicks(bool on) noexcept;
     void setMasterGain(float gain) noexcept;
     // Hold-to-play effects on the whole mix (before the limiter), from the next audio block: the
@@ -215,6 +221,8 @@ private:
         double offset = 0.0;                  // the incoming part's part beat - master beat
         std::optional<PartSource::SectionLoop> loop;  // what the slot loops afterwards
         double fadeStart = 0.0;  // master beats; the fade ends on the bar line
+        double fadeBeats = 0.0;  // how long it takes
+        bool blend = false;      // equal power (two different sounds), not a straight line
     };
 
     void begin(Setup setup);  // start(), without the worker
@@ -227,7 +235,9 @@ private:
     void scheduleSection(int slot, double fadeBeats);
     double wholeLength(const PartRenderer& part) const;  // beats, whole bars
     double wholeOffset(const PartRenderer* part, double masterBeat) const;
-    void renderSlot(int slot, double fadeBeats);
+    void renderSlot(int slot);
+    // The fade of a change of `slot` landing on `bar` (the quick one, or its blend in the time left).
+    void setFade(PendingSwap& pending, int slot, double bar, double fadeBeats) const noexcept;
     float trimTarget(const PartRenderer* part) const noexcept;
 
     std::array<std::unique_ptr<AudioRing>, kRings> rings_;
@@ -268,6 +278,7 @@ private:
     std::atomic<bool> ducking_{false};
     std::array<std::atomic<bool>, kSlots> drums_{};
     std::array<std::atomic<bool>, kSlots> echoOut_{};  // main -> worker
+    std::array<std::atomic<double>, kSlots> blendBeats_{};  // main -> worker
     std::array<dsp::EchoOut, kSlots> echoes_;           // worker only (prepared by begin())
     std::array<int, kSlots> echoFrom_{};                // worker only: where this block's repeats start
     std::atomic<float> masterGain_{1.0f};

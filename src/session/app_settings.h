@@ -25,6 +25,7 @@ struct AppSettings {
     std::optional<std::vector<std::string>> effectToggles;  // effect ids that toggle; none: the usual ones
     bool effectsApart = false;      // the effect keys in a window of their own
     bool scenesAfterVocal = false;  // scenes come in after the vocal, not on the next bar
+    double vocalBlendBeats = 1.0;   // a vocal changed for another blends over this many beats; 0: a quick cut
     int effectsX = 0, effectsY = 0;  // that window, as it was left; width 0: the usual size
     int effectsWidth = 0, effectsHeight = 0;
     bool operator==(const AppSettings&) const = default;
@@ -35,6 +36,7 @@ inline constexpr float kLargestText = 1.4f;
 inline constexpr int kSmallestWindow = 320;
 inline constexpr float kShortestDelayMs = -100.0f;
 inline constexpr float kLongestDelayMs = 300.0f;
+inline constexpr double kLongestBlendBeats = 8.0;
 
 std::string toJson(const AppSettings& settings);
 AppSettings settingsFromJson(std::string_view text);  // anything missing or odd: the default

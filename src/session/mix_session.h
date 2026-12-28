@@ -16,6 +16,7 @@
 #include "session/section_memory.h"
 #include "session/undo_history.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <future>
@@ -136,6 +137,10 @@ public:
     // the playing vocal's last word before a bar line, or its loop end.
     bool scenesAfterVocal() const { return afterVocal_; }
     void setScenesAfterVocal(bool on) { afterVocal_ = on; }
+    // A vocal changed for another (a pad, a scene, a section) blends over this many beats,
+    // ending on the bar it lands on (Mixer::setBlend); 0: the quick cut. Other parts always cut.
+    double vocalBlend() const { return vocalBlend_; }
+    void setVocalBlend(double beats) { vocalBlend_ = std::max(0.0, beats); }
     // For goToScene's `notBefore` on a click, from what plays now: after the vocal (the slot
     // `chosen` if it is one of the vocals playing, else the loudest), or 0 (the next bar).
     double sceneLandingBeat(int chosen = -1) const;
@@ -277,6 +282,7 @@ private:
     int phraseBars_ = 4;
     bool ducking_ = false;
     bool afterVocal_ = false;  // scenes come in after the vocal
+    double vocalBlend_ = 1.0;  // beats
     std::uint32_t kills_ = 0;
     float djFilter_ = 0.0f;
     bool guitarAndPiano_ = false;

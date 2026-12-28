@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -179,6 +180,19 @@ void Mixer::setEchoOut(int slot, bool on) noexcept
     if (slot >= 0 && slot < kSlots) echoOut_[static_cast<size_t>(slot)].store(on);
 }
 
+void Mixer::setBlend(int slot, double beats) noexcept
+{
+    if (slot >= 0 && slot < kSlots) blendBeats_[static_cast<size_t>(slot)].store(std::clamp(beats, 0.0, 16.0), std::memory_order_relaxed);
+}
+
+void Mixer::setFade(PendingSwap& pending, int slot, double bar, double fadeBeats) const noexcept
+{
+    const double blend = std::min(blendBeats_[static_cast<size_t>(slot)].load(std::memory_order_relaxed), bar - workerBeat_);
+    pending.blend = blend > fadeBeats;
+    pending.fadeBeats = pending.blend ? blend : fadeBeats;
+    pending.fadeStart = bar - pending.fadeBeats;
+}
+
 void Mixer::setThin(int slot, bool thin) noexcept
 {
     if (slot >= 0 && slot < kSlots) thin_[static_cast<size_t>(slot)].store(thin);
@@ -353,7 +367,7 @@ void Mixer::renderAhead()
     acceptChanges(fadeBeats);
     for (int s = 0; s < kSlots; ++s) {
         scheduleSection(s, fadeBeats);
-        renderSlot(s, fadeBeats);
+        renderSlot(s);
         const auto i = static_cast<size_t>(s);
         if (auto& echo = echoes_[i]; echo.ringing()) {
             const int from = echoFrom_[i];
@@ -391,11 +405,15 @@ void Mixer::acceptChanges(double fadeBeats)
     const double landAt = hold ? 0.0 : landAt_.load(std::memory_order_relaxed);
     collectChanges();
     int waiting = 0;
-    for (auto& change : changes_) {
+    for (size_t i = 0; i < changes_.size(); ++i) {
+        auto& change = changes_[i];
         if (hold) {
             waiting += change.swap || change.section ? 1 : 0;
             continue;
         }
+        // A crossfade under way is never cut short (that would click): a new part for the slot
+        // waits for it to end, then lands on the bar line after.
+        if (change.swap && pending_[i].active && pending_[i].started) continue;
         if (change.swap) acceptSwap(std::move(*change.swap), fadeBeats, landAt);
         if (change.section) acceptSection(*change.section, landAt);
         change = {};
@@ -428,7 +446,12 @@ void Mixer::acceptSwap(SwapRequest request, double fadeBeats, double landAt)
     pending.spare = std::move(request.spare);
     pending.loop = loop;
     pending.offset = loop ? loop->start - bar : wholeOffset(pending.part.get(), bar);  // a section starts on the bar line
-    pending.fadeStart = bar - fadeBeats;
+    if (now) {  // a removal: out at once
+        pending.fadeBeats = fadeBeats;
+        pending.fadeStart = bar - fadeBeats;
+    } else {
+        setFade(pending, request.slot, bar, fadeBeats);
+    }
     wanted_[i] = {};  // the new part comes with its own section
     swapBeats_[i].store(now ? std::nan("") : bar);
 }
@@ -477,7 +500,7 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
                 pending.part = std::move(spares_[i]);
                 pending.loop = wanted.loop;
                 pending.offset = wanted.loop ? wanted.loop->start - at : wholeOffset(pending.part.get(), at);
-                pending.fadeStart = at - fadeBeats;
+                setFade(pending, slot, at, fadeBeats);
                 sectionBeats_[i].store(at);
             } else {
                 pending = {};
@@ -496,6 +519,8 @@ void Mixer::scheduleSection(int slot, double fadeBeats)
             pending.part = std::move(spares_[i]);
             pending.loop = loops_[i];
             pending.offset = first - wrap;
+            pending.fadeBeats = fadeBeats;  // the same sound going on: the quick one
+            pending.blend = false;
             pending.fadeStart = wrap - fadeBeats;
         }
     }
@@ -518,7 +543,7 @@ double Mixer::wholeOffset(const PartRenderer* part, double masterBeat) const
 }
 
 // One block of a slot into workLeft_/workRight_, crossfading to a pending swap.
-void Mixer::renderSlot(int slot, double fadeBeats)
+void Mixer::renderSlot(int slot)
 {
     const auto i = static_cast<size_t>(slot);
     const double beatsPerFrame = beatsPerFrame_.load(std::memory_order_relaxed);
@@ -556,7 +581,7 @@ void Mixer::renderSlot(int slot, double fadeBeats)
     const double blockEnd = workerBeat_ + kBlock * beatsPerFrame;
     // Echo out: hears the part until the bar line its swap ends on, and rings out from there.
     int cutAt = static_cast<int>(kBlock);
-    const double cutBeat = pending.fadeStart + fadeBeats;
+    const double cutBeat = pending.fadeStart + pending.fadeBeats;
     const bool cut = pending.active && pending.kind == PendingSwap::Kind::Swap && echoOut_[i].load(std::memory_order_relaxed) &&
                      cutBeat >= workerBeat_ && cutBeat < blockEnd;
     if (cut) cutAt = std::clamp(static_cast<int>(std::ceil((cutBeat - workerBeat_) / beatsPerFrame)), 0, static_cast<int>(kBlock));
@@ -574,11 +599,15 @@ void Mixer::renderSlot(int slot, double fadeBeats)
     const float incomingTrim = trimTarget(pending.part.get());  // fades in anyway: no ramp
     for (size_t f = 0; f < kBlock; ++f) {
         const double beat = workerBeat_ + static_cast<double>(f) * beatsPerFrame;
-        const auto w = static_cast<float>(std::clamp((beat - pending.fadeStart) / fadeBeats, 0.0, 1.0));
-        workLeft_[f] = workLeft_[f] * (1.0f - w) + swapLeft_[f] * incomingTrim * w;
-        workRight_[f] = workRight_[f] * (1.0f - w) + swapRight_[f] * incomingTrim * w;
+        const double x = std::clamp((beat - pending.fadeStart) / pending.fadeBeats, 0.0, 1.0);
+        // A blend keeps the loudness even across two different sounds (cos^2 + sin^2 = 1); the
+        // quick fade is a straight line, right for the same sound going on (a loop).
+        const auto in = static_cast<float>(pending.blend ? std::sin(0.5 * std::numbers::pi * x) : x);
+        const auto out = static_cast<float>(pending.blend ? std::cos(0.5 * std::numbers::pi * x) : 1.0 - x);
+        workLeft_[f] = workLeft_[f] * out + swapLeft_[f] * incomingTrim * in;
+        workRight_[f] = workRight_[f] * out + swapRight_[f] * incomingTrim * in;
     }
-    if (blockEnd >= pending.fadeStart + fadeBeats) {  // done: the new part takes over
+    if (blockEnd >= pending.fadeStart + pending.fadeBeats) {  // done: the new part takes over
         if (pending.kind == PendingSwap::Kind::Swap) {
             parts_[i] = std::move(pending.part);  // the old part and its spare are freed here
             spares_[i] = std::move(pending.spare);

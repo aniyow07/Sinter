@@ -30,6 +30,7 @@ std::string toJson(const AppSettings& s)
     }
     o->setProperty("effectsApart", s.effectsApart);
     o->setProperty("scenesAfterVocal", s.scenesAfterVocal);
+    o->setProperty("vocalBlendBeats", s.vocalBlendBeats);
     o->setProperty("effectsX", s.effectsX);
     o->setProperty("effectsY", s.effectsY);
     o->setProperty("effectsWidth", s.effectsWidth);
@@ -78,6 +79,10 @@ AppSettings settingsFromJson(std::string_view text)
     }
     if (const juce::var v = root["effectsApart"]; v.isBool()) s.effectsApart = static_cast<bool>(v);
     if (const juce::var v = root["scenesAfterVocal"]; v.isBool()) s.scenesAfterVocal = static_cast<bool>(v);
+    if (const juce::var v = root["vocalBlendBeats"]; v.isDouble() || v.isInt()) {
+        const auto beats = static_cast<double>(v);
+        if (std::isfinite(beats)) s.vocalBlendBeats = std::clamp(beats, 0.0, kLongestBlendBeats);
+    }
     const juce::var ex = root["effectsX"], ey = root["effectsY"], ew = root["effectsWidth"], eh = root["effectsHeight"];
     if (ex.isInt() && ey.isInt() && ew.isInt() && eh.isInt() && static_cast<int>(ew) >= kSmallestWindow && static_cast<int>(eh) >= kSmallestWindow / 2) {
         s.effectsX = static_cast<int>(ex);

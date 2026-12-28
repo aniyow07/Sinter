@@ -25,6 +25,7 @@ TEST_CASE("settings: saved and loaded again")
     s.effectToggles = std::vector<std::string>{"wah", "freeze"};
     s.effectsApart = true;
     s.scenesAfterVocal = true;
+    s.vocalBlendBeats = 2.0;
     s.effectsX = -1500;  // on a screen left of the main one
     s.effectsY = 40;
     s.effectsWidth = 520;
@@ -48,4 +49,6 @@ TEST_CASE("settings: a damaged file gives the defaults, odd values are put right
     CHECK(settingsFromJson("{\"textSize\":-1}").textSize == kSmallestText);
     CHECK(settingsFromJson("{\"windowWidth\":5,\"windowHeight\":900}").windowWidth == 0);
     CHECK(settingsFromJson("{\"soundDelayMs\":9000}").soundDelayMs == kLongestDelayMs);
+    CHECK(settingsFromJson("{\"vocalBlendBeats\":99}").vocalBlendBeats == kLongestBlendBeats);
+    CHECK(settingsFromJson("{\"vocalBlendBeats\":-1}").vocalBlendBeats == 0.0);
 }

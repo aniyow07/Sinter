@@ -547,8 +547,9 @@ void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
     if (hw.key("change", key, label, 18.0f, style.how != Change::Cut || style.bars > 1 ? Hardware::Key::Main : Hardware::Key::Plain)) hw.openList("change list");
     hw.tip("How a pad comes in while playing: cut, fade or filter sweep, and how many bars");
     constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 344.0f;
-    constexpr int kLines = 5;
-    const Box list{key.x, kBottomY - kLines * kLine - 2.0f * kEdge - 6.0f, kWide, kLines * kLine + 2.0f * kEdge};
+    const int blendAt = style.how == Change::Cut ? 5 : 4;  // under the echo choice, which only Cut has
+    const int lines = blendAt + 2;
+    const Box list{key.x, kBottomY - static_cast<float>(lines) * kLine - 2.0f * kEdge - 6.0f, kWide, static_cast<float>(lines) * kLine + 2.0f * kEdge};
     if (!hw.beginList("change list", list)) return;
     const Rgb ink = hw.theme().padText;
     const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
@@ -573,6 +574,18 @@ void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
         if (row(4, 1, 0, style.echoVocals ? "A vocal cut off echoes out" : "A vocal cut off stops dry", style.echoVocals))
             style.echoVocals = !style.echoVocals;
         hw.tip("On: when one vocal takes another's place, the old one's last word echoes away");
+    }
+    // A vocal changed for another (a pad, a scene) blends in over some beats, ending on the bar.
+    struct Blend {
+        const char* name;
+        double beats;
+    };
+    static constexpr std::array<Blend, 4> kBlends{{{"Cut", 0.0}, {"1 beat", 1.0}, {"2 beats", 2.0}, {"1 bar", 4.0}}};
+    hw.text({list.x + kEdge, line(blendAt), kWide, kLine - 8.0f}, "A new vocal blends in over", TextKind::Plain, 18.0f, ink);
+    for (int i = 0; i < static_cast<int>(kBlends.size()); ++i) {
+        const auto& blend = kBlends[static_cast<size_t>(i)];
+        if (row(blendAt + 1, static_cast<int>(kBlends.size()), i, blend.name, mix.vocalBlend() == blend.beats)) mix.setVocalBlend(blend.beats);
+        hw.tip("The old vocal fades out while the new one fades in, ending on the bar line it lands on");
     }
     mix.setChangeStyle(style);
     hw.endList();
