@@ -290,6 +290,18 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
         }
         draw_->AddCircle(at(x, y), 6.2f * scale_, c, 0, 3.6f * scale_);
         break;
+    case Icon::Locked:
+    case Icon::Unlocked: {  // a padlock; open, its bow stands up and to the side
+        const bool open = icon == Icon::Unlocked;
+        const float left = open ? x - 1.0f : x - 3.8f, top = open ? y - 5.0f : y - 3.5f, bow = 3.8f, pi = std::numbers::pi_v<float>;
+        draw_->AddRectFilled(at(x - 6.5f, y - 0.5f), at(x + 6.5f, y + 8.5f), c, 1.5f * scale_);
+        draw_->PathClear();
+        draw_->PathLineTo(at(left, y));
+        draw_->PathArcTo(at(left + bow, top), bow * scale_, pi, 2.0f * pi);
+        draw_->PathLineTo(at(left + 2.0f * bow, open ? top + 2.0f : y));
+        draw_->PathStroke(c, 0, 2.2f * scale_);
+        break;
+    }
     case Icon::Undo:
     case Icon::Redo: {  // an arrow that curves back
         const float side = icon == Icon::Undo ? -1.0f : 1.0f;

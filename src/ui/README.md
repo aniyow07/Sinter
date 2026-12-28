@@ -12,7 +12,7 @@ ImGui panels (see `docs/DESIGN.md`, Features 3). UI thread only; reads the libra
 | `nav_bar.h/.cpp` | `NavBar`: the bottom row on every page: the pages, undo, how a pad comes in, record, play; and their shortcuts. |
 | `now_playing.h/.cpp` | What the mix plays: its tempo, key and beat, at the top of every page. |
 | `start_screen.h/.cpp` | `StartScreen`: continue, new, open, rename, delete a project. |
-| `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems), volumes, sections. |
+| `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems, each with a lock), Shuffle, volumes, sections. |
 | `scene_keys.h/.cpp` | The scene row of the jam screen: go to, save and empty scenes; play them in order by themselves. |
 | `effect_keys.h/.cpp` | The hold effects as keys, on the jam and mix screens. |
 | `help_screen.h/.cpp` | `HelpScreen`: the keys and mouse moves. |

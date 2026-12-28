@@ -107,6 +107,27 @@ void MixSession::keepInProject(const project::SongRef& song)
 void MixSession::addSong(const library::SongEntry& song)
 {
     keepInProject({song.hash, song.title});
+    guests_.erase(song.hash);
+}
+
+void MixSession::addGuest(const library::SongEntry& song)
+{
+    if (song.hash.empty() || inProject(song.hash)) return;
+    keepInProject({song.hash, song.title});
+    guests_.insert(song.hash);
+}
+
+void MixSession::dropIdleGuests()
+{
+    resolve();  // the slots name the songs they play now
+    const auto needed = [&](const std::string& hash) {
+        const auto has = [&](const project::Slot& s) { return s.song.hash == hash; };
+        const auto* keyFrom = song(keyTicket_);
+        return masterWanted_.hash == hash || (keyFrom && keyFrom->hash == hash) ||
+               std::any_of(slots_.begin(), slots_.end(), [&](const Slot& s) { return s.used && has(s.wanted); }) ||
+               std::any_of(scenes_.begin(), scenes_.end(), [&](const auto& scene) { return std::any_of(scene.slots.begin(), scene.slots.end(), has); });
+    };
+    std::erase_if(projectSongs_, [&](const auto& s) { return guests_.contains(s.hash) && !needed(s.hash); });
 }
 
 bool MixSession::dropSong(const std::string& hash)
@@ -132,6 +153,7 @@ void MixSession::moveSong(const std::string& hash, const std::string& before)
     };
     const auto from = find(hash);
     if (from == projectSongs_.end() || hash == before) return;
+    guests_.erase(hash);  // given a place by hand
     const project::SongRef moved = *from;
     projectSongs_.erase(from);
     projectSongs_.insert(before.empty() ? projectSongs_.end() : find(before), moved);
@@ -677,12 +699,7 @@ bool MixSession::goToScene(int n, double notBefore)
     const auto parts = scenes_[static_cast<size_t>(n)].slots;
     cancelMoves();
     const bool live = mixer_.playing();
-    if (live) {
-        scene_ = {true, false, 0.0, notBefore, n};
-        // Held from now: its section changes, swaps and removals all land on one bar line,
-        // none on a phrase line of its own.
-        mixer_.holdChanges(true);
-    }
+    if (live) holdForBar(n, notBefore);
     solo_ = -1;
 
     // What already plays stays in its slot; the rest takes the places that become free.
@@ -725,6 +742,23 @@ bool MixSession::goToScene(int n, double notBefore)
     return true;
 }
 
+// Held from now: the section changes, swaps and removals all land on one bar line, none on a
+// phrase line of its own.
+void MixSession::holdForBar(int scene, double notBefore)
+{
+    scene_ = {true, false, 0.0, notBefore, scene};
+    mixer_.holdChanges(true);
+}
+
+bool MixSession::changeTogether()
+{
+    if (loading()) return false;
+    cancelMoves();
+    if (mixer_.playing()) holdForBar(-1, 0.0);
+    setSolo(-1);
+    return true;
+}
+
 double MixSession::sceneLandingBeat(int chosen) const
 {
     const auto* lead = master();
@@ -763,8 +797,8 @@ std::array<bool, project::kScenes> MixSession::keptScenes() const
 
 std::optional<SceneChain::Step> MixSession::sceneComing() const
 {
-    if (scene_.landing) return SceneChain::Step{scene_.scene, scene_.beat};
-    if (scene_.holding) return SceneChain::Step{scene_.scene, scene_.notBefore > 0.0 ? scene_.notBefore : std::nan("")};
+    if (scene_.scene >= 0 && scene_.landing) return SceneChain::Step{scene_.scene, scene_.beat};
+    if (scene_.scene >= 0 && scene_.holding) return SceneChain::Step{scene_.scene, scene_.notBefore > 0.0 ? scene_.notBefore : std::nan("")};
     return chain_.next(keptScenes());
 }
 
@@ -794,6 +828,16 @@ void MixSession::followChain()
     if (const auto step = chain_.due(keptScenes(), mixer_.masterBeat(), lead)) goToScene(step->scene, step->beat);
 }
 
+// A slot that was still loading what it was told before starts on its new part a frame later.
+bool MixSession::loaded(int s) const
+{
+    const auto& playing = playing_[static_cast<size_t>(s)];
+    if (playing.swap.valid()) return false;
+    if (!slot(s).used || !master()) return true;
+    const auto* chosen = song(slot(s).ticket);
+    return playing.ticket == (chosen ? chosen->ticket : 0) && playing.stem == (chosen ? slot(s).stem : -1);
+}
+
 // A scene waits until all its parts are loaded, then everything is let go at once for one bar line.
 void MixSession::followScene()
 {
@@ -801,7 +845,9 @@ void MixSession::followScene()
         scene_ = {};
         sendLevels();
     }
-    if (scene_.holding && std::none_of(playing_.begin(), playing_.end(), [](const Playing& p) { return p.swap.valid(); })) {
+    bool all = scene_.holding;
+    for (int s = 0; all && s < Mixer::kSlots; ++s) all = loaded(s);
+    if (all) {
         const BeatClock clock = mixer_.beatClock();
         const double bar = std::max(1, clock.beatsPerBar);
         const double ahead = clock.beatsPerFrame * clock.sampleRate * 0.13;  // what the mixer has rendered already
@@ -1109,6 +1155,7 @@ void MixSession::apply(const project::Project& p)
     chain_.stop();
     masterWanted_ = p.master;
     projectSongs_ = p.songs;
+    guests_.clear();
     scenes_ = p.scenes;
     sharing_ = p.sharing;
     scene_ = {};

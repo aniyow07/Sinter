@@ -46,6 +46,9 @@ constexpr float kKnob = 54.0f;  // the filter knob beside the tone keys
 constexpr float kTone = 40.0f, kToneY = kTabsY - 30.0f - kTone;  // the knob's letters stand below
 constexpr float kFader = 152.0f;
 
+float columnWidth(size_t columns) { return (kWell.w - kGap) / static_cast<float>(columns) - kGap; }
+float columnX(size_t column, size_t columns) { return kWell.x + kGap + static_cast<float>(column) * (columnWidth(columns) + kGap); }
+
 float rowHeight(int songs)
 {
     const int rows = std::clamp(songs, kFewestRows, kRows);
@@ -142,6 +145,7 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
         }
     }
     drawScenes(hw, c);
+    drawShuffle(hw, c);
     drawSections(hw, c);
     if (songsWanted_) {
         songsWanted_ = false;
@@ -206,6 +210,7 @@ void JamScreen::useShortcuts(const Context& c)
     auto& mix = c.mix;
     if (pressed(ImGuiKey_M)) toggleMute(mix);
     if (pressed(ImGuiKey_S)) toggleSolo(mix);
+    if (pressed(ImGuiKey_N)) shuffle(c);
     if (pressed(ImGuiKey_Tab)) c.effects.tab = (c.effects.tab + 1) % EffectTabs::kTabs;
 }
 
@@ -217,6 +222,66 @@ void JamScreen::toggleMute(session::MixSession& mix)
 void JamScreen::toggleSolo(session::MixSession& mix)
 {
     mix.setSolo(mix.solo() >= 0 ? -1 : chosen_);
+}
+
+// Other parts that go together, in the columns that are not locked. Stopped: they start playing.
+void JamScreen::shuffle(const Context& c)
+{
+    auto& mix = c.mix;
+    if (c.projects.opening()) return;
+    using Outcome = session::Shuffle::Outcome;
+    switch (shuffle_.deal(mix, locked_)) {
+    case Outcome::NoSongs: return c.notice.say("Add songs to your library first");
+    case Outcome::AllLocked: return c.notice.say("Every column is locked");
+    case Outcome::NothingElse: return c.notice.say("Nothing else to play in these columns");
+    case Outcome::Loading: return;
+    case Outcome::Done: break;
+    }
+    if (!c.mixer.playing()) mix.play();
+    // More songs than rows: move to where most of the lit pads are.
+    const auto songs = session::padSongs(mix);
+    const auto lit = [&](int first) {
+        int count = 0;
+        for (int i = first; i < std::min(first + kRows, static_cast<int>(songs.size())); ++i)
+            for (const char* column : session::padColumns(mix)) count += session::padSlot(mix, *songs[static_cast<size_t>(i)], column) >= 0 ? 1 : 0;
+        return count;
+    };
+    firstRow_ = std::clamp(firstRow_, 0, std::max(0, static_cast<int>(songs.size()) - kRows));
+    for (int first = 0; first + kRows <= static_cast<int>(songs.size()); ++first)
+        if (lit(first) > lit(firstRow_)) firstRow_ = first;
+}
+
+void JamScreen::drawShuffle(Hardware& hw, const Context& c)
+{
+    const bool live = !c.mix.loading() && !c.projects.opening() && !c.mix.songs().empty();
+    if (hw.key("shuffle", {kLeft, kSectionsY, kLabelWidth, kRowKey}, "Shuffle", 20.0f, Hardware::Key::Plain, live)) shuffle(c);
+    hw.tip(c.mix.songs().empty() ? "Add songs to your library first" : "Other parts that fit together, from all your songs. Locked columns stay as they are (N)");
+}
+
+void JamScreen::drawColumnNames(Hardware& hw, const session::MixSession& mix)
+{
+    const auto columns = session::padColumns(mix);
+    constexpr float kLock = 30.0f, kLockHeight = kContent - Hardware::kTop - 2.0f * kJoined;
+    const float width = columnWidth(columns.size());
+    // Four columns leave room to keep the names in the middle of theirs.
+    const float beside = columns.size() > 4 ? 0.0f : kLock + kJoined, room = width - kLock - kJoined - beside;
+    std::vector<std::string> names;
+    for (const char* column : columns) names.push_back(capital(column));
+    const std::vector<std::string_view> labels(names.begin(), names.end());
+    const float size = hw.fit(labels, TextKind::Plain, 22.0f, room);
+    for (size_t c = 0; c < columns.size(); ++c) {
+        const float x = columnX(c, columns.size());
+        hw.text({x + beside, Hardware::kTop, room, kTitleHeight}, names[c], TextKind::Plain, size, hw.theme().text, Hardware::Align::Centre);
+        const bool locked = locked_.contains(std::string_view(columns[c]));
+        ImGui::PushID(columns[c]);
+        if (hw.iconKey("lock", {x + width - kLock, Hardware::kTop, kLock, kLockHeight}, locked ? Hardware::Icon::Locked : Hardware::Icon::Unlocked,
+                       locked ? Hardware::Key::Main : Hardware::Key::Plain)) {
+            if (locked) locked_.erase(columns[c]);
+            else locked_.insert(columns[c]);
+        }
+        hw.tip(locked ? "Locked: Shuffle leaves this column as it is" : "Lock: Shuffle will leave this column as it is");
+        ImGui::PopID();
+    }
 }
 
 // A name dragged up or down: a line shows where the song goes, letting go puts it there.
@@ -280,8 +345,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
     const auto columns = session::padColumns(mix);
     const auto songs = session::padSongs(mix);
     const int count = static_cast<int>(songs.size());
-    const float width = (kWell.w - kGap) / static_cast<float>(columns.size()) - kGap;
-    const auto columnX = [&](size_t c) { return kWell.x + kGap + static_cast<float>(c) * (width + kGap); };
+    const float width = columnWidth(columns.size());
 
     // Suggest: the fits of the column the chosen part is in; the best of this project's light up.
     const std::string_view wanted = suggest_ ? stemType(mix, chosen_) : std::string_view();
@@ -291,8 +355,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
             if (std::ssize(hints) < kHints && std::any_of(songs.begin(), songs.end(), [&](const auto* s) { return s->ticket == f.part.ticket; }))
                 hints.push_back(f.part.ticket);
     const auto hinted = [&](std::int64_t ticket) { return std::find(hints.begin(), hints.end(), ticket) != hints.end(); };
-    for (size_t c = 0; c < columns.size(); ++c)
-        hw.text({columnX(c), Hardware::kTop, width, 28.0f}, capital(columns[c]), TextKind::Plain, 22.0f, t.text, Hardware::Align::Centre);
+    drawColumnNames(hw, mix);
     hw.well(kWell);
     if (songs.empty()) return drawEmpty(hw, ctx);
     const float high = rowHeight(count);
@@ -328,7 +391,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
         if (mix.keyTicket() == song.ticket) hw.lamp({kLeft + 148.0f, middle + 9.0f, 10.0f, 10.0f}, hw.theme().lit.face);  // the key's song
         for (size_t c = 0; c < columns.size(); ++c) {
             const int slot = session::padSlot(mix, song, columns[c]);
-            const Box box{columnX(c), y, width, high};
+            const Box box{columnX(c, columns.size()), y, width, high};
             const auto* fit = slot < 0 && columns[c] == wanted ? fitOf(mix, song.ticket) : nullptr;
             const bool hint = fit && hinted(song.ticket);
             Hardware::Pad state = hint ? Hardware::Pad::Hint : look(session::padState(mix, song, columns[c]));
@@ -371,6 +434,7 @@ void JamScreen::drawPads(Hardware& hw, const Context& ctx)
             }
             if (fit) hw.text({box.x, box.y, box.w, box.h - 4.0f}, percent(*fit), TextKind::Plain, hint ? 22.0f : 17.0f, t.padText, Hardware::Align::Centre);
             if (pressed && hint) {
+                mix.addSong(song);
                 mix.setPart(chosen_, library::PartRef(fit->part));  // with the section that fits
             } else if (pressed) {
                 // Shift: next to what the column plays. Ctrl: only choose a lit pad.
@@ -573,10 +637,11 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     std::vector<std::string> names{"Whole song"};
     for (int i = 0; i < count; ++i) names.push_back(sectionTitle(*song, i));
 
-    hw.text({kLeft, kSectionsY, kLabelWidth, kRowKey}, "Section", TextKind::Plain, 22.0f, hw.theme().text);
-    const Box key{kWell.x, kSectionsY, 230.0f, kRowKey}, together{key.x + key.w + kNear, kSectionsY, 126.0f, kRowKey};
+    const Box key{kWell.x, kSectionsY, 262.0f, kRowKey}, together{key.x + key.w + kNear, kSectionsY, 126.0f, kRowKey};
     drawTogether(hw, mix, together);
-    if (hw.key("sections", key, names[static_cast<size_t>(std::clamp(now, -1, count - 1) + 1)], 20.0f, now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
+    const std::string title = "Section: " + names[static_cast<size_t>(std::clamp(now, -1, count - 1) + 1)];
+    const std::string_view label[] = {title};
+    if (hw.key("sections", key, title, hw.fit(label, TextKind::Plain, 20.0f, key.w - 88.0f), now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
         hw.openList("section list");
     hw.downArrow(key.x + key.w - 24.0f, key.y + key.h * 0.5f, now >= 0 ? hw.litText() : hw.theme().keyText);
     hw.tip("Choose which section of the song this part plays. All: every part of this song that plays");

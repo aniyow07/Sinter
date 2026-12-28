@@ -15,6 +15,8 @@ add_library(sinter_session STATIC
   scene_chain.h
   section_memory.cpp
   section_memory.h
+  shuffle.cpp
+  shuffle.h
   undo_history.cpp
   undo_history.h
   vocal_end.cpp

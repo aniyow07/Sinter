@@ -11,5 +11,6 @@ What the user is working on, without any UI, so any screen can show and change i
 | `pad_grid.h/.cpp` | The pads (a song times a column): which are lit, and what a press does. Plain functions on `MixSession`. |
 | `scene_chain.h/.cpp` | `SceneChain`: plays the kept scenes in order, some bars each, once or round and round (beats only; `MixSession` follows it). |
 | `section_memory.h/.cpp` | `SectionMemory`: the section each pad played last, so turning it on again plays that section. |
+| `shuffle.h/.cpp` | `Shuffle`: other parts that go together, picked at random from the whole library; the better they fit, the likelier. Locked columns stay. |
 | `project_session.h/.cpp` | `ProjectSession`: the open project: open, new, rename, delete, autosave. |
 | `undo_history.h/.cpp` | `UndoHistory`: the states a mix was in (`MixState`), for undo and redo. |

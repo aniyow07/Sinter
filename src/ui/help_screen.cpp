@@ -20,6 +20,7 @@ constexpr Line kLines[] = {
     {"Space", "Play or stop"},
     {"M", "Mute the part you pressed last"},
     {"S", "Solo: hear only that part"},
+    {"N", "Shuffle: other parts that fit"},
     {"R", "Record"},
     {"Ctrl Z", "Undo"},
     {"Ctrl Y", "Redo (or Ctrl Shift Z)"},

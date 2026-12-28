@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <future>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,7 +66,11 @@ public:
     // master uses is always one of them. Some may be missing from the library.
     const std::vector<project::SongRef>& projectSongs() const { return projectSongs_; }
     bool inProject(const std::string& hash) const;
-    void addSong(const library::SongEntry& song);
+    void addSong(const library::SongEntry& song);  // chosen by the user: no guest any more
+    // A guest came with a shuffle (session/shuffle.h). dropIdleGuests() takes out the ones that
+    // nothing needs: no part plays, no scene has, and the mix does not follow.
+    void addGuest(const library::SongEntry& song);  // nothing if the project has it
+    void dropIdleGuests();
     // Its slots become empty too. False: it leads the mix, which has to stop first.
     bool dropSong(const std::string& hash);
     // Moves a song in front of another one (`before` empty: to the end).
@@ -147,6 +152,9 @@ public:
     // The scene coming next: one on its way in, or the chain's next. `beat`: when it is heard;
     // NaN while its parts load. nullopt: none.
     std::optional<SceneChain::Step> sceneComing() const;
+    // What is changed next, before update(), is heard together as a scene is: on one bar line, once
+    // all of it is loaded. Solo ends. False: not now, play() is loading.
+    bool changeTogether();
 
     // Auto-play: the kept scenes in order, chain().bars() each, round and round if chain().loop().
     // Turns off when playing stops.
@@ -232,6 +240,8 @@ private:
     void applyMutes();
     void sendLevels();  // every slot's volume and mute to the mixer
     void followScene();
+    void holdForBar(int scene, double notBefore);  // while playing; scene -1: none of the kept ones
+    bool loaded(int s) const;  // the mixer has the part chosen, or none is
     struct Entering {  // a part on its way in
         bool on = false;
         bool known = false;  // `start` is
@@ -270,6 +280,7 @@ private:
     const library::Library& library_;
 
     std::vector<project::SongRef> projectSongs_;
+    std::set<std::string> guests_;  // hashes; also of guests that left, as undo brings them back
     std::int64_t masterTicket_ = 0;
     project::SongRef masterWanted_;  // as Slot::wanted
     std::int64_t keyTicket_ = 0;
@@ -295,7 +306,7 @@ private:
         bool landing = false;  // it is heard from `beat` on; until then the volumes wait
         double beat = 0.0;
         double notBefore = 0.0;  // holding: let go no earlier than the bar line before this beat
-        int scene = -1;          // the one coming in
+        int scene = -1;          // the one coming in; -1: none of the kept ones
     };
     std::array<bool, project::kScenes> keptScenes() const;
     void followChain();

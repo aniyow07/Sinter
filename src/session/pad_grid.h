@@ -25,6 +25,10 @@ std::vector<const library::SongEntry*> padSongs(const MixSession& mix);
 int padSlot(const MixSession& mix, const library::SongEntry& song, std::string_view stem);  // -1: off
 int columnSlot(const MixSession& mix, std::string_view stem);  // the first slot that plays such a stem, or -1
 
+// A slot for a new part: an empty one of its role, a new one, or any empty one; -1: all are taken.
+// A slot waiting for a missing song is not empty.
+int freeSlot(MixSession& mix, library::Role role);
+
 // `add`: next to what the column plays, not in place of it. The first song pressed becomes the
 // master if there is none. The slot that plays the pad now; -1 if it was turned off or there is
 // no slot left.

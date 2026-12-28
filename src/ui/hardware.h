@@ -26,7 +26,7 @@ public:
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
     // Every screen keeps to these edges, and starts its content below the header.
     static constexpr float kLeft = 52.0f, kRight = 1228.0f, kTop = 128.0f;
-    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Settings, Detach, Attach };  // Detach: out to a window of its own; Attach: back
+    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Settings, Detach, Attach, Locked, Unlocked };  // Detach: out to a window of its own; Attach: back
     enum class Align { Left, Centre, Right };
     enum class Key { Plain, Main, Dark, Warn };  // Main: the lit colour
 

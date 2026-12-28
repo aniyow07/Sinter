@@ -18,8 +18,8 @@ int stemIndex(const library::SongEntry& song, std::string_view stem)
     return it == song.stems.end() ? -1 : static_cast<int>(it - song.stems.begin());
 }
 
-// A slot for a new part: an empty one of its role, a new one, or any empty one. A slot waiting
-// for a missing song is not empty.
+}  // namespace
+
 int freeSlot(MixSession& mix, library::Role role)
 {
     const auto empty = [&](int s) { return mix.slot(s).used && !mix.leaving(s) && mix.slot(s).ticket == 0 && mix.slot(s).wanted.song.hash.empty(); };
@@ -36,8 +36,6 @@ int freeSlot(MixSession& mix, library::Role role)
         if (empty(s)) return s;
     return -1;
 }
-
-}  // namespace
 
 std::span<const char* const> padColumns(const MixSession& mix)
 {
@@ -88,6 +86,7 @@ int pressPad(MixSession& mix, const library::SongEntry& song, std::string_view s
         if (!mix.takeOut(on)) mix.clearSlot(on);
         return -1;
     }
+    mix.addSong(song);  // pressed by hand: it stays, also if a shuffle brought it
     int s = add ? -1 : columnSlot(mix, stem);
     // The section this pad played last, if the song still has it.
     const int last = mix.lastSection(song.ticket, index);

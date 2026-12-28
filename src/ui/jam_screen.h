@@ -5,6 +5,7 @@
 
 #include "session/mix_session.h"
 #include "session/project_session.h"
+#include "session/shuffle.h"
 #include "ui/effect_keys.h"
 #include "ui/hardware.h"
 #include "ui/notice.h"
@@ -40,6 +41,9 @@ private:
     void drawScreen(Hardware& hw, const Context& c) const;
     void toggleMute(session::MixSession& mix);
     void toggleSolo(session::MixSession& mix);
+    void shuffle(const Context& c);
+    void drawShuffle(Hardware& hw, const Context& c);
+    void drawColumnNames(Hardware& hw, const session::MixSession& mix);  // each with its lock
     void useShortcuts(const Context& c);
     void drawReorder(Hardware& hw, session::MixSession& mix);
     void drawPads(Hardware& hw, const Context& c);
@@ -60,6 +64,8 @@ private:
     bool suggest_ = false;
     bool songsWanted_ = false;  // the empty page's key was pressed
     int firstRow_ = 0;
+    session::Shuffle shuffle_{std::random_device{}()};
+    session::Shuffle::Columns locked_;  // a shuffle leaves these as they are
     std::string moving_;  // hash of the song whose name is dragged to another row
     dsp::HoldEffects::Held held_ = 0;
 };

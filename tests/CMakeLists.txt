@@ -44,6 +44,7 @@ add_executable(sinter_tests
   session/test_scene_chain.cpp
   session/test_section_memory.cpp
   session/test_session.cpp
+  session/test_shuffle.cpp
   session/test_vocal_end.cpp
   separation/test_onnx_model.cpp
   separation/test_stft.cpp
