@@ -1,5 +1,7 @@
 #include "ui/jam_screen.h"
 
+#include "ui/layout.h"
+
 #include "analysis/beat_tracker.h"
 #include "analysis/key_detector.h"
 #include "audio/recorder.h"
@@ -20,19 +22,29 @@ namespace sinter::ui {
 
 namespace {
 
+using namespace layout;
 using session::PadState;
 
 constexpr int kRows = 6;
 constexpr int kWaveBars = 48;
 constexpr int kHints = 3;  // how many pads of the column light up as good fits
 constexpr int kFewestRows = 4;  // fewer songs than rows: taller pads
-constexpr float kRowHeight = 54.0f, kGap = 10.0f;
+constexpr float kRowHeight = 56.0f, kGap = kNear;
 constexpr float kLeft = Hardware::kLeft, kRight = Hardware::kRight;
-constexpr Box kWell{216.0f, 160.0f, 764.0f, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 6 at the least height
-constexpr float kSide = 996.0f;  // the right panel
-constexpr float kSideWidth = kRight - kSide, kFader = 164.0f;
+constexpr float kLabelWidth = kPads - kApart - kLeft;  // the width of what stands left of the pads
+constexpr Box kWell{kPads, kContent, kPadsEnd - kPads, kGap + kRows * (kRowHeight + kGap)};  // rows of pads, 6 at the least height
+// Under the pads, a row each; the second one ends the page.
+constexpr float kRowKey = 44.0f;
+constexpr float kScenesY = kWell.y + kWell.h + kApart, kSectionsY = kScenesY + kRowKey + kApartRow;
+static_assert(kSectionsY + kRowKey + kKeyEdge == kContentEnd);
+// The panel beside the pads, from the bottom up: the effects, the tone, the volumes.
+constexpr float kSideWidth = kRight - kSide;
+constexpr float kControls = 60.0f, kControlsY = kContentEnd - kControls;
+constexpr float kEffects = 140.0f, kEffectsY = kControlsY - kNearRow - kEffects;
+constexpr float kTabs = 26.0f, kTabsY = kEffectsY - kNearRow - kTabs;
 constexpr float kKnob = 54.0f;  // the filter knob beside the tone keys
-constexpr float kScenesY = 572.0f, kSectionsY = 634.0f, kBottomY = 700.0f, kBottomHeight = 54.0f;
+constexpr float kTone = 40.0f, kToneY = kTabsY - 30.0f - kTone;  // the knob's letters stand below
+constexpr float kFader = 152.0f;
 
 float rowHeight(int songs)
 {
@@ -101,7 +113,7 @@ std::string sectionTitle(const library::SongEntry& song, int section)
 
 JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
 {
-    auto& [mix, projects, mixer, settings, heard, effects, held, levels, notice] = c;
+    auto& [mix, projects, mixer, heard, effects, held, levels, notice] = c;
     Action action = Action::None;
     if (chosen_ >= 0 && !mix.song(mix.slot(chosen_).ticket)) chosen_ = -1;
     for (int s = 0; chosen_ < 0 && s < Mixer::kSlots; ++s)
@@ -111,7 +123,6 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     held_ = 0;
     useShortcuts(c);
 
-    hw.logo(kLeft, 44.0f, 40.0f);
     drawScreen(hw, c);
     drawHeaderKeys(hw, c);
     drawPads(hw, c);
@@ -120,31 +131,24 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     } else {
         drawFaders(hw, c);
         drawTone(hw, mix);
-        drawFilterKnob(hw, mix, {kRight - kKnob, 356.0f, kKnob, 58.0f});
+        drawFilterKnob(hw, mix, {kRight - kKnob, kToneY + (kTone - kKnob) * 0.5f, kKnob, kKnob});
         if (c.effects.apart) {
-            drawEffectsAway(hw, {kSide, 420.0f, kSideWidth, 160.0f}, c.effects);
+            drawEffectsAway(hw, {kSide, kTabsY, kSideWidth, 160.0f}, c.effects);
         } else {
-            held_ = drawEffectKeys(hw, {kSide, 420.0f, kSideWidth - 38.0f, 26.0f}, {kSide, 456.0f, kSideWidth, 164.0f}, 3, 17.0f, c.held, c.effects);
-            drawDetachKey(hw, {kRight - 32.0f, 420.0f, 32.0f, 26.0f}, c.effects);
-            drawEffectControls(hw, {kSide, 630.0f, kSideWidth, 60.0f}, c.effects);
+            constexpr float kDetach = 32.0f;
+            held_ = drawEffectKeys(hw, {kSide, kTabsY, kSideWidth - kDetach - kNear, kTabs}, {kSide, kEffectsY, kSideWidth, kEffects}, 3, 17.0f, c.held, c.effects);
+            drawDetachKey(hw, {kRight - kDetach, kTabsY, kDetach, kTabs}, c.effects);
+            drawEffectControls(hw, {kSide, kControlsY, kSideWidth, kControls}, c.effects);
         }
     }
     drawScenes(hw, c);
     drawSections(hw, c);
-    if (const Action pressed = drawTransport(hw, c); pressed != Action::None) action = pressed;
     if (songsWanted_) {
         songsWanted_ = false;
         action = Action::Songs;
     }
 
-    // Where a recording went, once its file is written.
     const auto recording = mixer.recorder().status();
-    if (wasRecording_ && !recording.recording && recording.error.empty() && !recording.lastFiles.empty()) {
-        const auto name = recording.lastFiles.front().filename().u8string();
-        c.notice.say("Saved " + std::string(name.begin(), name.end()));
-    }
-    wasRecording_ = recording.recording;
-
     std::string note = mix.error().empty() ? projects.error() : mix.error();
     if (note.empty()) note = recording.error;
     if (note.empty() && recording.recording && recording.droppedFrames > 0) note = "The recording lost some sound: the disk is too slow.";
@@ -165,19 +169,21 @@ void JamScreen::drawHeaderKeys(Hardware& hw, const Context& c)
                           stack_ ? "On: a pad plays along with the others in its column" : "Off: a pad replaces what its column plays",
                           "Show what would fit in place of the part you pressed last"};
     // The key of the mix, a semitone up or down: two small keys stacked, left of the others.
-    const Box up{742.0f, 42.0f, 50.0f, 26.0f}, down{742.0f, 72.0f, 50.0f, 26.0f};
+    constexpr float kFirst = Hardware::kHeaderScreen.x + Hardware::kHeaderScreen.w + kApart, kSmall = 56.0f, kTop = Hardware::kHeaderKey;
+    constexpr float kHalf = (Hardware::kHeaderKeyHeight - kNear) * 0.5f;
+    const Box up{kFirst, kTop, kSmall, kHalf}, down{kFirst, kTop + kHalf + kNear, kSmall, kHalf};
     if (hw.key("key up", up, "Key+", 13.0f, mix.keyShift() > 0 ? Hardware::Key::Main : Hardware::Key::Plain) && mix.master())
         mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() + 1);
     hw.tip("The whole mix a semitone higher (Ctrl-click: back to the song's key). Right-click a song's name: the key follows it");
     if (hw.key("key down", down, "Key-", 13.0f, mix.keyShift() < 0 ? Hardware::Key::Main : Hardware::Key::Plain) && mix.master())
         mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() - 1);
     hw.tip("The whole mix a semitone lower (Ctrl-click: back to the song's key). Right-click a song's name: the key follows it");
-    const float left = 800.0f, gap = 8.0f, w = (kRight - left + gap) / 5.0f - gap;
+    const float left = kFirst + kSmall + kNear, w = (kRight - left + kNear) / 5.0f - kNear;
     const float size = hw.fit(kLabels, TextKind::Plain, 20.0f, w - 14.0f);
     for (int i = 0; i < 5; ++i) {
         ImGui::PushID(i);
         const auto n = static_cast<size_t>(i);
-        if (hw.key("mode", {left + static_cast<float>(i) * (w + gap), 42.0f, w, 56.0f}, kLabels[n], size,
+        if (hw.key("mode", {left + static_cast<float>(i) * (w + kNear), kTop, w, Hardware::kHeaderKeyHeight}, kLabels[n], size,
                    lit[i] ? Hardware::Key::Main : Hardware::Key::Plain)) {
             switch (i) {
             case 0: toggleMute(mix); break;
@@ -192,78 +198,15 @@ void JamScreen::drawHeaderKeys(Hardware& hw, const Context& c)
     }
 }
 
-JamScreen::Action JamScreen::drawTransport(Hardware& hw, const Context& c)
-{
-    Action action = Action::None;
-    static constexpr std::array<std::string_view, 3> kLabels{"Projects", "Songs", "Mix"};
-    const Action actions[] = {Action::Projects, Action::Songs, Action::Mix};
-    const float w = 148.0f, gap = 10.0f;
-    const float size = hw.fit(kLabels, TextKind::Plain, 22.0f, w - 14.0f);
-    for (int i = 0; i < 3; ++i) {
-        ImGui::PushID(i);
-        if (hw.key("page", {kLeft + static_cast<float>(i) * (w + gap), kBottomY, w, kBottomHeight}, kLabels[static_cast<size_t>(i)], size))
-            action = actions[i];
-        ImGui::PopID();
-    }
-    using Icon = Hardware::Icon;
-    const Box first{kLeft + 3.0f * (w + gap) + 14.0f, kBottomY, 64.0f, kBottomHeight};
-    const auto next = [&](int n) { return Box{first.x + static_cast<float>(n) * 74.0f, first.y, first.w, first.h}; };
-    if (hw.iconKey("undo", next(0), Icon::Undo, Hardware::Key::Plain, c.mix.canUndo())) undo(c);
-    hw.tip("Undo (Ctrl+Z)");
-    if (hw.iconKey("redo", next(1), Icon::Redo, Hardware::Key::Plain, c.mix.canRedo())) redo(c);
-    hw.tip("Redo (Ctrl+Y)");
-    if (hw.iconKey("help", next(2), Icon::Help) || ImGui::IsKeyPressed(ImGuiKey_F1, false)) action = Action::Help;
-    hw.tip("All keys (F1)");
-
-    drawChange(hw, c.mix);
-    const bool recording = c.mixer.recorder().status().recording;
-    if (hw.iconKey("record", {kSide - 80.0f, kBottomY, 96.0f, kBottomHeight}, recording ? Icon::Stop : Icon::Record,
-                   recording ? Hardware::Key::Main : Hardware::Key::Warn))
-        toggleRecord(c);
-    hw.tip(recording ? "Stop recording (R)" : "Record (R)");
-    const Box play{kSide + 26.0f, kBottomY, kRight - kSide - 26.0f, kBottomHeight};
-    if (c.mix.loading()) hw.key("play", play, "Loading", 22.0f, Hardware::Key::Dark);
-    else if (hw.iconKey("play", play, c.heard.playing ? Icon::Stop : Icon::Play, Hardware::Key::Dark)) togglePlay(c);
-    hw.tip(c.heard.playing ? "Stop (Space)" : "Play (Space)");
-    return action;
-}
-
-void JamScreen::undo(const Context& c)
-{
-    const bool any = c.mix.canUndo();
-    c.mix.undo();
-    c.notice.say(any ? "Undone" : "Nothing to undo");
-}
-
-void JamScreen::redo(const Context& c)
-{
-    const bool any = c.mix.canRedo();
-    c.mix.redo();
-    c.notice.say(any ? "Redone" : "Nothing to redo");
-}
-
 void JamScreen::useShortcuts(const Context& c)
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput || io.KeyAlt || io.KeySuper) return;
+    if (io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
     auto& mix = c.mix;
-    if (io.KeyCtrl) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Z)) io.KeyShift ? redo(c) : undo(c);
-        if (ImGui::IsKeyPressed(ImGuiKey_Y)) redo(c);
-        return;
-    }
-    if (pressed(ImGuiKey_Space)) togglePlay(c);
     if (pressed(ImGuiKey_M)) toggleMute(mix);
     if (pressed(ImGuiKey_S)) toggleSolo(mix);
-    if (pressed(ImGuiKey_R)) toggleRecord(c);
     if (pressed(ImGuiKey_Tab)) c.effects.tab = (c.effects.tab + 1) % EffectTabs::kTabs;
-}
-
-void JamScreen::togglePlay(const Context& c)
-{
-    if (c.heard.playing) c.mix.stop();
-    else c.mix.play();
 }
 
 void JamScreen::toggleMute(session::MixSession& mix)
@@ -274,20 +217,6 @@ void JamScreen::toggleMute(session::MixSession& mix)
 void JamScreen::toggleSolo(session::MixSession& mix)
 {
     mix.setSolo(mix.solo() >= 0 ? -1 : chosen_);
-}
-
-void JamScreen::toggleRecord(const Context& c)
-{
-    Recorder& recorder = c.mixer.recorder();
-    if (recorder.status().recording) {
-        recorder.stop();
-    } else if (c.mixer.sampleRate() > 0.0) {
-        Recorder::Options options;
-        options.folder = Recorder::defaultFolder();
-        options.format = c.settings.recordFlac ? Recorder::Format::Flac : Recorder::Format::Wav;
-        options.stems = c.settings.recordParts;
-        recorder.start(options, c.mixer.sampleRate());
-    }
 }
 
 // A name dragged up or down: a line shows where the song goes, letting go puts it there.
@@ -308,8 +237,7 @@ void JamScreen::drawReorder(Hardware& hw, session::MixSession& mix)
 
 void JamScreen::drawScreen(Hardware& hw, const Context& c) const
 {
-    auto& [mix, projects, mixer, settings, heard, effects, held, levels, notice] = c;
-    const Box b = Hardware::kHeaderScreen;
+    auto& [mix, projects, mixer, heard, effects, held, levels, notice] = c;
     std::string part = "Press a pad";
     if (const auto* song = chosen_ >= 0 ? mix.song(mix.slot(chosen_).ticket) : nullptr) {
         const auto& slot = mix.slot(chosen_);
@@ -320,33 +248,14 @@ void JamScreen::drawScreen(Hardware& hw, const Context& c) const
     if (recording.recording) {
         part = recording.seconds == 0.0 ? "Recording: starts with the sound" : "Recording " + minutes(recording.seconds);
     }
-    std::string bpm, key;
-    if (const auto* lead = mix.master()) {
-        char text[16];
-        std::snprintf(text, sizeof(text), "%.0f BPM", analysis::medianBpm(lead->beats->beats));
-        bpm = text;
-        if (const auto now = mix.mixKey()) {
-            key = analysis::keyName(*now);
-            if (mix.keyShift() != 0) key += (mix.keyShift() > 0 ? " +" : " ") + std::to_string(mix.keyShift());
-        }
-    }
-    hw.screen(b, "", "");
-    const Rgb ink = hw.theme().lcdText;
-    const float line = (b.h - 24.0f) * 0.5f, left = b.x + 22.0f, y = b.y + 12.0f;
-    hw.text({left, y, 300.0f, line}, projects.opening() ? "Opening..." : projects.name(), TextKind::Lcd, 24.0f, ink);
-    hw.text({left + 310.0f, y, 116.0f, line}, bpm, TextKind::Lcd, 24.0f, ink, Hardware::Align::Right);
-    hw.text({left, y + line, 300.0f, line}, part, TextKind::Lcd, 20.0f, ink);
-    hw.text({left + 310.0f, y + line, 116.0f, line}, key, TextKind::Lcd, 20.0f, ink, Hardware::Align::Right);
-    if (mix.master()) {  // the key: click it to move the whole mix up a semitone, right-click down
-        hw.area("key", {left + 300.0f, y + line, 126.0f, line});
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() + 1);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) mix.setKeyShift(mix.keyShift() - 1);
-        hw.tip("The key of the mix. Click: a semitone up. Right-click: down. Ctrl-click: back to the song's key");
-    }
-
-    const int bar = std::clamp(heard.beatsPerBar, 1, 4);  // room for 4 lights
-    const int beat = static_cast<int>(((static_cast<long long>(std::floor(heard.beat)) % bar) + bar) % bar);
-    for (int i = 0; i < bar; ++i) hw.led({kLeft + 2.0f + static_cast<float>(i) * 30.0f, 96.0f, 14.0f, 14.0f}, heard.playing && i == beat);
+    hw.header(projects.opening() ? "Opening..." : projects.name(), part, 20.0f);
+    if (!mix.master()) return;
+    // The key: click it to move the whole mix up a semitone, right-click down.
+    const Box b = Hardware::kHeaderScreen;
+    hw.area("key", {b.x + b.w - 28.0f - Hardware::kFacts, b.y + b.h * 0.5f, Hardware::kFacts + 12.0f, b.h * 0.5f - 12.0f});
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() + 1);
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) mix.setKeyShift(mix.keyShift() - 1);
+    hw.tip("The key of the mix. Click: a semitone up. Right-click: down. Ctrl-click: back to the song's key");
 }
 
 // An empty project: the pads to come, and the way to get songs.
@@ -499,7 +408,9 @@ const library::Suggestion* JamScreen::fitOf(session::MixSession& mix, std::int64
 void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
 {
     const Theme& t = hw.theme();
-    const Box well{kSide, kWell.y, kSideWidth, 458.0f};
+    const Box well{kSide, kContent, kSideWidth, kContentEnd - kContent};
+    constexpr int kMost = 5;
+    const float high = (well.h - kGap) / static_cast<float>(kMost) - kGap;
     hw.text({well.x, Hardware::kTop, well.w, 28.0f}, "Also fits", TextKind::Plain, 22.0f, t.text);
     hw.well(well);
     const auto line = [&](float y, const char* text) {
@@ -513,17 +424,17 @@ void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
     int i = 0;
     for (const auto& f : fits) {
         const auto* song = mix.song(f.part.ticket);
-        if (i == 5) break;
+        if (i == kMost) break;
         if (!song || mix.inProject(song->hash)) continue;
         const bool whole = f.part.section < 0 || f.part.section >= static_cast<int>(song->sections.size());
-        const Box b{well.x + 10.0f, well.y + 10.0f + static_cast<float>(i) * 89.0f, well.w - 20.0f, 81.0f};
+        const Box b{well.x + kGap, well.y + kGap + static_cast<float>(i) * (high + kGap), well.w - 2.0f * kGap, high};
         ImGui::PushID(i++);
         const bool pressed = hw.pad("fit", b, Hardware::Pad::Off, false);
         ImGui::PopID();
-        hw.text({b.x + 12.0f, b.y + 8.0f, b.w - 24.0f, 36.0f}, song->title, TextKind::Plain, 20.0f, t.padText);
-        hw.text({b.x + 12.0f, b.y + 42.0f, b.w - 90.0f, 32.0f}, whole ? "Whole song" : sectionTitle(*song, f.part.section), TextKind::Plain, 17.0f,
+        hw.text({b.x + 12.0f, b.y + 12.0f, b.w - 24.0f, 36.0f}, song->title, TextKind::Plain, 20.0f, t.padText);
+        hw.text({b.x + 12.0f, b.y + 48.0f, b.w - 90.0f, 32.0f}, whole ? "Whole song" : sectionTitle(*song, f.part.section), TextKind::Plain, 17.0f,
                 t.padText);
-        hw.text({b.x + b.w - 78.0f, b.y + 42.0f, 66.0f, 32.0f}, percent(f), TextKind::Plain, 20.0f, t.padText, Hardware::Align::Right);
+        hw.text({b.x + b.w - 78.0f, b.y + 48.0f, 66.0f, 32.0f}, percent(f), TextKind::Plain, 20.0f, t.padText, Hardware::Align::Right);
         if (pressed) {
             mix.addSong(*song);
             mix.setPart(chosen_, f.part);
@@ -535,62 +446,6 @@ void JamScreen::drawAlsoFits(Hardware& hw, session::MixSession& mix)
     }
 }
 
-// How a pad's part comes in while playing, and over how many bars.
-void JamScreen::drawChange(Hardware& hw, session::MixSession& mix)
-{
-    using Change = session::MixSession::Change;
-    static constexpr std::array<const char*, 3> kHow{"Cut", "Fade", "Sweep"};
-    static constexpr std::array<int, 4> kBars{1, 2, 4, 8};
-    auto style = mix.changeStyle();
-    const Box key{760.0f, kBottomY, 146.0f, kBottomHeight};
-    const std::string label = std::string(kHow[static_cast<size_t>(style.how)]) + ", " + std::to_string(style.bars) + (style.bars == 1 ? " bar" : " bars");
-    if (hw.key("change", key, label, 18.0f, style.how != Change::Cut || style.bars > 1 ? Hardware::Key::Main : Hardware::Key::Plain)) hw.openList("change list");
-    hw.tip("How a pad comes in while playing: cut, fade or filter sweep, and how many bars");
-    constexpr float kLine = 42.0f, kEdge = 12.0f, kWide = 344.0f;
-    const int blendAt = style.how == Change::Cut ? 5 : 4;  // under the echo choice, which only Cut has
-    const int lines = blendAt + 2;
-    const Box list{key.x, kBottomY - static_cast<float>(lines) * kLine - 2.0f * kEdge - 6.0f, kWide, static_cast<float>(lines) * kLine + 2.0f * kEdge};
-    if (!hw.beginList("change list", list)) return;
-    const Rgb ink = hw.theme().padText;
-    const auto line = [&](int n) { return list.y + kEdge + static_cast<float>(n) * kLine; };
-    const auto row = [&](int at, int count, int i, const std::string& name, bool on) {
-        const float w = (kWide - 2.0f * kEdge + 8.0f) / static_cast<float>(count) - 8.0f;
-        const Box b{list.x + kEdge + static_cast<float>(i) * (w + 8.0f), line(at), w, kLine - 8.0f};
-        ImGui::PushID(at * 10 + i);
-        const bool pressed = hw.pad("choice", b, on ? Hardware::Pad::On : Hardware::Pad::Off, false);
-        hw.text({b.x, b.y, b.w, b.h - 3.0f}, name, TextKind::Plain, 18.0f, on ? hw.litText() : ink, Hardware::Align::Centre);
-        ImGui::PopID();
-        return pressed;
-    };
-    hw.text({list.x + kEdge, line(0), kWide, kLine - 8.0f}, "A pad comes in with a", TextKind::Plain, 18.0f, ink);
-    for (int i = 0; i < 3; ++i)
-        if (row(1, 3, i, kHow[static_cast<size_t>(i)], static_cast<int>(style.how) == i)) style.how = static_cast<Change>(i);
-    hw.text({list.x + kEdge, line(2), kWide, kLine - 8.0f}, style.how == Change::Cut ? "on the next line of" : "that takes", TextKind::Plain, 18.0f, ink);
-    for (int i = 0; i < 4; ++i) {
-        const int bars = kBars[static_cast<size_t>(i)];
-        if (row(3, 4, i, std::to_string(bars) + (bars == 1 ? " bar" : " bars"), style.bars == bars)) style.bars = bars;
-    }
-    if (style.how == Change::Cut) {  // the old vocal's last word echoes away
-        if (row(4, 1, 0, style.echoVocals ? "A vocal cut off echoes out" : "A vocal cut off stops dry", style.echoVocals))
-            style.echoVocals = !style.echoVocals;
-        hw.tip("On: when one vocal takes another's place, the old one's last word echoes away");
-    }
-    // A vocal changed for another (a pad, a scene) blends in over some beats, ending on the bar.
-    struct Blend {
-        const char* name;
-        double beats;
-    };
-    static constexpr std::array<Blend, 4> kBlends{{{"Cut", 0.0}, {"1 beat", 1.0}, {"2 beats", 2.0}, {"1 bar", 4.0}}};
-    hw.text({list.x + kEdge, line(blendAt), kWide, kLine - 8.0f}, "A new vocal blends in over", TextKind::Plain, 18.0f, ink);
-    for (int i = 0; i < static_cast<int>(kBlends.size()); ++i) {
-        const auto& blend = kBlends[static_cast<size_t>(i)];
-        if (row(blendAt + 1, static_cast<int>(kBlends.size()), i, blend.name, mix.vocalBlend() == blend.beats)) mix.setVocalBlend(blend.beats);
-        hw.tip("The old vocal fades out while the new one fades in, ending on the bar line it lands on");
-    }
-    mix.setChangeStyle(style);
-    hw.endList();
-}
-
 // The DJ filter on the whole mix: lows only to the left, highs only to the right, off in the middle.
 void JamScreen::drawFilterKnob(Hardware& hw, session::MixSession& mix, const Box& box)
 {
@@ -600,23 +455,25 @@ void JamScreen::drawFilterKnob(Hardware& hw, session::MixSession& mix, const Box
                             : std::string(position < 0.0f ? "Low-pass " : "High-pass ") + std::to_string(static_cast<int>(std::lround(std::abs(position) * 100.0f))) +
                                   "%. Double-click: off");
     const Rgb ink = hw.theme().text;
-    hw.text({box.x - 4.0f, box.y + box.h - 14.0f, 18.0f, 14.0f}, "LP", TextKind::Plain, 11.0f, ink);
-    hw.text({box.x + box.w - 14.0f, box.y + box.h - 14.0f, 18.0f, 14.0f}, "HP", TextKind::Plain, 11.0f, ink, Hardware::Align::Right);
+    // Under the ends of its scale, clear of the key beside it.
+    hw.text({box.x, box.y + box.h - 4.0f, 16.0f, 14.0f}, "LP", TextKind::Plain, 11.0f, ink, Hardware::Align::Centre);
+    hw.text({box.x + box.w - 16.0f, box.y + box.h - 4.0f, 16.0f, 14.0f}, "HP", TextKind::Plain, 11.0f, ink, Hardware::Align::Centre);
 }
 
 // Takes the lows, mids or highs out of the whole mix; and the dip on every kick.
 void JamScreen::drawTone(Hardware& hw, session::MixSession& mix)
 {
-    static constexpr std::array<const char*, 4> kNames{"Low", "Mid", "High", "Duck"};
+    static constexpr std::array<std::string_view, 4> kNames{"Low", "Mid", "High", "Duck"};
     static constexpr std::array<const char*, 4> kTips{"Take the lows out of the whole mix", "Take the mids out of the whole mix",
                                                       "Take the highs out of the whole mix", "The other parts dip each time the drums hit"};
-    const float w = (kSideWidth - kKnob + 8.0f) / 4.0f - 8.0f;  // the filter knob to the right
+    const float w = (kSideWidth - kKnob) / 4.0f - kNear;  // the filter knob to the right
+    const float size = hw.fit(kNames, TextKind::Plain, 16.0f, w - Hardware::keyMargin(w));
     for (int i = 0; i < 4; ++i) {
         const auto n = static_cast<size_t>(i);
         const std::uint32_t bit = 1u << n;
         const bool on = i < 3 ? (mix.kills() & bit) != 0 : mix.ducking();
         ImGui::PushID(i);
-        if (hw.key("tone", {kSide + static_cast<float>(i) * (w + 8.0f), 366.0f, w, 40.0f}, kNames[n], 16.0f,
+        if (hw.key("tone", {kSide + static_cast<float>(i) * (w + kNear), kToneY, w, kTone}, kNames[n], size,
                    on ? Hardware::Key::Main : Hardware::Key::Plain)) {
             if (i < 3) mix.setKills(mix.kills() ^ bit);
             else mix.setDucking(!mix.ducking());
@@ -658,7 +515,7 @@ void JamScreen::drawFaders(Hardware& hw, const Context& ctx)
 void JamScreen::drawScenes(Hardware& hw, const Context& c)
 {
     const SceneClock clock{c.heard.playing, c.heard.beat, c.heard.beatsPerBar};
-    drawSceneKeys(hw, {kLeft, kScenesY, 154.0f, 44.0f}, {kWell.x, kScenesY, kWell.w, 44.0f}, c.mix, clock, chosen_, c.notice);
+    drawSceneKeys(hw, {kLeft, kScenesY, kLabelWidth, kRowKey}, {kWell.x, kScenesY, kWell.w, kRowKey}, c.mix, clock, chosen_, c.notice);
 }
 
 // How the parts of the chosen one's column share the room. Several have to play.
@@ -716,8 +573,8 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     std::vector<std::string> names{"Whole song"};
     for (int i = 0; i < count; ++i) names.push_back(sectionTitle(*song, i));
 
-    hw.text({kLeft, kSectionsY, 154.0f, 44.0f}, "Section", TextKind::Plain, 22.0f, hw.theme().text);
-    const Box key{kWell.x, kSectionsY, 230.0f, 44.0f}, together{key.x + key.w + 10.0f, kSectionsY, 126.0f, 44.0f};
+    hw.text({kLeft, kSectionsY, kLabelWidth, kRowKey}, "Section", TextKind::Plain, 22.0f, hw.theme().text);
+    const Box key{kWell.x, kSectionsY, 230.0f, kRowKey}, together{key.x + key.w + kNear, kSectionsY, 126.0f, kRowKey};
     drawTogether(hw, mix, together);
     if (hw.key("sections", key, names[static_cast<size_t>(std::clamp(now, -1, count - 1) + 1)], 20.0f, now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
         hw.openList("section list");

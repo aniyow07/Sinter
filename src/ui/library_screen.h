@@ -16,15 +16,19 @@ namespace sinter::ui {
 
 class LibraryScreen {
 public:
-    enum class Action { None, Back, Import };
+    enum class Action { None, Choose, Import };  // Choose: the songs of the open project
     struct Context {
         library::Library& library;
         session::MixSession& mix;
         Player& player;
         bool playing = false;    // the mix
         bool exporting = false;  // an export reads stem files
+        bool projectOpen = false;
     };
     Action draw(Hardware& hw, const Context& c);
+    bool searching() const { return list_.searching(); }  // then Esc empties the search
+    void hush(Player& player);   // stops listening to a stem
+    void leave(Player& player);  // another page is shown
 
 private:
     enum class Open { None, Fix, More, Delete };
@@ -33,7 +37,6 @@ private:
     void drawFix(Hardware& hw, const Context& c, const library::SongEntry& song, float y);
     void drawMore(Hardware& hw, const Context& c, const library::SongEntry& song, float y);
     void listen(const Context& c, const library::SongEntry& song, int stem);
-    void hush(const Context& c);
 
     SongListView list_;
     Open open_ = Open::None;  // what the open song shows instead of its stems

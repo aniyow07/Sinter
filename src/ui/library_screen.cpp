@@ -3,6 +3,7 @@
 #include "analysis/beat_tracker.h"
 #include "analysis/key_detector.h"
 #include "library/stem_cache.h"
+#include "ui/layout.h"
 
 #include <algorithm>
 #include <cctype>
@@ -17,7 +18,9 @@ namespace {
 
 using State = library::SongEntry::State;
 
-constexpr Box kWell{52.0f, 200.0f, 1176.0f, 540.0f};
+constexpr float kLeft = Hardware::kLeft, kWide = Hardware::kRight - kLeft;
+constexpr float kListY = layout::kTitle + SongListView::kBarHeight + layout::kApart;
+constexpr Box kWell{kLeft, kListY, kWide, layout::kContentEnd - kListY};
 constexpr float kControls = 68.0f;  // the open song's second line, its text centred on the keys
 constexpr float kOpenHeight = SongListView::kRowHeight + 58.0f;
 constexpr float kPartX = 76.0f, kPartWidth = 880.0f;  // the stems, or what is open
@@ -73,20 +76,26 @@ std::string facts(const library::SongEntry& song, const library::Library& librar
 
 }  // namespace
 
-void LibraryScreen::hush(const Context& c)
+void LibraryScreen::hush(Player& player)
 {
-    c.player.pause();
+    player.pause();
     heardSong_ = 0;
     heardStem_ = -1;
     start_ = false;
     note_.clear();
 }
 
+void LibraryScreen::leave(Player& player)
+{
+    hush(player);
+    open_ = Open::None;
+}
+
 void LibraryScreen::listen(const Context& c, const library::SongEntry& song, int stem)
 {
     if (c.player.isLoading()) return;
     if (heardSong_ == song.ticket && heardStem_ == stem) {
-        hush(c);
+        hush(c.player);
         return;
     }
     c.mix.stop();  // one thing at a time
@@ -108,7 +117,7 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
         if (error.empty()) {
             c.player.play();
         } else {
-            hush(c);
+            hush(c.player);
             note_ = error;
         }
     }
@@ -121,15 +130,15 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
         songs.push_back(library::listed(s, lead));
     }
     const int count = static_cast<int>(songs.size());
-    const bool searched = list_.searching();  // then Esc empties the search, and does not leave
-    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f, lead != nullptr);
+    list_.drawBar(hw, kLeft, layout::kTitle, kWide, lead != nullptr);
     hw.header(count == 1 ? "1 song" : std::to_string(count) + " songs",
               note_.empty() ? "Press a song to open it" : note_);
-    if (hw.key("import", {900.0f, 42.0f, 180.0f, 56.0f}, "Add songs", 20.0f)) action = Action::Import;
-    if (hw.backKey() || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-        hush(c);
-        open_ = Open::None;
-        action = Action::Back;
+    constexpr float kKey = 180.0f;
+    const Box add{Hardware::kRight - kKey, Hardware::kHeaderKey, kKey, Hardware::kHeaderKeyHeight};
+    if (hw.key("import", add, "Add songs", 20.0f)) action = Action::Import;
+    if (c.projectOpen) {
+        if (hw.key("choose", {add.x - layout::kNear - kKey, add.y, kKey, add.h}, "Choose songs", 20.0f, Hardware::Key::Main)) action = Action::Choose;
+        hw.tip("Which of these songs the open project uses");
     }
 
     const auto now = static_cast<std::int64_t>(std::time(nullptr));
@@ -159,7 +168,7 @@ void LibraryScreen::drawRow(Hardware& hw, const Context& c, const library::SongE
     }
     hw.tip(info + "\n" + song.path);
     const float h = SongListView::kRowHeight - 2.0f;
-    hw.text({b.x + 18.0f, b.y, 560.0f, h}, song.title, TextKind::Plain, 22.0f, opened ? t.lit.top : t.padText);
+    hw.text({b.x + 18.0f, b.y, 540.0f, h}, song.title, TextKind::Plain, 22.0f, opened ? t.lit.top : t.padText);
     hw.text({b.x + 596.0f, b.y, b.w - 596.0f - 150.0f, h}, info, TextKind::Plain, 18.0f, t.padText);
     hw.text({b.x + b.w - 138.0f, b.y, 120.0f, h}, library::addedText(song.addedAt, now), TextKind::Plain, 18.0f, t.padText, Hardware::Align::Right);
     if (!opened) return;
@@ -224,7 +233,7 @@ void LibraryScreen::drawMore(Hardware& hw, const Context& c, const library::Song
         hw.text({kPartX, y + 8.0f, 410.0f, 26.0f}, why ? why : "Delete its stems and your fixes? No undo.", TextKind::Plain, 16.0f, t.padText);
         hw.text({kPartX, y + 32.0f, 410.0f, 26.0f}, "Your music file stays where it is.", TextKind::Plain, 16.0f, t.padText);
         if (!why && hw.key("delete", {kPartX + 424.0f, y + 12.0f, 130.0f, 44.0f}, "Delete", 18.0f, Hardware::Key::Warn)) {
-            if (heardSong_ == song.ticket) hush(c);
+            if (heardSong_ == song.ticket) hush(c.player);
             if (c.library.remove(song.ticket)) c.mix.songRemoved(song.ticket);
             open_ = Open::None;
         }

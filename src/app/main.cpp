@@ -16,7 +16,9 @@
 #include "ui/jam_screen.h"
 #include "ui/library_screen.h"
 #include "ui/mix_screen.h"
+#include "ui/nav_bar.h"
 #include "ui/notice.h"
+#include "ui/now_playing.h"
 #include "ui/settings_screen.h"
 #include "ui/song_picker.h"
 #include "ui/start_screen.h"
@@ -178,7 +180,6 @@ int main(int, char**)
     sinter::dsp::HoldEffects::Held heldApart = 0;  // with the mouse, in that window
     enum class Screen { Start, Settings, Jam, Songs, Library, Mix, Visuals, Help, Panel };  // Panel: the debug panel, F12
     Screen screen = Screen::Start;
-    Screen beforeLibrary = Screen::Start;  // where Back goes
     Screen beforePanel = Screen::Start;
     bool settingsChanged = false;
     sinter::ui::StartScreen startScreen;
@@ -187,12 +188,47 @@ int main(int, char**)
     sinter::ui::LibraryScreen libraryScreen;
     sinter::ui::MixScreen mixScreen;
     sinter::ui::HelpScreen helpScreen;
+    sinter::ui::NavBar navBar;
     sinter::ui::Notice notice;
     std::set<std::int64_t> adding;
     std::map<std::int64_t, std::string> deleting;
     bool fullScreen = false;
     sinter::ui::SettingsScreen settingsScreen;
     bool opened = false;  // a project was just opened: without songs, choose them first
+
+    using sinter::ui::Page;
+    const auto projectOpen = [&] { return panel.projects().isOpen() || panel.projects().opening(); };
+    // The key of the bottom row that is lit on a screen.
+    const auto pageOf = [](Screen s) {
+        switch (s) {
+        case Screen::Settings: return Page::Settings;
+        case Screen::Jam: return Page::Jam;
+        case Screen::Songs:
+        case Screen::Library: return Page::Songs;
+        case Screen::Mix: return Page::Mix;
+        case Screen::Visuals: return Page::Visuals;
+        case Screen::Help: return Page::Help;
+        default: return Page::Projects;
+        }
+    };
+    const auto show = [&](Screen next) {
+        if (next == screen) return;
+        if (screen == Screen::Library) libraryScreen.leave(player);
+        if (screen == Screen::Songs) songPicker.leave();
+        if (next == Screen::Start) startScreen.show();
+        screen = next;
+    };
+    const auto showPage = [&](Page page) {
+        switch (page) {
+        case Page::Projects: return show(Screen::Start);
+        case Page::Songs: return show(projectOpen() ? Screen::Songs : Screen::Library);  // without a project: all songs
+        case Page::Jam: return show(Screen::Jam);
+        case Page::Mix: return show(Screen::Mix);
+        case Page::Visuals: return show(Screen::Visuals);
+        case Page::Settings: return show(Screen::Settings);
+        case Page::Help: return show(Screen::Help);
+        }
+    };
 
     bool done = false;
     while (!done) {
@@ -209,10 +245,7 @@ int main(int, char**)
             if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window))
                 done = true;
         }
-        if (dropped && screen != Screen::Library && screen != Screen::Panel) {  // the library shows how they come along
-            beforeLibrary = screen;
-            screen = Screen::Library;
-        }
+        if (dropped && screen != Screen::Panel) show(Screen::Library);  // it shows how they come along
         player.update(); // finish loads and free old songs, even while minimized
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             panel.releaseHold(); // no key events are read here
@@ -256,80 +289,62 @@ int main(int, char**)
             ImGui::Begin("back", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
             if (ImGui::Button("Back (F12)")) screen = beforePanel;
             ImGui::End();
-        } else if (screen == Screen::Visuals) {
-            ImGui::SetNextWindowPos(ImVec2(20 * scale, 20 * scale));
-            ImGui::Begin("back", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-                                              ImGuiWindowFlags_NoBackground);
-            if (!visuals->available()) ImGui::TextUnformatted("Visuals are not available here.");
-            if (ImGui::Button("Back (Esc)") || ImGui::IsKeyPressed(ImGuiKey_Escape)) screen = Screen::Mix;
-            ImGui::End();
         } else {
             sinter::ui::Hardware hw(fonts, sinter::ui::themeById(settings.theme), sinter::ui::fontSetById(settings.fonts),
                                     settings.textSize);
-            hw.begin("screen");
+            const auto& heard = panel.visualInput();
+            sinter::ui::NavBar::Context nav{panel.mix(), mixer, settings, notice};
+            nav.page = pageOf(screen);
+            nav.projectOpen = projectOpen();
+            nav.playing = heard.playing;
+            nav.typing = screen == Screen::Songs || screen == Screen::Library;
+            nav.keepsEsc = (screen == Screen::Start && startScreen.typing()) || (screen == Screen::Songs && songPicker.searching()) ||
+                           (screen == Screen::Library && libraryScreen.searching()) || (screen == Screen::Settings && settingsScreen.showsCredits());
+            const bool overVisuals = screen == Screen::Visuals;
+            Screen next = screen;  // where the page itself leads
+            const sinter::ui::Heard nowHeard{heard.playing, heard.beat, heard.beatsPerBar};
+            hw.show(sinter::ui::nowPlaying(panel.mix(), nowHeard));
+            hw.begin("screen", {.plate = !overVisuals});
             if (screen == Screen::Start) {
                 using Action = sinter::ui::StartScreen::Action;
-                const Action action = startScreen.draw(hw, panel.projects());
-                if (mixer.playing() && hw.key("stop", {sinter::ui::Hardware::kLeft, 692.0f, 420.0f, 56.0f}, "Stop the music", 20.0f, sinter::ui::Hardware::Key::Dark))
-                    panel.mix().stop();
-                if (action == Action::OpenedProject) {
-                    screen = Screen::Jam;
+                if (startScreen.draw(hw, panel.projects()) == Action::OpenedProject) {
+                    next = Screen::Jam;
                     opened = true;
                 }
-                else if (action == Action::Library) {
-                    beforeLibrary = Screen::Start;
-                    screen = Screen::Library;
-                }
-                else if (action == Action::Settings) screen = Screen::Settings;
             } else if (screen == Screen::Jam) {
                 using Action = sinter::ui::JamScreen::Action;
-                const auto& heard = panel.visualInput();
                 const Action action = jamScreen.draw(
-                    hw, {panel.mix(), panel.projects(), mixer, settings, {heard.playing, heard.beat, heard.beatsPerBar}, panel.effectControls(), panel.heldEffects(), panel.slotLevels(), notice});
-                if (action == Action::Projects) {
-                    screen = Screen::Start;
-                    startScreen.show();
-                } else if (action == Action::Mix) {
-                    screen = Screen::Mix;
-                } else if (action == Action::Help) {
-                    screen = Screen::Help;
-                } else if (action == Action::Songs || (opened && !panel.projects().opening() && panel.mix().projectSongs().empty())) {
-                    screen = Screen::Songs;
-                }
+                    hw, {panel.mix(), panel.projects(), mixer, nowHeard, panel.effectControls(), panel.heldEffects(), panel.slotLevels(), notice});
+                if (action == Action::Songs || (opened && !panel.projects().opening() && panel.mix().projectSongs().empty())) next = Screen::Songs;
                 if (!panel.projects().opening()) opened = false;
             } else if (screen == Screen::Songs) {
                 using Action = sinter::ui::SongPicker::Action;
-                const Action action = songPicker.draw(hw, panel.mix());
-                if (action == Action::Done) screen = Screen::Jam;
-                else if (action == Action::Library) {
-                    beforeLibrary = Screen::Songs;
-                    screen = Screen::Library;
-                }
+                if (songPicker.draw(hw, panel.mix()) == Action::Library) next = Screen::Library;
             } else if (screen == Screen::Library) {
                 using Action = sinter::ui::LibraryScreen::Action;
                 const bool exporting = panel.exporter().status().state == sinter::Exporter::State::Running;
-                const Action action = libraryScreen.draw(hw, {panel.library(), panel.mix(), player, mixer.playing(), exporting});
+                const Action action = libraryScreen.draw(hw, {panel.library(), panel.mix(), player, mixer.playing(), exporting, nav.projectOpen});
                 if (action == Action::Import) panel.chooseImports();
-                if (action == Action::Back) {
-                    screen = beforeLibrary;
-                    if (screen == Screen::Start) startScreen.show();
-                }
+                if (action == Action::Choose) next = Screen::Songs;
             } else if (screen == Screen::Help) {
-                if (helpScreen.draw(hw, panel.effectControls().tabs)) screen = Screen::Jam;
+                helpScreen.draw(hw, panel.effectControls().tabs);
             } else if (screen == Screen::Mix) {
-                using Action = sinter::ui::MixScreen::Action;
-                const Action action = mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.effectControls(), panel.heldEffects()});
-                if (action == Action::Back) screen = Screen::Jam;
-                if (action == Action::Visuals) screen = Screen::Visuals;
-            } else if (settingsScreen.draw(hw, settings)) {
-                screen = Screen::Start;
-                startScreen.show();
+                mixScreen.draw(hw, {panel.mix(), mixer, panel.exporter(), settings, panel.effectControls(), panel.heldEffects()});
+            } else if (screen == Screen::Settings) {
+                settingsScreen.draw(hw, settings);
+            } else if (!visuals->available()) {
+                hw.text({sinter::ui::Hardware::kLeft, 360.0f, sinter::ui::Hardware::kRight - sinter::ui::Hardware::kLeft, 40.0f}, "Visuals are not available here.",
+                        sinter::ui::TextKind::Plain, 24.0f, 0xffffff, sinter::ui::Hardware::Align::Centre);
             }
+            const auto pressed = overVisuals ? navBar.drawOnVisuals(hw, nav) : navBar.draw(hw, nav);
+            if (pressed.play) libraryScreen.hush(player);  // one thing at a time
             sayReady(notice, panel.library(), adding);
             sayDeleted(notice, panel.library(), deleting);
-            if (screen != Screen::Library) drawImports(hw, panel.library());
+            if (screen != Screen::Library && !overVisuals) drawImports(hw, panel.library());
             notice.draw(hw);
             hw.end();
+            show(next);
+            if (pressed.page) showPage(*pressed.page);
         }
         const SDL_WindowFlags shape = SDL_GetWindowFlags(window);
         if ((shape & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED)) == 0) {

@@ -9,7 +9,8 @@ namespace sinter::ui {
 
 class SettingsScreen {
 public:
-    bool draw(Hardware& hw, session::AppSettings& settings);  // changes them; true when Back was pressed
+    void draw(Hardware& hw, session::AppSettings& settings);  // changes them
+    bool showsCredits() const { return credits_; }            // Esc closes them
 
 private:
     bool credits_ = false;

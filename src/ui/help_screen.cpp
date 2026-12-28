@@ -2,7 +2,9 @@
 
 #include "dsp/hold_effects.h"
 #include "ui/effect_tabs.h"
+#include "ui/layout.h"
 
+#include <iterator>
 #include <string>
 
 namespace sinter::ui {
@@ -21,6 +23,8 @@ constexpr Line kLines[] = {
     {"R", "Record"},
     {"Ctrl Z", "Undo"},
     {"Ctrl Y", "Redo (or Ctrl Shift Z)"},
+    {"Ctrl 1 to 4", "Projects, Songs, Jam, Mix"},
+    {"Esc", "Back to the pads"},
     {"F1", "This page"},
     {"F11", "Full screen"},
     {"Shift click", "A pad plays along with its column"},
@@ -29,39 +33,41 @@ constexpr Line kLines[] = {
     {"Shift scene", "Save the pads as that scene"},
     {"Drag a name", "Move the song to another row"},
     {"Drop files", "Import songs, on any page"},
-    {"Esc", "Back"},
 };
 
 }  // namespace
 
-bool HelpScreen::draw(Hardware& hw, const EffectTabs& tabs)
+void HelpScreen::draw(Hardware& hw, const EffectTabs& tabs)
 {
+    using namespace layout;
     const Theme& t = hw.theme();
     hw.header("Help", "Keys and mouse");
-    const bool back = hw.backKey();
 
-    const auto line = [&](float x, float y, float keyWidth, const std::string& key, const char* does, float width) {
-        hw.text({x, y, keyWidth - 12.0f, 32.0f}, key, TextKind::Plain, 21.0f, t.text);
-        hw.text({x + keyWidth, y, width - keyWidth, 32.0f}, does, TextKind::Plain, 20.0f, t.text);
-    };
-    hw.text({52.0f, 136.0f, 500.0f, 34.0f}, "On the pads", TextKind::Plain, 24.0f, t.text);
-    float y = 184.0f;
+    constexpr float kLeft = Hardware::kLeft, kKeys = 132.0f;
+    hw.text({kLeft, kTitle, 440.0f, kTitleHeight}, "Keys and mouse", TextKind::Plain, 24.0f, t.text);
+    float y = kContent;
+    constexpr float kStep = (kContentEnd - kContent) / static_cast<float>(std::size(kLines));
     for (const Line& l : kLines) {
-        line(52.0f, y, 150.0f, l.keys, l.does, 540.0f);
-        y += 38.0f;
+        hw.text({kLeft, y, kKeys - kNear, kStep}, l.keys, TextKind::Plain, 19.0f, t.text);
+        hw.text({kLeft + kKeys, y, 316.0f, kStep}, l.does, TextKind::Plain, 18.0f, t.text);
+        y += kStep;
     }
-    hw.text({640.0f, 136.0f, 588.0f, 34.0f}, "Effects: Tab for the next family", TextKind::Plain, 24.0f, t.text);
-    y = 178.0f;
+
+    // The effects by family, its name beside the first.
+    constexpr float kFamilies = 532.0f, kNames = kFamilies + 84.0f, kDoes = kNames + 116.0f, kBetween = 12.0f;
+    hw.text({kFamilies, kTitle, Hardware::kRight - kFamilies, kTitleHeight}, "Effects: keys 1 to 6, Tab for the next family", TextKind::Plain, 24.0f, t.text);
+    constexpr float kEffectStep = (kContentEnd - kContent - (EffectTabs::kTabs - 1) * kBetween) / static_cast<float>(dsp::HoldEffects::kCount);
+    y = kContent;
     for (int tab = 0; tab < EffectTabs::kTabs; ++tab) {
-        hw.text({640.0f, y, 588.0f, 26.0f}, EffectTabs::kNames[static_cast<size_t>(tab)], TextKind::Name, 19.0f, t.text);
-        y += 25.0f;
+        hw.text({kFamilies, y, kNames - kFamilies - kNear, kEffectStep}, EffectTabs::kNames[static_cast<size_t>(tab)], TextKind::Plain, 19.0f, t.text);
         for (int slot = 0; slot < tabs.size(tab); ++slot) {
             const auto& effect = dsp::HoldEffects::kEffects[static_cast<size_t>(*tabs.at(tab, slot))];
-            line(640.0f, y, 150.0f, std::to_string(slot + 1) + " " + effect.name, effect.help, 588.0f);
-            y += 25.0f;
+            hw.text({kNames, y, kDoes - kNames - kNear, kEffectStep}, std::to_string(slot + 1) + " " + effect.name, TextKind::Plain, 18.0f, t.text);
+            hw.text({kDoes, y, Hardware::kRight - kDoes, kEffectStep}, effect.help, TextKind::Plain, 17.0f, t.text);
+            y += kEffectStep;
         }
+        y += kBetween;
     }
-    return back || ImGui::IsKeyPressed(ImGuiKey_Escape);
 }
 
 }  // namespace sinter::ui

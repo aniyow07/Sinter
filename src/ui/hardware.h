@@ -9,9 +9,11 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace sinter::ui {
 
@@ -24,7 +26,7 @@ public:
     static constexpr float kWidth = 1280.0f, kHeight = 800.0f;
     // Every screen keeps to these edges, and starts its content below the header.
     static constexpr float kLeft = 52.0f, kRight = 1228.0f, kTop = 128.0f;
-    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Detach, Attach };  // Detach: out to a window of its own; Attach: back
+    enum class Icon { Play, Stop, Record, Undo, Redo, Help, Visuals, Settings, Detach, Attach };  // Detach: out to a window of its own; Attach: back
     enum class Align { Left, Centre, Right };
     enum class Key { Plain, Main, Dark, Warn };  // Main: the lit colour
 
@@ -36,6 +38,7 @@ public:
     struct Faceplate {
         float width = kWidth, height = kHeight;
         Box tipLine = kMessageLine;
+        bool plate = true;  // false: only the parts, over what is behind the window
     };
     // A window over the whole app with the faceplate. end() always follows begin().
     void begin(const char* id);  // the app's faceplate
@@ -52,18 +55,31 @@ public:
     // The widest of the sizes up to `size` at which all these labels fit `width` without shrinking
     // on their own: for a row of keys that should look alike.
     float fit(std::span<const std::string_view> labels, TextKind kind, float size, float width) const;
-    // The logo and the little screen, the same on every screen but the start.
-    void header(std::string_view first, std::string_view second);
-    static constexpr Box kHeaderScreen{250.0f, 28.0f, 470.0f, 84.0f};
-    bool backKey();  // in the header's corner; also Esc
+    float textWidth(std::string_view text, TextKind kind, float size) const;  // what it takes unshrunk
+    // What the mix plays now: on every page at the right of the little screen, and in the lights
+    // under the logo. Set before the page is drawn.
+    struct Playing {
+        std::string tempo, key;  // empty: not shown
+        int lights = 0;          // one for each beat of a bar
+        int lit = -1;            // the beat heard now; -1: stopped
+    };
+    static constexpr int kMostLights = 4;  // room under the logo
+    void show(Playing playing) { playing_ = std::move(playing); }
+    // The logo, the lights and the little screen, the same on every page but the start.
+    void header(std::string_view first, std::string_view second, float secondSize = 24.0f);
+    static constexpr float kFacts = 116.0f;  // the width of the tempo and the key in it
+    static constexpr Box kHeaderScreen{216.0f, 28.0f, 504.0f, 84.0f};  // from the line the pads start at
+    static constexpr float kHeaderKey = 42.0f, kHeaderKeyHeight = 56.0f;  // the keys beside it
     void logo(float x, float y, float size) { text({x, y, 420.0f, size}, "sinter", TextKind::Logo, size, theme_.text); }
     void screen(const Box& box, std::string_view first, std::string_view second);  // the little screen
     void panel(const Box& box);             // an empty little screen
     void well(const Box& box);              // the dark recess behind pads and rows
     void row(const Box& box);               // a raised strip in a well
     void nameLabel(const Box& box, std::string_view name, float size, float tilt = 0.0f, bool onRow = false);
-    bool key(const char* id, const Box& box, std::string_view label, float size = 20.0f, Key kind = Key::Plain);
-    bool iconKey(const char* id, const Box& box, Icon icon, Key kind = Key::Plain, bool live = true);  // not live: dim
+    bool key(const char* id, const Box& box, std::string_view label, float size = 20.0f, Key kind = Key::Plain, bool live = true);  // not live: dim
+    // A key's label shrinks to fit the key less this much (see fit()).
+    static float keyMargin(float width) { return std::min(12.0f, width * 0.2f); }
+    bool iconKey(const char* id, const Box& box, Icon icon, Key kind = Key::Plain, bool live = true);
     void tip(std::string_view text);  // when the mouse rests on the last key or pad: in the line at the bottom
     bool tipShown() const { return tipShown_; }
     void meter(const Box& box, float level);  // upright; level: peak, 1 = full scale
@@ -104,6 +120,7 @@ private:
     const Theme& theme_;
     const FontSet& set_;
     float textSize_;
+    Playing playing_;
     float scale_ = 1.0f;
     Box tipLine_ = kMessageLine;
     bool tipShown_ = false;

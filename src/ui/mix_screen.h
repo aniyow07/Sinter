@@ -13,7 +13,6 @@ namespace sinter::ui {
 
 class MixScreen {
 public:
-    enum class Action { None, Back, Visuals };
     struct Context {
         session::MixSession& mix;
         Mixer& mixer;
@@ -22,7 +21,7 @@ public:
         EffectControls& effects;
         dsp::HoldEffects::Held held;  // playing now
     };
-    Action draw(Hardware& hw, const Context& c);
+    void draw(Hardware& hw, const Context& c);
     dsp::HoldEffects::Held heldEffects() const { return held_; }  // with the mouse, this frame
 
 private:

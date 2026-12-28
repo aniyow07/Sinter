@@ -1,5 +1,7 @@
 #include "ui/song_list_view.h"
 
+#include "ui/layout.h"
+
 #include <algorithm>
 #include <ctime>
 
@@ -7,7 +9,7 @@ namespace sinter::ui {
 
 namespace {
 
-constexpr float kGap = 6.0f, kHeading = 38.0f, kBarWidth = 18.0f;
+constexpr float kGap = layout::kNear, kHeading = 38.0f, kBarWidth = 18.0f;
 
 const char* sortName(library::SongSort s)
 {
@@ -52,7 +54,7 @@ void SongListView::drawBar(Hardware& hw, float x, float y, float w, bool match)
     frame_ = ImGui::GetFrameCount();
     followTyping();
     const float sortWidth = 190.0f, clearWidth = 96.0f;
-    const float boxWidth = w - sortWidth - clearWidth - 24.0f;
+    const float boxWidth = w - sortWidth - clearWidth - 2.0f * kGap;
     const std::string before = search_.data();
     hw.input("##search", {x, y, boxWidth, kBarHeight}, search_.data(), search_.size(), 24.0f, focus_, true);
     focus_ = false;
@@ -64,8 +66,8 @@ void SongListView::drawBar(Hardware& hw, float x, float y, float w, bool match)
         const Rgb ink = hw.theme().lcdText;
         hw.text({x + 24.0f, y, boxWidth - 48.0f, kBarHeight}, "Search a song, key or tempo", TextKind::Lcd, 22.0f, ink);
     }
-    if (hw.key("clear", {x + boxWidth + 12.0f, y, clearWidth, kBarHeight - 4.0f}, "Clear", 18.0f)) search_.fill('\0');
-    if (hw.key("sort", {x + w - sortWidth, y, sortWidth, kBarHeight - 4.0f}, sortName(sort()), 18.0f)) {
+    if (hw.key("clear", {x + boxWidth + kGap, y, clearWidth, kBarHeight - layout::kKeyEdge}, "Clear", 18.0f)) search_.fill('\0');
+    if (hw.key("sort", {x + w - sortWidth, y, sortWidth, kBarHeight - layout::kKeyEdge}, sortName(sort()), 18.0f)) {
         sort_ = static_cast<library::SongSort>((static_cast<int>(sort()) + 1) % (match ? 5 : 4));
         scroll_ = 0.0f;
     }
@@ -122,9 +124,9 @@ void SongListView::drawList(Hardware& hw, const Box& well, std::span<const libra
     ImGui::PopClipRect();
 
     if (most > 0.0f) {  // the scroll bar
-        const float length = std::max(50.0f, well.h * well.h / total), room = well.h - 2.0f * kGap - length;
+        const float track = well.h - 2.0f * kGap, length = std::max(50.0f, track * well.h / total), room = track - length;
         const float x = well.x + well.w - kGap - kBarWidth;
-        hw.area("scroll", {x, well.y + kGap, kBarWidth, well.h - 2.0f * kGap});
+        hw.area("scroll", {x, well.y + kGap, kBarWidth, track});
         const float mouse = (ImGui::GetMousePos().y - hw.at(0.0f, well.y + kGap).y) / hw.scale();
         const float top = scroll_ / most * room;
         if (ImGui::IsItemActivated()) grab_ = mouse >= top && mouse <= top + length ? mouse - top : length * 0.5f;

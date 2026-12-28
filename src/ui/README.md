@@ -7,8 +7,12 @@ ImGui panels (see `docs/DESIGN.md`, Features 3) and the beat visuals (Features 9
 | `theme.h/.cpp` | The 12 themes: colours of the same hardware sampler. Pure data. |
 | `fonts.h/.cpp` | The 4 font sets and loading them from `assets/fonts`. |
 | `hardware.h/.cpp` | `Hardware`: draws and clicks the sampler's parts (faceplate, keys, little screen, labels) on a 1280 x 800 faceplate scaled to the window. |
+| `layout.h` | The spacing every page keeps to: gaps inside and between groups, and the lines the pages share. Use these, not numbers of your own. |
+| `pages.h/.cpp` | The pages and the ways between them (where Esc leads, which need a project). Pure, unit tested. |
+| `nav_bar.h/.cpp` | `NavBar`: the bottom row on every page: the pages, undo, how a pad comes in, record, play; and their shortcuts. |
+| `now_playing.h/.cpp` | What the mix plays: its tempo, key and beat, at the top of every page. |
 | `start_screen.h/.cpp` | `StartScreen`: continue, new, open, rename, delete a project. |
-| `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems), volumes, sections, play. |
+| `jam_screen.h/.cpp` | `JamScreen`: the pad grid (rows: songs, columns: stems), volumes, sections. |
 | `scene_keys.h/.cpp` | The scene row of the jam screen: go to, save and empty scenes; play them in order by themselves. |
 | `effect_keys.h/.cpp` | The hold effects as keys, on the jam and mix screens. |
 | `help_screen.h/.cpp` | `HelpScreen`: the keys and mouse moves. |

@@ -10,7 +10,7 @@ namespace sinter::ui {
 
 class HelpScreen {
 public:
-    bool draw(Hardware& hw, const EffectTabs& tabs);  // true: back
+    void draw(Hardware& hw, const EffectTabs& tabs);
 };
 
 }  // namespace sinter::ui

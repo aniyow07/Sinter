@@ -67,6 +67,8 @@ void Hardware::begin(const char* id, const Faceplate& face)
                std::floor(view->Pos.y + (view->Size.y - face.height * scale_) * 0.5f)};
     tipLine_ = face.tipLine;
 
+
+    if (!face.plate) return;
     // The faceplate fills the whole window, whatever its shape.
     const ImVec2 far(view->Pos.x + view->Size.x, view->Pos.y + view->Size.y);
     draw_->AddRectFilled(view->Pos, far, colour(theme_.body));
@@ -125,15 +127,23 @@ float Hardware::fit(std::span<const std::string_view> labels, TextKind kind, flo
     return widest > room ? size * room / widest : size;
 }
 
-void Hardware::header(std::string_view first, std::string_view second)
+float Hardware::textWidth(std::string_view text, TextKind kind, float size) const
 {
-    logo(kLeft, 44.0f, 40.0f);
-    screen(kHeaderScreen, first, second);
+    return fonts_.font(set_, kind)->CalcTextSizeA(pixels(kind, size), FLT_MAX, 0.0f, text.data(), text.data() + text.size()).x / scale_;
 }
 
-bool Hardware::backKey()
+void Hardware::header(std::string_view first, std::string_view second, float secondSize)
 {
-    return key("back", {kRight - 130.0f, 42.0f, 130.0f, 56.0f}, "Back", 20.0f, Key::Main);
+    logo(kLeft, 44.0f, 40.0f);
+    for (int i = 0; i < playing_.lights; ++i) led({kLeft + 2.0f + static_cast<float>(i) * 30.0f, 96.0f, 14.0f, 14.0f}, i == playing_.lit);
+    constexpr Box b = kHeaderScreen;
+    panel(b);
+    constexpr float line = (b.h - 24.0f) * 0.5f, left = b.x + 22.0f, y = b.y + 12.0f, all = b.w - 44.0f, words = all - kFacts - 12.0f;
+    const Rgb ink = theme_.lcdText;
+    text({left, y, playing_.tempo.empty() ? all : words, line}, first, TextKind::Lcd, 24.0f, ink);
+    text({left, y + line, playing_.key.empty() ? all : words, line}, second, TextKind::Lcd, secondSize, ink);
+    text({left + all - kFacts, y, kFacts, line}, playing_.tempo, TextKind::Lcd, 24.0f, ink, Align::Right);
+    text({left + all - kFacts, y + line, kFacts, line}, playing_.key, TextKind::Lcd, 20.0f, ink, Align::Right);
 }
 
 float Hardware::eased(Ease what, float target) const
@@ -206,10 +216,7 @@ void Hardware::nameLabel(const Box& b, std::string_view name, float size, float 
     }
     const Rgb ink = printed && onRow ? theme_.padText : theme_.labelText;
     // A long name takes two lines where there is room for them.
-    const auto width = [&](std::string_view s, float at) {
-        const float px = pixels(TextKind::Name, at);
-        return fonts_.font(set_, TextKind::Name)->CalcTextSizeA(px, FLT_MAX, 0.0f, s.data(), s.data() + s.size()).x / scale_;
-    };
+    const auto width = [&](std::string_view s, float at) { return textWidth(s, TextKind::Name, at); };
     const float room = b.w - 2.0f * pad;
     const float two = std::min(size, 17.0f);
     if (b.h >= 44.0f && width(name, size) > room) {
@@ -257,12 +264,13 @@ Rgb Hardware::face(const Box& b, Key kind, bool live)
     return ink;
 }
 
-bool Hardware::key(const char* id, const Box& b, std::string_view label, float size, Key kind)
+bool Hardware::key(const char* id, const Box& b, std::string_view label, float size, Key kind, bool live)
 {
     const bool clicked = area(id, b);
-    const Rgb ink = face(b, kind, true);
-    text({b.x + 6.0f, b.y + keyDown_, b.w - 12.0f, b.h}, label, TextKind::Plain, size, ink, Align::Centre);
-    return clicked;
+    const Rgb ink = face(b, kind, live);
+    const float margin = keyMargin(b.w);
+    text({b.x + margin * 0.5f, b.y + keyDown_, b.w - margin, b.h}, label, TextKind::Plain, size, ink, Align::Centre);
+    return live && clicked;
 }
 
 bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool live)
@@ -276,6 +284,21 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
     case Icon::Stop: draw_->AddRectFilled(at(x - r * 0.85f, y - r * 0.85f), at(x + r * 0.85f, y + r * 0.85f), c); break;
     case Icon::Record: draw_->AddCircleFilled(at(x, y), r * scale_, c); break;
     case Icon::Help: text(Box{b.x, b.y + keyDown_, b.w, b.h}, "?", TextKind::Plain, 24.0f, ink, Align::Centre); break;
+    case Icon::Visuals: {  // the bars that jump with the music
+        constexpr float kHigh[] = {8.0f, 17.0f, 12.0f, 20.0f};
+        for (int i = 0; i < 4; ++i) {
+            const float left = x - 10.5f + static_cast<float>(i) * 5.5f;
+            draw_->AddRectFilled(at(left, y + 10.0f - kHigh[i]), at(left + 4.0f, y + 10.0f), c);
+        }
+        break;
+    }
+    case Icon::Settings:  // a cogwheel
+        for (int i = 0; i < 8; ++i) {
+            const float a = static_cast<float>(i) * std::numbers::pi_v<float> / 4.0f;
+            draw_->AddLine(at(x + std::cos(a) * 6.5f, y + std::sin(a) * 6.5f), at(x + std::cos(a) * 11.0f, y + std::sin(a) * 11.0f), c, 4.2f * scale_);
+        }
+        draw_->AddCircle(at(x, y), 6.2f * scale_, c, 0, 3.6f * scale_);
+        break;
     case Icon::Undo:
     case Icon::Redo: {  // an arrow that curves back
         const float side = icon == Icon::Undo ? -1.0f : 1.0f;

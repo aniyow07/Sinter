@@ -15,7 +15,7 @@ namespace sinter::ui {
 
 class StartScreen {
 public:
-    enum class Action { None, OpenedProject, Library, Settings };
+    enum class Action { None, OpenedProject };
 
     void show()  // read the project list again
     {
@@ -23,6 +23,7 @@ public:
         naming_ = false;
     }
     Action draw(Hardware& hw, session::ProjectSession& projects);
+    bool typing() const { return naming_ || panel_ == Panel::Rename; }  // a name: Esc stops that
 
 private:
     enum class Panel { None, More, Rename, Delete };

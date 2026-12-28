@@ -1,5 +1,7 @@
 #include "ui/effect_keys.h"
 
+#include "ui/layout.h"
+
 #include <algorithm>
 #include <cmath>
 #include <span>
@@ -22,12 +24,12 @@ bool hovered() { return ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedB
 // The family tabs. While a key is dragged, resting on a tab opens it.
 void drawTabs(Hardware& hw, const Box& box, Effects::Held lit, EffectControls& controls, Target& target)
 {
-    constexpr float kGap = 6.0f;
+    constexpr float kGap = layout::kJoined;
     constexpr int kTabs = EffectTabs::kTabs;
     const float w = (box.w + kGap) / static_cast<float>(kTabs) - kGap;
     std::array<std::string_view, kTabs> names;
     for (int t = 0; t < kTabs; ++t) names[static_cast<size_t>(t)] = EffectTabs::kNames[static_cast<size_t>(t)];
-    const float size = hw.fit(names, TextKind::Plain, 16.0f, w - 8.0f);
+    const float size = hw.fit(names, TextKind::Plain, 16.0f, w - Hardware::keyMargin(w));
     for (int t = 0; t < kTabs; ++t) {
         const Box b{box.x + static_cast<float>(t) * (w + kGap), box.y, w, box.h};
         ImGui::PushID(t);
@@ -50,13 +52,13 @@ void drawTabs(Hardware& hw, const Box& box, Effects::Held lit, EffectControls& c
 Effects::Held drawTabKeys(Hardware& hw, const Box& box, int columns, float textSize, int tab, Effects::Held lit, EffectControls& controls,
                           Target& target)
 {
-    constexpr float kGap = 10.0f;
+    constexpr float kGap = layout::kNear, kRowGap = layout::kNearRow;
     constexpr int kKeys = EffectTabs::kPerTab;
     const int rows = (kKeys + columns - 1) / columns;
     const float w = (box.w + kGap) / static_cast<float>(columns) - kGap;
-    const float h = (box.h + kGap) / static_cast<float>(rows) - kGap;
+    const float h = (box.h + kRowGap) / static_cast<float>(rows) - kRowGap;
     const auto place = [&](int i) {
-        return Box{box.x + static_cast<float>(i % columns) * (w + kGap), box.y + static_cast<float>(i / columns) * (h + kGap), w, h};
+        return Box{box.x + static_cast<float>(i % columns) * (w + kGap), box.y + static_cast<float>(i / columns) * (h + kRowGap), w, h};
     };
     const bool narrow = w < 100.0f;  // the number above the name
     const int count = controls.tabs.size(tab);
@@ -147,7 +149,7 @@ Effects::Held drawEffectKeys(Hardware& hw, const Box& tabsBox, const Box& box, i
 
 void drawEffectControls(Hardware& hw, const Box& box, EffectControls& controls)
 {
-    const float gap = 8.0f, h = (box.h - gap) * 0.5f, half = (box.w - gap) * 0.5f;
+    const float gap = layout::kNear, h = (box.h - gap) * 0.5f, half = (box.w - gap) * 0.5f;
     if (hw.key("latch", {box.x, box.y, half, h}, "Latch", 16.0f, controls.latch ? Hardware::Key::Main : Hardware::Key::Plain))
         controls.latch = !controls.latch;
     hw.tip(controls.latch ? "On: press an effect to turn it on, press again to turn it off" : "Off: an effect plays while you hold its key");

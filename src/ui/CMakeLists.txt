@@ -13,6 +13,7 @@ add_library(sinter_ui STATIC
   help_screen.h
   jam_screen.cpp
   jam_screen.h
+  layout.h
   library_map.cpp
   library_map.h
   library_screen.cpp
@@ -21,8 +22,14 @@ add_library(sinter_ui STATIC
   map_layout.h
   mix_screen.cpp
   mix_screen.h
+  nav_bar.cpp
+  nav_bar.h
   notice.cpp
   notice.h
+  now_playing.cpp
+  now_playing.h
+  pages.cpp
+  pages.h
   scene_keys.cpp
   scene_keys.h
   settings_screen.cpp

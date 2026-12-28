@@ -12,8 +12,10 @@ namespace sinter::ui {
 
 class SongPicker {
 public:
-    enum class Action { None, Done, Library };
+    enum class Action { None, Library };
     Action draw(Hardware& hw, session::MixSession& mix);
+    bool searching() const { return list_.searching(); }  // then Esc empties the search
+    void leave() { note_.clear(); }                       // another page is shown
 
 private:
     SongListView list_;

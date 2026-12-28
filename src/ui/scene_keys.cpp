@@ -1,5 +1,7 @@
 #include "ui/scene_keys.h"
 
+#include "ui/layout.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -70,7 +72,7 @@ void drawSceneKeys(Hardware& hw, const Box& label, const Box& keys, session::Mix
                    Notice& notice)
 {
     drawChain(hw, label, mix, notice);
-    const float gap = 8.0f, w = (keys.w + gap) / static_cast<float>(project::kScenes) - gap;
+    const float gap = layout::kNear, w = (keys.w + gap) / static_cast<float>(project::kScenes) - gap;
     const auto coming = clock.playing ? mix.sceneComing() : std::nullopt;
     const int now = coming && mix.sceneWaiting() ? -1 : mix.sceneNow();  // the pads show the coming one already
     const bool flash = std::fmod(std::max(0.0, clock.beat), 1.0) < 0.5;  // on each beat

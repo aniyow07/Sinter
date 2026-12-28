@@ -1,6 +1,7 @@
 #include "ui/song_picker.h"
 
 #include "analysis/key_detector.h"
+#include "ui/layout.h"
 
 #include <cstdio>
 #include <utility>
@@ -10,7 +11,12 @@ namespace sinter::ui {
 
 namespace {
 
-constexpr Box kWell{52.0f, 200.0f, 1176.0f, 478.0f};
+using namespace layout;
+
+constexpr float kLeft = Hardware::kLeft, kWide = Hardware::kRight - kLeft;
+constexpr float kRow = 44.0f, kRowY = kContentEnd - kKeyEdge - kRow;  // under the list
+constexpr float kListY = kTitle + SongListView::kBarHeight + kApart;
+constexpr Box kWell{kLeft, kListY, kWide, kRowY - kApart - kListY};
 
 std::string facts(const library::ListedSong& song)
 {
@@ -44,14 +50,9 @@ SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
 
     const Theme& t = hw.theme();
     Action action = Action::None;
-    const bool searched = list_.searching();  // then Esc empties the search, and does not leave
-    list_.drawBar(hw, 52.0f, 132.0f, 1176.0f, lead != nullptr);
+    list_.drawBar(hw, kLeft, kTitle, kWide, lead != nullptr);
     const int picked = static_cast<int>(mix.projectSongs().size());
     hw.header("Choose the songs", picked == 1 ? "1 song chosen" : std::to_string(picked) + " songs chosen");
-    if (hw.key("done", {1024.0f, 42.0f, 204.0f, 56.0f}, "Start", 26.0f, Hardware::Key::Main) || (!searched && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-        action = Action::Done;
-        note_.clear();
-    }
 
     list_.drawList(
         hw, kWell, songs, [](size_t) { return SongListView::kRowHeight; },
@@ -70,21 +71,26 @@ SongPicker::Action SongPicker::draw(Hardware& hw, session::MixSession& mix)
             SongListView::fitLamp(hw, {b.x + 18.0f, b.y + b.h * 0.5f - 8.0f, 12.0f, 12.0f}, songs[i].fit);
             ImGui::PopID();
         });
-    if (lead && note_.empty()) {
-        const std::pair<Rgb, const char*> keys[] = {{kFitGood, "Fits well"}, {kFitFair, "Okay"}, {kFitPoor, "Hard to fit"}};
-        float x = 270.0f;
-        for (const auto& [colour, name] : keys) {
-            hw.lamp({x, 713.0f, 12.0f, 12.0f}, colour);
-            hw.text({x + 22.0f, 692.0f, 120.0f, 54.0f}, name, TextKind::Plain, 17.0f, t.text);
-            x += 150.0f;
+    constexpr float kAdd = 190.0f, kBeside = kLeft + kAdd + kApart;
+    if (hw.key("add", {kLeft, kRowY, kAdd, kRow}, "Add songs", 20.0f)) action = Action::Library;
+    if (!note_.empty()) {
+        hw.text({kBeside, kRowY, Hardware::kRight - kBeside, kRow}, note_, TextKind::Plain, 18.0f, t.text);
+    } else if (lead) {
+        static constexpr std::pair<Rgb, const char*> kFits[] = {{kFitGood, "Fits well"}, {kFitFair, "Okay"}, {kFitPoor, "Hard to fit"}};
+        constexpr float kSize = 17.0f, kLamp = 12.0f;
+        float x = kBeside;
+        for (const auto& [colour, name] : kFits) {
+            const float width = hw.textWidth(name, TextKind::Plain, kSize) + 1.0f;  // drawn at whole pixels
+            hw.lamp({x + 2.0f, kRowY + (kRow - kLamp) * 0.5f, kLamp, kLamp}, colour);
+            x += kLamp + 4.0f + kNear;
+            hw.text({x, kRowY, width, kRow}, name, TextKind::Plain, kSize, t.text);
+            x += width + kApart;
         }
-        hw.text({x, 692.0f, Hardware::kRight - x, 54.0f}, "with " + lead->title, TextKind::Plain, 17.0f, t.text);
+        hw.text({x, kRowY, Hardware::kRight - x, kRow}, "with " + lead->title, TextKind::Plain, 17.0f, t.text);
     }
     if (songs.empty())
         hw.text({kWell.x + 30.0f, kWell.y + 20.0f, kWell.w - 60.0f, 40.0f}, "Your library is empty. Press Add songs.", TextKind::Plain, 22.0f, t.padText);
 
-    if (hw.key("add", {52.0f, 692.0f, 190.0f, 54.0f}, "Add songs", 20.0f)) action = Action::Library;
-    if (!note_.empty()) hw.text({262.0f, 692.0f, 900.0f, 54.0f}, note_, TextKind::Plain, 18.0f, t.text);
     return action;
 }
 
