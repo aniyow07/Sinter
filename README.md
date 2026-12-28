@@ -91,6 +91,7 @@ Sinter is C++20 with JUCE (audio), SDL3 and Dear ImGui (window and controls), ON
 | `tests/` | C++ tests: `build\release\bin\sinter_tests.exe` |
 | `tools/` | Python tools that convert the models and check them against the originals |
 | `site/` | The showcase website with the browser demo |
+| `installer/` | The Windows setup wizard, a preview for now |
 | `docs/` | [The design](docs/DESIGN.md): how it works and why |
 
 ## Licence
