@@ -233,6 +233,7 @@ src/          each folder is its own small library (sinter_<name>) with a README
   dsp/        stretch wrapper, effects, EQ, limiter, ramps
   separation/ ONNX sessions, STFT, RoFormer and htdemucs host code, stem splitter
   analysis/   beats, key, tuning, sections, loudness, features
+  convert/    original Demucs files -> ONNX without Python, for the setup wizard
   tools/      command-line developer tools (sinter_split)
   library/    SQLite, stem cache, import queue
   project/    saved projects
@@ -241,6 +242,7 @@ src/          each folder is its own small library (sinter_<name>) with a README
   common/     lock-free queues, audio clock, logging
 tools/        Python: model export, parity tests, accuracy test; build.ps1 (dev shell + build, logged)
 models/       exported .onnx files (not committed; made by tools/export)
+installer/    the Windows setup wizard (Inno Setup)
 tests/        C++ unit tests + golden-output tests
 ```
 

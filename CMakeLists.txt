@@ -33,6 +33,7 @@ add_subdirectory(src/library)  # sinter_library: songs (SQLite) + stem cache + i
 add_subdirectory(src/project) # sinter_project: saved projects (one small file each)
 add_subdirectory(src/session) # sinter_session: the mix being made and the open project, without UI
 add_subdirectory(src/ui)       # sinter_ui:     ImGui panels: the library map
+add_subdirectory(src/convert) # sinter_convert: original Demucs files -> ONNX, for the setup wizard
 add_subdirectory(src/tools)    # sinter_split:  command-line developer tools
 add_subdirectory(src/app)      # sinter:        the executable (SDL3 window, ImGui)
 

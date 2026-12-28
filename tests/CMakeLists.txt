@@ -13,6 +13,7 @@ add_executable(sinter_tests
   common/test_audio_ring.cpp
   common/test_spsc_queue.cpp
   common/test_realtime_guard.cpp
+  convert/test_recipe.cpp
   dsp/test_beat_warp.cpp
   dsp/test_dj_filter.cpp
   dsp/test_echo_out.cpp
@@ -57,7 +58,7 @@ add_executable(sinter_tests
   support/wav_writer.h)
 sinter_configure_target(sinter_tests)
 
-target_link_libraries(sinter_tests PRIVATE sinter_common sinter_dsp sinter_audio sinter_separation sinter_analysis sinter_library sinter_project sinter_session sinter_ui doctest::doctest)
+target_link_libraries(sinter_tests PRIVATE sinter_common sinter_convert sinter_dsp sinter_audio sinter_separation sinter_analysis sinter_library sinter_project sinter_session sinter_ui doctest::doctest)
 target_include_directories(sinter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_test(NAME sinter_tests COMMAND sinter_tests)

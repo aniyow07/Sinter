@@ -37,6 +37,13 @@ uv run --project tools tools/export/golden_htdemucs_6s.py
 uv run --project tools --with "onnxruntime-gpu==1.23.2" tools/export/parity_songformer.py --skip-networks
 ```
 
+Recipes for the setup wizard's Demucs converter (`src/convert`), after `export_htdemucs.py`; make them again whenever that export changes:
+
+```
+uv run --project tools tools/export/make_demucs_recipe.py --model htdemucs_ft
+uv run --project tools tools/export/make_demucs_recipe.py --model htdemucs_6s
+```
+
 Parity tests against PyTorch (reports in `data/reports/`) and unit tests:
 
 ```
