@@ -1,0 +1,20 @@
+/* Text on the left, the 3D unit drawn on a canvas behind the right side, one line of facts along the bottom. */
+.hero { position: relative; display: grid; grid-template-rows: 1fr auto; min-height: clamp(640px, calc(100vh - 96px), 820px); overflow: hidden; border-bottom: 1px solid var(--line); }
+.body { display: flex; align-items: center; width: 100%; padding-top: 24px; padding-bottom: 24px; }
+.text { position: relative; z-index: 1; }
+.text h1 { white-space: nowrap; margin-bottom: 20px; }
+.text :global(.lead) { max-width: 450px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.foot { position: relative; z-index: 1; width: 100%; padding-bottom: 44px; }
+.stage { position: absolute; inset: 0; z-index: 0; }
+
+.note { margin: 0; padding-top: 22px; border-top: 1px solid var(--line); font-size: 17px; color: var(--label); }
+.note b { color: var(--text); }
+
+@media (max-width: 1000px) {
+  .hero { display: flex; flex-direction: column; min-height: 0; }
+  .body { padding-top: 48px; }
+  .text h1 { white-space: normal; }
+  .stage { position: relative; inset: auto; order: 1; height: clamp(230px, 62vw, 420px); }
+  .foot { order: 2; }
+}

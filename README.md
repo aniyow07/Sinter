@@ -4,7 +4,7 @@ Sinter is a desktop app for making mashups from your own music. Import a song an
 
 ![The Jam page: songs as rows, stems as columns](docs/images/jam.png)
 
-There is a [demo you can play in the browser](https://aniyow07.github.io/Sinter-site/). The app itself has no installer: you build it from source, on Windows with an NVIDIA GPU.
+[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter-site/). The app itself has no installer: you build it from source, on Windows with an NVIDIA GPU.
 
 ## What it does
 
@@ -90,6 +90,7 @@ Sinter is C++20 with JUCE (audio), SDL3 and Dear ImGui (window and controls), ON
 | `src/` | The app, one small library per folder, each with its own README |
 | `tests/` | C++ tests: `build\release\bin\sinter_tests.exe` |
 | `tools/` | Python tools that convert the models and check them against the originals |
+| `site/` | The showcase website with the browser demo |
 | `docs/` | [The design](docs/DESIGN.md): how it works and why |
 
 ## Licence

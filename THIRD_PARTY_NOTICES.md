@@ -31,7 +31,7 @@ SOFTWARE.
 
 ## Fonts
 
-The fonts in `assets/fonts` keep their own licences, which are next to them: the SIL Open Font License, and the Apache License 2.0 for Permanent Marker.
+The fonts in `assets/fonts` and `site/public/fonts` keep their own licences, which are next to them: the SIL Open Font License, and the Apache License 2.0 for Permanent Marker.
 
 ## Downloaded by the build, not in this repository
 
