@@ -6,6 +6,7 @@
 #include "analysis/section_model.h"
 #include "audio/audio_file.h"
 #include "dsp/loudness.h"
+#include "library/model_files.h"
 #include "library/overrides.h"
 #include "library/roles.h"
 #include "library/stem_cache.h"
@@ -124,7 +125,8 @@ Library::Settings Library::defaultSettings(std::filesystem::path cacheDir, const
 {
     return {std::move(cacheDir),       stemSplitter(modelsDir),     beatTracker(modelsDir),
             analysis::kBeatModelVersion, keyDetector(modelsDir),   analysis::kKeyModelVersion,
-            sectionFinder(modelsDir),    analysis::kSectionModelVersion, sixStemSplitter(modelsDir)};
+            hasSectionModels(modelsDir) ? sectionFinder(modelsDir) : SectionFunction{},
+            analysis::kSectionModelVersion, sixStemSplitter(modelsDir)};
 }
 
 Library::SplitFunction Library::stemSplitter(std::filesystem::path modelsDir)
@@ -708,12 +710,12 @@ bool Library::loadAnalysis(const LibraryDb& db, SongEntry& e) const
             current = false;
         }
     }
-    if (settings_.sections) {
-        e.detectedSections = db.sections(e.songId);
-        if (!sectionsCurrent(e.detectedSections)) {
-            e.detectedSections.reset();
-            current = false;
-        }
+    e.detectedSections = db.sections(e.songId);
+    // Without the model (it is optional) the saved ones stay, whatever model found them: nothing
+    // could replace them, and an open project would lose the sections it chose.
+    if (settings_.sections && !sectionsCurrent(e.detectedSections)) {
+        e.detectedSections.reset();
+        current = false;
     }
     e.overrides = db.overrides(e.songId);
     applyFixes(e);

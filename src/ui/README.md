@@ -22,6 +22,6 @@ The pages of the app, drawn with ImGui. UI thread only; reads the library and th
 | `mix_screen.h/.cpp` | `MixScreen`: record, export, hold effects, how the mix plays. |
 | `song_list_view.h/.cpp` | `SongListView`: search box, Sort key, folding groups, scrolling. |
 | `song_picker.h/.cpp` | `SongPicker`: which songs of the library the project uses. |
-| `settings_screen.h/.cpp` | Theme, fonts, text size, guitar and piano columns, sound delay, credits. |
+| `settings_screen.h/.cpp` | Theme, fonts, text size, guitar and piano columns, sound delay, credits and version. |
 | `map_layout.h/.cpp` | Where a song sits on the map and its colour: tempo folded into 80-160 BPM (log scale), key by its place on the circle of fifths (relative keys share a row), energy shade blue to red. Pure functions, unit tested. |
 | `library_map.h/.cpp` | `LibraryMap`: the "Map" window. Dots per song; click one to grab a stem (whole song or a section) and the others light up by their best part's fit score against it. Cached until the library or the grab changes. |

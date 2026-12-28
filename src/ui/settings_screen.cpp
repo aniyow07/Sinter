@@ -32,16 +32,17 @@ constexpr Box titleOver(int n, float y) { return {column(n), y - kUnderTitle, kC
 // What Sinter is made with, and the terms (docs/DESIGN.md, Model licences).
 bool drawCredits(Hardware& hw)
 {
-    hw.header("Credits", "Made with");
+    hw.header("Credits", "Sinter " SINTER_VERSION);
     static constexpr const char* kLines[] = {
-        "Song sections: SongFormer (CC BY 4.0), with its encoders MuQ (weights CC BY-NC 4.0)",
-        "and MusicFM (weights for non-commercial use). Sinter is free and non-commercial.",
-        "Stems: Mel-Band RoFormer (Kimberley Jensen), HT Demucs fine-tuned and 6-stem (MIT).",
+        "Song sections: SongFormer (CC BY 4.0), with its encoders MuQ (weights CC BY-NC 4.0,",
+        "non-commercial use only) and MusicFM (MIT).",
+        "Vocals: Mel-Band RoFormer by Kimberley Jensen (MIT).",
+        "Other stems: Demucs by Meta (code MIT; the licence of its weights is not clear).",
         "Beats and Beat 1: Beat This! (MIT). Key: drone v2 (MIT).",
         "Time-stretch and pitch: Signalsmith Stretch (MIT).",
         "Fonts (SIL Open Font License): VT323, Silkscreen, Saira, Michroma, Caveat Brush,",
         "Barlow, Share Tech Mono, Atkinson Hyperlegible. Permanent Marker (Apache License 2.0).",
-        "The font licences are in assets/fonts.",
+        "The font licences are in the fonts folder.",
     };
     float y = 160.0f;
     for (const char* line : kLines) {

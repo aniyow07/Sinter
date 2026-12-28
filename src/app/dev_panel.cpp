@@ -41,9 +41,6 @@ std::string formatTime(double seconds)
 
 const ImVec4 kErrorColor{1.0f, 0.4f, 0.4f, 1.0f};
 
-// Development layout: the models are read from the source tree (the real app ships them later).
-const std::filesystem::path kRepo = SINTER_SOURCE_DIR;
-
 std::string utf8(const std::filesystem::path& p)
 {
     const auto s = p.u8string();
@@ -62,9 +59,9 @@ std::vector<Player::Click> clicksFor(const library::BeatRecord& beats)
 } // namespace
 
 DevPanel::DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
-                   std::string audioError)
+                   std::string audioError, const std::filesystem::path& modelsDir)
     : window_(window), audio_(audio), tone_(tone), player_(player), mixer_(mixer), audioError_(std::move(audioError)),
-      library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), kRepo / "models")),
+      library_(library::Library::defaultSettings(library::Library::defaultCacheDir(), modelsDir)),
       mix_(mixer, player, library_), projects_(project::ProjectStore(project::ProjectStore::defaultFolder()), mix_)
 {
     tone_.setVolume(toneVolume_);
@@ -117,9 +114,9 @@ void DevPanel::draw()
     if (ImGui::CollapsingHeader("Credits")) {
         // The models Sinter runs, and their terms (docs/DESIGN.md, model weight licences).
         ImGui::TextUnformatted("Song sections: SongFormer (code and weights CC BY 4.0), with its two encoders:");
-        ImGui::TextUnformatted("  MuQ (weights CC BY-NC 4.0, non-commercial) and MusicFM (non-commercial weights).");
-        ImGui::TextUnformatted("  Sinter is free and non-commercial, which these terms allow with this credit.");
-        ImGui::TextUnformatted("Stems: Mel-Band RoFormer (Kimberley Jensen) and HT Demucs fine-tuned (MIT).");
+        ImGui::TextUnformatted("  MuQ (weights CC BY-NC 4.0, non-commercial use only) and MusicFM (MIT).");
+        ImGui::TextUnformatted("Vocals: Mel-Band RoFormer by Kimberley Jensen (MIT).");
+        ImGui::TextUnformatted("Other stems: Demucs by Meta (code MIT; the licence of its weights is not clear).");
         ImGui::TextUnformatted("Beats and Beat 1: Beat This! (MIT). Key: drone v2 (MIT).");
         ImGui::TextUnformatted("Time-stretch and pitch: Signalsmith Stretch (MIT).");
     }

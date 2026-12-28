@@ -43,6 +43,7 @@ add_library(sinter_ui STATIC
   theme.cpp
   theme.h)
 sinter_configure_target(sinter_ui)
+target_compile_definitions(sinter_ui PRIVATE SINTER_VERSION="${PROJECT_VERSION}")  # shown with the credits
 
 target_link_libraries(sinter_ui
   PUBLIC  sinter_session sinter_library sinter_analysis

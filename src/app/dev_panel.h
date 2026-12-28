@@ -17,6 +17,7 @@
 
 #include <array>
 #include <functional>
+#include <filesystem>
 #include <future>
 
 #include <mutex>
@@ -34,7 +35,7 @@ class ToneGenerator;
 class DevPanel {
 public:
     DevPanel(SDL_Window* window, AudioOutput& audio, ToneGenerator& tone, Player& player, Mixer& mixer,
-             std::string audioError);
+             std::string audioError, const std::filesystem::path& modelsDir);
 
     // Main thread, once per frame after ImGui::NewFrame(), whatever screen is shown: the library,
     // the mix and the open project move on.

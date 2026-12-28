@@ -8,6 +8,8 @@ add_library(sinter_library STATIC
   library.h
   library_db.cpp
   library_db.h
+  model_files.cpp
+  model_files.h
   overrides.cpp
   overrides.h
   role.h

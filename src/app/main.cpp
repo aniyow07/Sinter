@@ -7,6 +7,8 @@
 #include "audio/mixer.h"
 #include "audio/player.h"
 #include "audio/tone_generator.h"
+#include "common/app_files.h"
+#include "library/model_files.h"
 #include "session/app_settings.h"
 #include "ui/effect_keys.h"
 #include "ui/effect_tabs.h"
@@ -50,6 +52,26 @@ int fail(const char* what)
 {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Sinter", (std::string(what) + ": " + SDL_GetError()).c_str(), nullptr);
     return 1;
+}
+
+sinter::AppFiles appFiles()
+{
+    const char* base = SDL_GetBasePath();  // UTF-8, the folder of sinter.exe
+    const std::string folder = base != nullptr ? base : "";
+    return sinter::findAppFiles(std::filesystem::path(std::u8string(folder.begin(), folder.end())), SINTER_SOURCE_DIR);
+}
+
+// Without its models Sinter opens and plays what is there, but cannot add songs: say so at the start.
+void warnIfModelsMissing(SDL_Window* window, const std::filesystem::path& modelsDir)
+{
+    const auto missing = sinter::library::missingModels(modelsDir);
+    if (missing.empty()) return;
+    std::string names;
+    for (const auto& name : missing) names += (names.empty() ? "" : ", ") + name;
+    const std::string text = "Some of Sinter's models are missing: " + names +
+                             ".\n\nThe songs you already have still work, but new songs can't be added.\n"
+                             "Run Sinter's setup again to download what is missing.";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Sinter", text.c_str(), window);
 }
 
 // On every page but the library: how the songs being added come along.
@@ -160,14 +182,13 @@ int main(int, char**)
     audio.addSource(tone);
     audio.addSource(player);
     audio.addSource(mixer);
-    sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open());
+    const sinter::AppFiles files = appFiles();
+    sinter::DevPanel panel(window, audio, tone, player, mixer, audio.open(), files.models);
     panel.effectControls().tabs = sinter::ui::EffectTabs::fromIds(settings.effectTabs);
 
-    // Development layout, as the models: the fonts are read from the source tree.
-    const auto fontFolder = std::filesystem::path(SINTER_SOURCE_DIR) / "assets" / "fonts";
-    const sinter::ui::Fonts fonts(fontFolder);
+    const sinter::ui::Fonts fonts(files.fonts);
     // The effect keys can have a window of their own (on another screen).
-    sinter::EffectsWindow effectsWindow(gpu, fontFolder);
+    sinter::EffectsWindow effectsWindow(gpu, files.fonts);
     panel.effectControls().apart = settings.effectsApart;
     if (settings.effectToggles) panel.effectControls().toggles = sinter::ui::EffectTabs::togglesFromIds(*settings.effectToggles);
     sinter::dsp::HoldEffects::Held heldApart = 0;  // with the mouse, in that window
@@ -221,6 +242,7 @@ int main(int, char**)
         }
     };
 
+    warnIfModelsMissing(window, files.models);
     bool done = false;
     while (!done) {
         SDL_Event event;

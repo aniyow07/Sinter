@@ -176,7 +176,9 @@ TEST_CASE("Library imports a real song with the real splitter (optional)")
     const char* path = std::getenv("SINTER_TEST_LIBRARY_SONG");
     if (path == nullptr || *path == '\0') return;
     test::TempDir dir("library_real");
-    Library library(Library::defaultSettings(dir.path(), std::filesystem::path(SINTER_SOURCE_DIR) / "models"));
+    const char* models = std::getenv("SINTER_TEST_MODELS");  // e.g. of an installed Sinter
+    Library library(Library::defaultSettings(dir.path(), models != nullptr ? std::filesystem::path(models)
+                                                                           : std::filesystem::path(SINTER_SOURCE_DIR) / "models"));
     REQUIRE(library.import(path));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
     while (library.busy() && std::chrono::steady_clock::now() < deadline)
@@ -400,6 +402,22 @@ TEST_CASE("Library saves sections with their keys on the bar grid, finds them ag
         CHECK(library.songs()[0].sections[1].key == 19);
         CHECK(sectionCalls == 1);
         CHECK(keyCalls == 3);
+    }
+    for (const char* model : {"sections/1", "sections/2"}) {  // The model's files are gone: what was found stays, whatever model found it.
+        INFO(model);
+        Library::Settings without = settings(model, "key/1");
+        without.sections = {};
+        Library library(without);
+        CHECK_FALSE(library.findsSections());
+        waitIdle(library);
+        const SongEntry& e = library.songs()[0];
+        CHECK(e.state == SongEntry::State::Ready);
+        REQUIRE(e.sections.size() == 3);
+        CHECK(e.sections[1].start == doctest::Approx(2.5));
+        CHECK(e.sections[1].key == 19);
+        CHECK(sectionCalls == 1);
+        CHECK(keyCalls == 3);
+        CHECK(beatCalls == 1);
     }
     {  // A new section model: found again with their keys; the beats and song key are kept.
         Library library(settings("sections/2", "key/1"));

@@ -71,7 +71,8 @@ std::string facts(const library::SongEntry& song, const library::Library& librar
     if (!song.beats) return "No beats found: " + song.beatError;
     char bpm[24];
     std::snprintf(bpm, sizeof(bpm), "%.0f BPM", analysis::medianBpm(song.beats->beats));
-    return std::string(bpm) + (song.key ? ", " + analysis::keyName(song.key->key) : "");
+    return std::string(bpm) + (song.key ? ", " + analysis::keyName(song.key->key) : "") +
+           (song.sections.empty() && !library.findsSections() ? ", no sections" : "");
 }
 
 }  // namespace
@@ -166,7 +167,8 @@ void LibraryScreen::drawRow(Hardware& hw, const Context& c, const library::SongE
         song_ = opened ? 0 : song.ticket;
         open_ = Open::None;
     }
-    hw.tip(info + "\n" + song.path);
+    const bool noSections = song.state == State::Ready && song.sections.empty() && !c.library.findsSections();
+    hw.tip(noSections ? "Verses and choruses need the Sections model: run Sinter's setup again to get it" : info + "\n" + song.path);
     const float h = SongListView::kRowHeight - 2.0f;
     hw.text({b.x + 18.0f, b.y, 540.0f, h}, song.title, TextKind::Plain, 22.0f, opened ? t.lit.top : t.padText);
     hw.text({b.x + 596.0f, b.y, b.w - 596.0f - 150.0f, h}, info, TextKind::Plain, 18.0f, t.padText);

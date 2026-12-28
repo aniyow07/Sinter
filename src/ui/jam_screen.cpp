@@ -644,7 +644,9 @@ void JamScreen::drawSections(Hardware& hw, const Context& c)
     if (hw.key("sections", key, title, hw.fit(label, TextKind::Plain, 20.0f, key.w - 88.0f), now >= 0 ? Hardware::Key::Main : Hardware::Key::Plain))
         hw.openList("section list");
     hw.downArrow(key.x + key.w - 24.0f, key.y + key.h * 0.5f, now >= 0 ? hw.litText() : hw.theme().keyText);
-    hw.tip("Choose which section of the song this part plays. All: every part of this song that plays");
+    hw.tip(count == 0 && !mix.findsSections()
+               ? "Verses and choruses need the Sections model: run Sinter's setup again to get it"
+               : "Choose which section of the song this part plays. All: every part of this song that plays");
     const double part = c.heard.playing ? c.mixer.sectionProgress(chosen_, c.heard.beat) : -1.0;
     const bool landed = std::isnan(c.mixer.pendingSectionBeat(chosen_)) && std::isnan(c.mixer.pendingSwapBeat(chosen_));
     const bool running = landed && part >= 0.0 && c.heard.beat >= 0.0;  // not in the count-in

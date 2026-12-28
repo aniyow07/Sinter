@@ -60,6 +60,7 @@ public:
     std::vector<const library::SongEntry*> songs() const;
     const library::SongEntry* song(std::int64_t ticket) const;  // nullptr: none, or not usable
     const library::SongEntry* songByHash(const std::string& hash) const;
+    bool findsSections() const { return library_.findsSections(); }  // see Library
 
     // --- the project's songs ---
     // The songs chosen for the pads, in the order they were chosen. A song that a slot or the

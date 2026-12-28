@@ -9,6 +9,7 @@ add_executable(sinter_tests
   analysis/test_fit_score.cpp
   analysis/test_key_detector.cpp
   analysis/test_section_finder.cpp
+  common/test_app_files.cpp
   common/test_audio_clock.cpp
   common/test_audio_ring.cpp
   common/test_spsc_queue.cpp
@@ -32,6 +33,7 @@ add_executable(sinter_tests
   audio/test_device_playback.cpp
   library/test_library.cpp
   library/test_library_db.cpp
+  library/test_model_files.cpp
   library/test_overrides.cpp
   library/test_roles.cpp
   library/test_pad_wave.cpp

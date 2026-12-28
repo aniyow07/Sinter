@@ -137,6 +137,7 @@ public:
     // and closed after it (4.3 GB of GPU memory while it runs).
     static SectionFunction sectionFinder(std::filesystem::path modelsDir);
     // Settings with the real splitter, beat tracker, key detector and section finder.
+    // Everything above; no section finding when its models (optional) are not in `modelsDir`.
     static Settings defaultSettings(std::filesystem::path cacheDir, const std::filesystem::path& modelsDir);
     // Where the cache lives for the user: %LOCALAPPDATA%\Sinter.
     static std::filesystem::path defaultCacheDir();
@@ -153,6 +154,8 @@ public:
     // Applies what the worker reported since the last call. Call once per UI frame.
     void update();
     const std::vector<SongEntry>& songs() const { return songs_; }
+    // False when the section models are not there: new songs then get no sections.
+    bool findsSections() const { return static_cast<bool>(settings_.sections); }
     // Queues the 6-stem split of a ready 4-stem song (by ticket); it stays Ready and playable
     // meanwhile, with splittingSix set.
     // False if the song cannot be split in 6 (see canSplitInSix) or the queue is full.

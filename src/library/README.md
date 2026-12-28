@@ -7,6 +7,7 @@ appear in this module's public headers.
 | File | What it is |
 | --- | --- |
 | `library_db.h/.cpp` | `LibraryDb`: the SQLite database (`songs`, `stems`, `model_versions`, beats, key, fixes in `user_overrides` + `user_sections` + `user_roles`, `section_sets` + `sections`, `stem_features`, `stem_roles`), schema version in `PRAGMA user_version`, step-by-step upgrades. One thread only. |
+| `model_files.h/.cpp` | `missingModels`: what adding a song needs and is not there; `hasSectionModels` (optional). |
 | `overrides.h/.cpp` | Manual fixes (Beat 1, half or double tempo, key, sections) put on top of what was detected. Pure. |
 | `role.h` | `Role` (groove, low end, lead, texture): the job a stem does in a mix; `roleKey` (stored name), `roleLabel` (UI), `roleFromKey`. |
 | `pad_wave.h/.cpp` | The small waveform on a pad, from the stored features. Pure. |
