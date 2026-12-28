@@ -83,8 +83,7 @@ StartScreen::Action StartScreen::draw(Hardware& hw, session::ProjectSession& pro
     if (naming_) std::erase_if(shown_, [&](const auto& e) { return !project::nameContains(e.name, typed); });
     const int pages = std::max(1, (static_cast<int>(shown_.size()) + kRows - 1) / kRows);
     page_ = std::clamp(page_, 0, pages - 1);
-    if (!projects.error().empty())
-        hw.text(Hardware::kMessageLine, projects.error(), TextKind::Plain, 18.0f, t.text);
+    hw.message(projects.error());
 
     hw.text({594.0f, 74.0f, 380.0f, 34.0f}, typed.empty() ? "Open a project" : "Projects with that name", TextKind::Plain, 24.0f, t.text);
     hw.well({594.0f, kListY, 634.0f, kRowGap + kRows * (kRowHeight + kRowGap)});

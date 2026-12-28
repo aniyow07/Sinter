@@ -80,7 +80,7 @@ public:
     static float keyMargin(float width) { return std::min(12.0f, width * 0.2f); }
     bool iconKey(const char* id, const Box& box, Icon icon, Key kind = Key::Plain, bool live = true);
     void tip(std::string_view text);  // when the mouse rests on the last key or pad: in the line at the bottom
-    bool tipShown() const { return tipShown_; }
+    void message(std::string_view text);  // in the same line, while there is no tip
     void meter(const Box& box, float level);  // upright; level: peak, 1 = full scale
     void progress(const Box& box, float part);  // 0 to 1
     void progress(const Box& box, float part, Rgb colour);
@@ -122,7 +122,7 @@ private:
     Playing playing_;
     float scale_ = 1.0f;
     Box tipLine_ = kMessageLine;
-    bool tipShown_ = false;
+    std::string tip_, message_;  // one line for both, written in end(): whatever is drawn last, they never overlap
     ImDrawList* under_ = nullptr;  // the screen's, while a list is drawn
     float keyDown_ = 0.0f;  // how far the key drawn last is pressed
     ImVec2 origin_{0.0f, 0.0f};

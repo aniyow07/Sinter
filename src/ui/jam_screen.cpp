@@ -159,7 +159,7 @@ JamScreen::Action JamScreen::draw(Hardware& hw, const Context& c)
     for (int s = 0; note.empty() && s < Mixer::kSlots; ++s)
         if (mix.slot(s).used && mix.slot(s).ticket == 0 && !mix.slot(s).wanted.song.hash.empty())
             note = "Not in your library: " + mix.slot(s).wanted.song.title + " (" + mix.slot(s).wanted.stem + ")";
-    if (!note.empty() && !hw.tipShown()) hw.text(Hardware::kMessageLine, note, TextKind::Plain, 17.0f, hw.theme().text);
+    hw.message(note);
     return action;
 }
 

@@ -105,6 +105,7 @@ void Hardware::begin(const char* id, const Faceplate& face)
 
 void Hardware::end()
 {
+    text(tipLine_, tip_.empty() ? message_ : tip_, TextKind::Plain, 17.0f, theme_.text);
     ImGui::End();
     draw_ = nullptr;
 }
@@ -334,14 +335,14 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
 void Hardware::tip(std::string_view text)
 {
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) return;
-    std::string line;
+    tip_.clear();
     for (const char c : text) {
-        if (c == '\n') line += "   ";
-        else line += c;
+        if (c == '\n') tip_ += "   ";
+        else tip_ += c;
     }
-    this->text(tipLine_, line, TextKind::Plain, 17.0f, theme_.text);
-    tipShown_ = true;
 }
+
+void Hardware::message(std::string_view text) { message_ = text; }
 
 void Hardware::openList(const char* id) { ImGui::OpenPopup(id); }
 
