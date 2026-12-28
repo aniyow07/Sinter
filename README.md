@@ -1,32 +1,84 @@
-# Sinter
+<p align="center">
+  <img src="docs/images/banner.png" width="1280" alt="Sinter: play parts of different songs together, in time and in key">
+</p>
 
-Sinter is a desktop app for making mashups from your own music. Import a song and Sinter splits it into vocals, drums, bass and other on your GPU. Then you play parts from different songs together, all locked to one tempo and one key.
+<p align="center">
+  <a href="https://github.com/aniyow07/Sinter/releases"><img src="docs/images/key-download.png" height="44" alt="Download for Windows"></a>&nbsp;
+  <a href="https://aniyow07.github.io/Sinter/"><img src="docs/images/key-demo.png" height="44" alt="Play the demo in the browser"></a>&nbsp;
+  <a href="https://www.youtube.com/watch?v=GYJm41g2cJM"><img src="docs/images/key-video.png" height="44" alt="Watch the video"></a>
+</p>
 
-![The Jam page: songs as rows, stems as columns](docs/images/jam.png)
+Sinter is a Windows app for making mashups from your own music. Give it a song and it splits it into vocals, drums, bass and other on your graphics card. Then you play the drums of one song under the vocals of another, and everything stays on one tempo and in one key.
 
-[Watch it in action](https://www.youtube.com/watch?v=GYJm41g2cJM), or [play a small demo in the browser](https://aniyow07.github.io/Sinter/). To use the app, [install it](#install) on Windows.
+![The Jam page: songs as rows, stems as columns, lit pads are playing](docs/images/jam.png)
 
-## What it does
+## How it works
 
-- **Splits any song into stems:** vocals, drums, bass and other, or guitar and piano too. Everything runs on your PC.
-- **Keeps parts in time and in key.** Sinter finds each song's beats, key and sections, then stretches and shifts every part to fit. You can correct anything it gets wrong.
-- **Swaps on the bar.** Press a pad and the new part comes in on the next bar line, without a click.
-- **Mixes by section:** the drums from one song's chorus under another song's verse.
-- **Finds what fits.** It suggests parts that match what is playing, and Shuffle picks a new combination for you.
-- **Scenes:** save up to eight setups and switch the whole mix at once, or let them play in order.
-- **21 effects** to hold or latch, such as stutter, tape stop, echo and filter sweeps.
-- **Records and exports** to WAV or FLAC.
+![Vocals and drums of song A and bass and other of song B, lined up on the same bars at 120 BPM in F sharp minor](docs/images/parts.png)
+
+1. **Split.** Each song becomes four stems, or six with guitar and piano. This happens once per song, on your PC.
+2. **Line up.** Sinter finds the beats, the key and the sections, then stretches and shifts every part to fit. You can correct anything it gets wrong.
+3. **Jam.** Every pad is one part of one song. Press it and it comes in on the next bar line, without a click.
+
+## What you can do with it
+
+- **Mix by section:** the drums from one song's chorus under another song's verse.
+- **Find what fits.** Sinter suggests parts that match what is playing, and Shuffle picks a new combination for you.
+- **Save scenes,** up to eight, and switch the whole mix at once or let them play in order.
+- **Hold an effect.** There are 21, such as stutter, tape stop, echo and filter sweeps.
+- **Record or export** to WAV or FLAC.
 
 ## Install
 
-Download `SinterSetup.exe` from [Releases](https://github.com/aniyow07/Sinter/releases) and run it. It installs Sinter for you alone, without administrator rights, and downloads the models: up to about 4.5 GB.
+Sinter needs 64-bit Windows. An NVIDIA RTX card with driver 580 or newer is strongly recommended: without one, splitting a single song can take about an hour.
 
-- Windows, 64-bit. An NVIDIA RTX card with driver 580 or newer is strongly recommended: without one, splitting a single song can take about an hour.
-- The setup is new and not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+1. Download `SinterSetup.exe` from [Releases](https://github.com/aniyow07/Sinter/releases) and run it. It needs no administrator rights and downloads the models for you, up to about 4.5 GB.
+2. Make a new project and drop in some MP3, WAV or FLAC files. A song takes about three minutes to prepare on an RTX 5050, and only the first time.
+3. Choose the songs you want, then press pads on the Jam page. Space plays and stops, F1 shows all keys.
 
-The rest of this page is for building Sinter yourself.
+> [!NOTE]
+> Version 0.1.0 is a test release that has only been tried on the PC it was made on. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
-## What you need to build it
+Your library is kept in `%LOCALAPPDATA%\Sinter`, projects in `Documents\Sinter` and recordings in `Music\Sinter`. Sinter never changes your original files.
+
+## Under the hood
+
+Sinter is native C++20, with no browser inside and no cloud.
+
+- **Audio that never waits.** Stretching and pitch shifting happen ahead of time on another thread. The audio callback only mixes: it never allocates, locks or reads a file, and debug builds stop if it allocates.
+- **Models without Python.** The networks run in C++ through ONNX Runtime, and each exported one is checked against its PyTorch original.
+- **Two models for cleaner stems.** Mel-Band RoFormer takes out the vocals, then HT Demucs splits the rest.
+- **Beats that hold for a whole song.** Beat This! finds the beats, and Sinter's own bar decoder keeps Beat 1 from slipping.
+
+| Part | Built with |
+| --- | --- |
+| Audio | JUCE, Signalsmith Stretch |
+| Window and controls | SDL3, Dear ImGui |
+| Models | ONNX Runtime, CUDA |
+| Library | SQLite |
+
+[The design document](docs/DESIGN.md) explains how it works and why.
+
+<details>
+<summary><b>What is in each folder</b></summary>
+
+| Folder | What is in it |
+| --- | --- |
+| `src/` | The app, one small library per folder, each with its own README |
+| `tests/` | C++ tests: `build\release\bin\sinter_tests.exe` |
+| `tools/` | Build scripts, and Python tools that convert the models and check them against the originals |
+| `site/` | The showcase website with the browser demo |
+| `installer/` | The Windows setup wizard (Inno Setup), built with `tools/build_installer.ps1`. It installs the app and downloads the models |
+| `docs/` | [The design](docs/DESIGN.md): how it works and why |
+
+</details>
+
+## Build it yourself
+
+You only need this to work on Sinter. To use it, [install it](#install).
+
+<details>
+<summary><b>What you need</b></summary>
 
 - Windows, 64-bit, with an NVIDIA RTX GPU. It is developed on a card with 8 GB of memory. Without a usable GPU it falls back to the CPU, which is much slower.
 - [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ workload, including CMake 4.0 or newer and Ninja
@@ -34,7 +86,10 @@ The rest of this page is for building Sinter yourself.
 - [uv](https://docs.astral.sh/uv/) and Git, to prepare the models
 - About 5 GB of disk space for the models, plus several more for the build and the Python packages
 
-## Build
+</details>
+
+<details>
+<summary><b>Build the app</b></summary>
 
 ```powershell
 git clone https://github.com/aniyow07/Sinter.git
@@ -44,7 +99,10 @@ powershell -File tools\build.ps1 -Preset release
 
 The first build downloads the libraries it needs. The app is then at `build\release\bin\sinter.exe`. It reads its fonts and models from this folder, so keep the folder where it is.
 
-## Get the models
+</details>
+
+<details>
+<summary><b>Get the models</b></summary>
 
 The models are not in this repository. These steps download each one from its authors and convert it for Sinter. Run them once, from the `Sinter` folder.
 
@@ -82,26 +140,7 @@ cd ../../../../..
 uv run --project tools tools/export/export_songformer.py
 ```
 
-## Use it
-
-1. Start `sinter.exe` and make a new project.
-2. Drop in some MP3, WAV or FLAC files. A song takes about three minutes to prepare on an RTX 5050, and only the first time.
-3. Choose the songs you want, then press pads on the Jam page. Space plays and stops.
-
-Press F1 in the app for all keys. Your library is kept in `%LOCALAPPDATA%\Sinter`, projects in `Documents\Sinter` and recordings in `Music\Sinter`. Sinter never changes your original files.
-
-## How it is built
-
-Sinter is C++20 with JUCE (audio), SDL3 and Dear ImGui (window and controls), ONNX Runtime (models), Signalsmith Stretch (tempo and pitch) and SQLite (library). Heavy work happens ahead of time on other threads, so the audio callback never waits, allocates or locks.
-
-| Folder | What is in it |
-| --- | --- |
-| `src/` | The app, one small library per folder, each with its own README |
-| `tests/` | C++ tests: `build\release\bin\sinter_tests.exe` |
-| `tools/` | Build scripts, and Python tools that convert the models and check them against the originals |
-| `site/` | The showcase website with the browser demo |
-| `installer/` | The Windows setup wizard (Inno Setup), built with `tools/build_installer.ps1`. It installs the app and downloads the models |
-| `docs/` | [The design](docs/DESIGN.md): how it works and why |
+</details>
 
 ## Licence
 
