@@ -33,6 +33,10 @@ SOFTWARE.
 
 The fonts in `assets/fonts` and `site/public/fonts` keep their own licences, which are next to them: the SIL Open Font License, and the Apache License 2.0 for Permanent Marker.
 
+## Demo clips
+
+The clips in `site/public/audio` are short excerpts of songs by Daft Punk, used only to demonstrate the app. All rights belong to their owners. Sinter's licence does not cover them.
+
 ## Downloaded by the build, not in this repository
 
 | Library | Licence |

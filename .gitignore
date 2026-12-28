@@ -29,6 +29,7 @@ data/
 *.ogg
 *.m4a
 *.aiff
+!site/public/audio/**/*.mp3
 
 # Python
 tools/.venv/

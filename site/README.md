@@ -70,6 +70,7 @@ src/
   look/       the light/dark look and its switch
   styles/     global CSS; tokens.css holds every colour and font
 public/
+  audio/      demo clips, one folder per song with four stem files
   fonts/      the app's fonts, with their licences
   shots/      screenshots of the desktop app
 ```
@@ -93,9 +94,6 @@ public/
 Every push to `main` that changes `site/` runs `.github/workflows/pages.yml`.
 It runs the tests and the linter, builds the site with the `/Sinter/` base
 path, and publishes it to GitHub Pages.
-
-The demo clips are not in this repository. The page loads them from the address
-in `src/demo/catalog.ts`.
 
 ## Credits
 

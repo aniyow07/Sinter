@@ -1,5 +1,5 @@
 // What the demo can play: 16-bar clips of each song, split by Sinter and
-// locked offline to one tempo and key. The clips are not in this repository.
+// locked offline to one tempo and key, under public/audio/<id>/<stem>.mp3.
 
 export const DEMO = { title: 'Daft Punk jam', bpm: 120, key: 'F# minor', bars: 16 } as const;
 
@@ -37,9 +37,8 @@ export const SONGS: readonly Song[] = [
 /** How many songs the jam holds at once: the 3D unit in the hero has four rows. */
 export const ROWS = 4;
 
-/** Where the clips are served from: they live apart from the code. */
-const CLIPS = 'https://aniyow07.github.io/Sinter-site/audio/';
-export const clipUrl = (song: Song, stem: Stem): string => `${CLIPS}${song.id}/${stem.id}.mp3`;
+/** Where a stem clip lives on the site. */
+export const clipUrl = (song: Song, stem: Stem): string => `${import.meta.env.BASE_URL}audio/${song.id}/${stem.id}.mp3`;
 
 /** Loop regions of the clip, in bars: the section keys of the demo. */
 export const SECTIONS = [

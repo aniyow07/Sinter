@@ -99,7 +99,7 @@ Sinter's code is under the [GNU AGPL v3](LICENSE). Code, fonts, libraries and mo
 
 **The section models (MuQ and MusicFM) are for non-commercial use only**, so Sinter with those models is too.
 
-Sinter comes with no music. Use songs you have the right to use, and check the rights before you share a mix.
+The app comes with no music. Use songs you have the right to use, and check the rights before you share a mix.
 
 ## Credits
 

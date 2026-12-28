@@ -5,7 +5,7 @@ Sinter is a native C++20 desktop music mashup app: import any song, split it int
 ## Code
 
 - One static library per `src/` folder, each with a README that lists its files. A folder's `CMakeLists.txt` says what it may depend on.
-- Commit only source, configs and tests. Never commit models, stems, caches, build output, audio, `data/` or secrets.
+- Commit only source, configs and tests. Never commit models, stems, caches, build output, audio (except the demo clips in `site/public/audio/`), `data/` or secrets.
 - Keep `docs/DESIGN.md` and the folder READMEs in sync with the code.
 
 ## Engine rules (non-negotiable)
