@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
 
-project(sinter VERSION 0.1.0 LANGUAGES C CXX)
+project(sinter VERSION 0.1.1 LANGUAGES C CXX)
 
 # First target: Windows, 64-bit MSVC. Fail early in the wrong shell or with the wrong compiler.
 if(NOT MSVC)

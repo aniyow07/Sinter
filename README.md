@@ -39,7 +39,7 @@ Sinter needs 64-bit Windows. An NVIDIA RTX card with driver 580 or newer is stro
 3. Choose the songs you want, then press pads on the Jam page. Space plays and stops, F1 shows all keys.
 
 > [!NOTE]
-> Version 0.1.0 is a test release that has only been tried on the PC it was made on. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
+> Version 0.1.1 is an early test release, tried on two PCs so far. The setup is not signed, so Windows may warn about an unknown publisher: choose "More info", then "Run anyway".
 
 Your library is kept in `%LOCALAPPDATA%\Sinter`, projects in `Documents\Sinter` and recordings in `Music\Sinter`. Sinter never changes your original files.
 
