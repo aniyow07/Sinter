@@ -15,7 +15,7 @@ export function Screenshots() {
         <div className={styles.shots}>
           {SHOTS.map((s) => (
             <figure key={s.file}>
-              <img src={`${base}shots/${s.file}.webp`} alt={s.alt} width={2000} height={1215} loading="lazy" decoding="async" />
+              <img src={`${base}shots/${s.file}.webp`} alt={s.alt} width={2000} height={1250} loading="lazy" decoding="async" />
               <figcaption><b>{s.name}</b> {s.text}</figcaption>
             </figure>
           ))}
