@@ -50,7 +50,7 @@ bool drawCredits(Hardware& hw)
         y += 46.0f;
     }
     constexpr float kWidth = 130.0f;
-    return hw.key("back", {Hardware::kRight - kWidth, Hardware::kHeaderKey, kWidth, Hardware::kHeaderKeyHeight}, "Back", 20.0f, Hardware::Key::Main) ||
+    return hw.key("back", {Hardware::kHeaderKeysEnd - kWidth, Hardware::kHeaderKey, kWidth, Hardware::kHeaderKeyHeight}, "Back", 20.0f, Hardware::Key::Main) ||
            ImGui::IsKeyPressed(ImGuiKey_Escape);
 }
 

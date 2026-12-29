@@ -1,7 +1,8 @@
 #pragma once
 
 // NavBar: the bottom row, the same on every page: the pages, undo, how a pad comes in, record and
-// play. Also the keys that do the same (Ctrl 1 to 4, F1, Esc, Space, R, Ctrl Z, Ctrl Y).
+// play; and the settings key in the top right corner. Also the keys that do the same (Ctrl 1 to 4,
+// F1, Esc, Space, R, Ctrl Z, Ctrl Y).
 
 #include "audio/mixer.h"
 #include "session/app_settings.h"

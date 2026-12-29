@@ -135,7 +135,7 @@ LibraryScreen::Action LibraryScreen::draw(Hardware& hw, const Context& c)
     hw.header(count == 1 ? "1 song" : std::to_string(count) + " songs",
               note_.empty() ? "Press a song to open it" : note_);
     constexpr float kKey = 180.0f;
-    const Box add{Hardware::kRight - kKey, Hardware::kHeaderKey, kKey, Hardware::kHeaderKeyHeight};
+    const Box add{Hardware::kHeaderKeysEnd - kKey, Hardware::kHeaderKey, kKey, Hardware::kHeaderKeyHeight};
     if (hw.key("import", add, "Add songs", 20.0f)) action = Action::Import;
     if (c.projectOpen) {
         if (hw.key("choose", {add.x - layout::kNear - kKey, add.y, kKey, add.h}, "Choose songs", 20.0f, Hardware::Key::Main)) action = Action::Choose;

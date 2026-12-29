@@ -127,7 +127,7 @@ StartScreen::Action StartScreen::draw(Hardware& hw, session::ProjectSession& pro
         if (changed) break;  // the list is out of date: drawn again next frame
     }
     if (pages > 1) {
-        constexpr float kWidth = 110.0f, kHeight = 36.0f, kX = Hardware::kRight - kWidth, kY = kListY - layout::kNearRow - kHeight;
+        constexpr float kWidth = 110.0f, kHeight = 36.0f, kX = Hardware::kHeaderKeysEnd - kWidth, kY = kListY - layout::kNearRow - kHeight;
         const bool newer = page_ > 0, older = page_ + 1 < pages;
         if (hw.key("back", {kX - layout::kNear - kWidth, kY, kWidth, kHeight}, "Newer", 18.0f, Hardware::Key::Plain, newer)) --page_;
         if (hw.key("forward", {kX, kY, kWidth, kHeight}, "Older", 18.0f, Hardware::Key::Plain, older)) ++page_;

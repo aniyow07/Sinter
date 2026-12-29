@@ -12,11 +12,11 @@ namespace {
 
 using namespace layout;
 
-// From left to right: the pages, the pages with an icon, undo and redo, the change, record, play.
+// From left to right: the pages, help, undo and redo, the change, record, play.
 // The last two end where the pads and the panel beside them do.
-constexpr float kPageWidth = 110.0f, kIconWidth = 48.0f, kChangeWidth = 120.0f, kRecordWidth = 72.0f;
-constexpr float kIcons = Hardware::kLeft + 4.0f * (kPageWidth + kNear) - kNear + kApart;
-constexpr float kUndo = kIcons + 2.0f * (kIconWidth + kNear) - kNear + kApart;
+constexpr float kPageWidth = 124.0f, kIconWidth = 48.0f, kChangeWidth = 120.0f, kRecordWidth = 72.0f;
+constexpr float kHelp = Hardware::kLeft + 4.0f * (kPageWidth + kNear) - kNear + kApart;
+constexpr float kUndo = kHelp + kIconWidth + kApart;
 constexpr float kChange = kUndo + 2.0f * (kIconWidth + kNear) - kNear + kApart;
 constexpr float kRecord = kChange + kChangeWidth + kApart;
 static_assert(kRecord + kRecordWidth == kPadsEnd);
@@ -58,13 +58,6 @@ void NavBar::drawPages(Hardware& hw, const Context& c, Pressed& pressed)
                                                   {Page::Jam, "Jam", "The pads (Ctrl+3, or Esc)"},
                                                   {Page::Mix, "Mix", "Export, effects and how the mix plays (Ctrl+4)"}}};
     static constexpr std::array<std::string_view, 4> kNames{kNamed[0].name, kNamed[1].name, kNamed[2].name, kNamed[3].name};
-    struct WithIcon {
-        Page page;
-        Hardware::Icon icon;
-        const char* tip;
-    };
-    static constexpr std::array<WithIcon, 2> kWithIcon{{{Page::Settings, Hardware::Icon::Settings, "Settings"},
-                                                        {Page::Help, Hardware::Icon::Help, "All keys (F1)"}}};
     const auto look = [&](Page page) { return page == c.page ? Hardware::Key::Main : Hardware::Key::Plain; };
     const float size = hw.fit(kNames, TextKind::Plain, 20.0f, kPageWidth - 14.0f);
     float x = Hardware::kLeft;
@@ -74,12 +67,10 @@ void NavBar::drawPages(Hardware& hw, const Context& c, Pressed& pressed)
         hw.tip(live ? tip : kNoProject);
         x += kPageWidth + kNear;
     }
-    x = kIcons;
-    for (const auto& [page, icon, tip] : kWithIcon) {
-        if (hw.iconKey(tip, {x, kNav, kIconWidth, kNavHeight}, icon, look(page))) pressed.page = page;
-        hw.tip(tip);
-        x += kIconWidth + kNear;
-    }
+    if (hw.iconKey("help", {kHelp, kNav, kIconWidth, kNavHeight}, Hardware::Icon::Help, look(Page::Help))) pressed.page = Page::Help;
+    hw.tip("All keys (F1)");
+    if (hw.iconKey("settings", Hardware::kSettingsKey, Hardware::Icon::Settings, look(Page::Settings))) pressed.page = Page::Settings;
+    hw.tip("Settings");
 }
 
 void NavBar::useShortcuts(const Context& c, Pressed& pressed)

@@ -284,13 +284,20 @@ bool Hardware::iconKey(const char* id, const Box& b, Icon icon, Key kind, bool l
     case Icon::Stop: draw_->AddRectFilled(at(x - r * 0.85f, y - r * 0.85f), at(x + r * 0.85f, y + r * 0.85f), c); break;
     case Icon::Record: draw_->AddCircleFilled(at(x, y), r * scale_, c); break;
     case Icon::Help: text(Box{b.x, b.y + keyDown_, b.w, b.h}, "?", TextKind::Plain, 24.0f, ink, Align::Centre); break;
-    case Icon::Settings:  // a cogwheel
+    case Icon::Settings: {  // the outline of a cogwheel
+        const auto on = [&](float angle, float radius) { return at(x + std::cos(angle) * radius, y + std::sin(angle) * radius); };
+        draw_->PathClear();
         for (int i = 0; i < 8; ++i) {
             const float a = static_cast<float>(i) * std::numbers::pi_v<float> / 4.0f;
-            draw_->AddLine(at(x + std::cos(a) * 6.5f, y + std::sin(a) * 6.5f), at(x + std::cos(a) * 11.0f, y + std::sin(a) * 11.0f), c, 4.2f * scale_);
+            draw_->PathLineTo(on(a - 0.27f, 8.4f));
+            draw_->PathLineTo(on(a - 0.17f, 11.4f));
+            draw_->PathLineTo(on(a + 0.17f, 11.4f));
+            draw_->PathLineTo(on(a + 0.27f, 8.4f));
         }
-        draw_->AddCircle(at(x, y), 6.2f * scale_, c, 0, 3.6f * scale_);
+        draw_->PathStroke(c, ImDrawFlags_Closed, 2.2f * scale_);
+        draw_->AddCircle(at(x, y), 3.6f * scale_, c, 0, 2.2f * scale_);
         break;
+    }
     case Icon::Locked:
     case Icon::Unlocked: {  // a padlock; open, its bow stands up and to the side
         const bool open = icon == Icon::Unlocked;

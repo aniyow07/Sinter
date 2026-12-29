@@ -182,7 +182,7 @@ void JamScreen::drawHeaderKeys(Hardware& hw, const Context& c)
     if (hw.key("key down", down, "Key-", 13.0f, mix.keyShift() < 0 ? Hardware::Key::Main : Hardware::Key::Plain) && mix.master())
         mix.setKeyShift(ImGui::GetIO().KeyCtrl ? 0 : mix.keyShift() - 1);
     hw.tip("The whole mix a semitone lower (Ctrl-click: back to the song's key). Right-click a song's name: the key follows it");
-    const float left = kFirst + kSmall + kNear, w = (kRight - left + kNear) / 5.0f - kNear;
+    const float left = kFirst + kSmall + kNear, w = (Hardware::kHeaderKeysEnd - left + kNear) / 5.0f - kNear;
     const float size = hw.fit(kLabels, TextKind::Plain, 20.0f, w - 14.0f);
     for (int i = 0; i < 5; ++i) {
         ImGui::PushID(i);

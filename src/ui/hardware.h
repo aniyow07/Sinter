@@ -69,6 +69,9 @@ public:
     static constexpr float kFacts = 116.0f;  // the width of the tempo and the key in it
     static constexpr Box kHeaderScreen{216.0f, 28.0f, 504.0f, 84.0f};  // from the line the pads start at
     static constexpr float kHeaderKey = 42.0f, kHeaderKeyHeight = 56.0f;  // the keys beside it
+    // The settings key, in the top right corner of every page (NavBar draws it). A page's own keys end before it.
+    static constexpr Box kSettingsKey{kRight - 48.0f, kHeaderKey, 48.0f, kHeaderKeyHeight};
+    static constexpr float kHeaderKeysEnd = kSettingsKey.x - 16.0f;
     void logo(float x, float y, float size) { text({x, y, 420.0f, size}, "sinter", TextKind::Logo, size, theme_.text); }
     void screen(const Box& box, std::string_view first, std::string_view second);  // the little screen
     void panel(const Box& box);             // an empty little screen
